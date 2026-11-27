@@ -9,6 +9,7 @@ the configured data directory. Path traversal is impossible by construction.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 from typing import Protocol
@@ -24,12 +25,21 @@ from agent.memory.session import (
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9@._\-]")
 
+#: Filesystem segment limit is typically 255 bytes. Keep safe JIDs unchanged
+#: while still guaranteeing the derived name fits.
+_MAX_SEGMENT_BYTES = 200
+
 
 def jid_to_dirname(jid: str) -> str:
-    """Map a JID to a safe single-segment directory name.
+    """Map a JID to a safe, collision-resistant single-segment directory name.
 
-    ``alice@example.com/resource`` becomes ``alice@example.com`` (bare JID),
-    and any character outside the allowlist is replaced with ``_``.
+    ``alice@example.com/resource`` becomes ``alice@example.com`` (bare JID).
+    Safe ASCII JIDs are preserved verbatim for backwards compatibility. Any
+    JID containing characters outside ``[A-Za-z0-9@._-]`` (e.g. Cyrillic, ``+``
+    or ``~``) is mapped to ``~<sha256>_<readable-prefix>``. The leading ``~``
+    cannot occur in the backwards-compatible branch, so the two schemes can
+    never collide with each other, and the hash keeps distinct non-ASCII JIDs
+    in distinct directories (``алиса@`` vs ``борис@``).
     """
     bare = jid.split("/", 1)[0].strip().lower()
     if not bare:
@@ -37,7 +47,11 @@ def jid_to_dirname(jid: str) -> str:
     safe = _UNSAFE.sub("_", bare)
     if safe in {".", ".."}:
         raise StorageError(f"Refusing unsafe storage segment for JID {jid!r}")
-    return safe
+    if safe == bare and len(bare.encode("utf-8")) <= _MAX_SEGMENT_BYTES:
+        return bare
+    digest = hashlib.sha256(bare.encode("utf-8")).hexdigest()
+    prefix = safe[:60] or "jid"
+    return f"~{digest}_{prefix}"
 
 
 class MemoryStore(Protocol):

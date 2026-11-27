@@ -96,6 +96,38 @@ def test_jid_path_traversal_is_neutralised(layout) -> None:
     assert resolved.is_relative_to(layout.memory_dir)
 
 
+def test_jid_paths_are_collision_resistant_for_non_ascii() -> None:
+    from agent.memory.store import jid_to_dirname
+
+    # Distinct non-ASCII JIDs must never share a directory.
+    assert jid_to_dirname("алиса@example.com") != jid_to_dirname("борис@example.com")
+    # Characters that used to be flattened to '_' must not collide either.
+    assert jid_to_dirname("user+tag@example.com") != jid_to_dirname("user_tag@example.com")
+    # Safe ASCII JIDs stay backwards compatible.
+    assert jid_to_dirname("alice@example.com") == "alice@example.com"
+    assert jid_to_dirname("ALICE@example.com/resource") == "alice@example.com"
+    # Case folding still applies consistently.
+    assert jid_to_dirname("Алиса@example.com") == jid_to_dirname("алиса@example.com")
+    # A very long JID still produces a sane single path segment.
+    assert len(jid_to_dirname("я" * 1000 + "@example.com").encode("utf-8")) <= 255
+    assert "*" not in jid_to_dirname("a*b@example.com")
+
+
+def test_non_ascii_sessions_are_isolated(layout, session_store: FilesystemSessionStore) -> None:
+    estimator = TokenEstimator("test")
+    alice = layout.scope_for_user("алиса@example.com")
+    bob = layout.scope_for_user("борис@example.com")
+    assert alice != bob
+    assert layout.user_dir("алиса@example.com") != layout.user_dir("борис@example.com")
+
+    bob_session = Session.load(bob, session_store, estimator, budget=10000)
+    bob_session.add_user("bob secret", sender="борис@example.com")
+
+    alice_session = Session.load(alice, session_store, estimator, budget=10000)
+    assert alice_session.events == []
+    assert "bob secret" not in "\n".join(e.content for e in alice_session.events)
+
+
 def test_context_trims_to_budget(estimator: TokenEstimator) -> None:
     builder = ContextBuilder(estimator, budget=60)
     events = [SessionEvent(type="message", role="user", content="word " * 8) for _ in range(20)]
