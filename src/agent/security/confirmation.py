@@ -25,6 +25,7 @@ class PendingAction:
     skill: str
     arguments: dict[str, Any]
     prompt: str
+    call_id: str = ""
     created_at: float = field(default_factory=time.monotonic)
     ttl_seconds: float = 300.0
 
@@ -48,6 +49,7 @@ class PendingActionStore:
         skill: str,
         arguments: dict[str, Any],
         prompt: str,
+        call_id: str = "",
     ) -> PendingAction:
         action = PendingAction(
             scope=scope,
@@ -55,6 +57,7 @@ class PendingActionStore:
             skill=skill,
             arguments=arguments,
             prompt=prompt,
+            call_id=call_id,
             ttl_seconds=self.ttl_seconds,
         )
         self._pending[scope] = action

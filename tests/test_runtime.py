@@ -337,6 +337,36 @@ async def test_persona_command_works_in_room(tmp_path) -> None:
     assert manager.active_persona("bob@example.com") == "general-assistant"
 
 
+async def test_tool_transcript_is_persisted(tmp_path) -> None:
+    runtime, client, layout, store = _runtime(tmp_path)
+    client.queue_tool("missing_skill", {"x": 1})
+    client.queue_text("done")
+
+    await runtime.handle_dm("alice@example.com", "use a tool")
+
+    events, skipped = store.load_lenient(layout.scope_for_user("alice@example.com"))
+    assert skipped == 0
+    types = [event.type for event in events]
+    assert "assistant_tool_calls" in types
+    assert "tool_result" in types
+    call = next(event for event in events if event.type == "assistant_tool_calls")
+    result = next(event for event in events if event.type == "tool_result")
+    assert call.tool_calls == [{"id": "call_1", "name": "missing_skill", "arguments": {"x": 1}}]
+    assert result.tool_call_id == "call_1"
+    assert events[-1].content == "done"
+
+
+async def test_room_context_keeps_the_sender(tmp_path) -> None:
+    runtime, client, _, _ = _runtime(tmp_path)
+    room = RoomConfig(jid="room@conference.example.com", nick="Bot", activation="mention")
+    await runtime.handle_muc(room, "alice@example.com", "just chatting", mentioned=False)
+
+    session = runtime._session(  # noqa: SLF001 - test introspection
+        runtime.room_scope(room.jid), budget=1000
+    )
+    assert session.build_context()[-1].content == "[alice@example.com] just chatting"
+
+
 async def test_denied_muc_command_never_reaches_the_llm(tmp_path) -> None:
     runtime, client, _, _ = _runtime(tmp_path)
     room = RoomConfig(jid="room@conference.example.com", nick="Bot", activation="all")

@@ -15,7 +15,7 @@ import logging
 from dataclasses import dataclass
 
 from agent.errors import LLMError
-from agent.llm.base import ChatMessage
+from agent.llm.base import ChatMessage, ToolCall
 from agent.llm.router import LLMRouter
 from agent.llm.tokenizer import TokenEstimator
 from agent.memory.session import SessionEvent, utc_now_iso
@@ -54,14 +54,18 @@ class Compactor:
         self.keep_recent = keep_recent
 
     async def compact(
-        self, events: list[SessionEvent], *, budget: int
+        self,
+        events: list[SessionEvent],
+        *,
+        budget: int,
+        include_sender: bool = False,
     ) -> tuple[list[SessionEvent], CompactionResult]:
         """Return ``(new_events, result)``.
 
         If the budget is respected or the summarisation fails, ``new_events`` is
         the original list and ``compacted`` is ``False``.
         """
-        messages = self._to_messages(events)
+        messages = self._to_messages(events, include_sender=include_sender)
         if self.estimator.count_messages(messages) <= budget:
             return events, CompactionResult(compacted=False)
 
@@ -100,18 +104,45 @@ class Compactor:
             split += 1
         return split if split < len(events) else 0
 
-    def _to_messages(self, events: list[SessionEvent]) -> list[ChatMessage]:
+    def _to_messages(
+        self, events: list[SessionEvent], *, include_sender: bool = False
+    ) -> list[ChatMessage]:
         result: list[ChatMessage] = []
         for event in events:
             if event.type == "summary":
                 result.append(ChatMessage(role="system", content=event.content))
+            elif event.type == "assistant_tool_calls":
+                result.append(
+                    ChatMessage(
+                        role="assistant",
+                        content=event.content,
+                        tool_calls=[
+                            ToolCall(
+                                id=str(call.get("id", "")),
+                                name=str(call.get("name", "")),
+                                arguments=call.get("arguments") or {},
+                            )
+                            for call in (event.tool_calls or [])
+                        ],
+                    )
+                )
             elif event.type == "tool_result":
-                result.append(ChatMessage(role="tool", content=event.content))
+                result.append(
+                    ChatMessage(
+                        role="tool",
+                        content=event.content,
+                        tool_call_id=event.tool_call_id,
+                        name=event.tool,
+                    )
+                )
             elif event.type == "message":
                 role = event.role or "user"
                 if role not in ("system", "user", "assistant", "tool"):
                     role = "user"
-                result.append(ChatMessage(role=role, content=event.content))  # type: ignore[arg-type]
+                content = event.content
+                if include_sender and role == "user" and event.sender:
+                    content = f"[{event.sender}] {content}"
+                result.append(ChatMessage(role=role, content=content))  # type: ignore[arg-type]
         return result
 
     async def _summarise(self, events: list[SessionEvent]) -> str:
@@ -131,6 +162,12 @@ class Compactor:
 
 def _render_event(event: SessionEvent) -> str:
     author = event.sender or event.role or event.tool or "unknown"
+    if event.type == "assistant_tool_calls":
+        calls = ", ".join(
+            f"{call.get('name', '')}({call.get('arguments', {})})"
+            for call in (event.tool_calls or [])
+        )
+        return f"[assistant tool_calls] {calls or event.content}"
     if event.type == "tool_call":
         return f"[tool_call:{event.tool}] {event.arguments}"
     if event.type == "tool_result":

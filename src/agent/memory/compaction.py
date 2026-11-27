@@ -7,7 +7,7 @@ LLM-driven summarisation is added in Phase 2 (SPEC §24).
 
 from __future__ import annotations
 
-from agent.llm.base import ChatMessage
+from agent.llm.base import ChatMessage, ToolCall
 from agent.llm.tokenizer import TokenEstimator
 from agent.memory.session import SessionEvent
 
@@ -15,9 +15,16 @@ from agent.memory.session import SessionEvent
 class ContextBuilder:
     """Turn session events into a budgeted :class:`ChatMessage` list."""
 
-    def __init__(self, estimator: TokenEstimator, *, budget: int) -> None:
+    def __init__(
+        self,
+        estimator: TokenEstimator,
+        *,
+        budget: int,
+        include_sender: bool = False,
+    ) -> None:
         self.estimator = estimator
         self.budget = budget
+        self.include_sender = include_sender
         self._last_trimmed = 0
 
     @property
@@ -40,7 +47,20 @@ class ContextBuilder:
             role = event.role or "user"
             if role not in ("system", "user", "assistant", "tool"):
                 role = "user"
-            return ChatMessage(role=role, content=event.content)  # type: ignore[arg-type]
+            return ChatMessage(role=role, content=self._content(event))  # type: ignore[arg-type]
+        if event.type == "assistant_tool_calls":
+            return ChatMessage(
+                role="assistant",
+                content=event.content,
+                tool_calls=[
+                    ToolCall(
+                        id=str(call.get("id", "")),
+                        name=str(call.get("name", "")),
+                        arguments=call.get("arguments") or {},
+                    )
+                    for call in (event.tool_calls or [])
+                ],
+            )
         if event.type == "tool_result":
             return ChatMessage(
                 role="tool",
@@ -53,9 +73,14 @@ class ContextBuilder:
                 role="system",
                 content=f"[Earlier conversation summary]\n{event.content}",
             )
-        # tool_call and unknown events are replayed via assistant text so the
-        # transcript stays linear for providers that require strict pairing.
+        # Legacy single-call events and unknown events stay linear for
+        # providers that require strict pairing.
         return None
+
+    def _content(self, event: SessionEvent) -> str:
+        if self.include_sender and event.role == "user" and event.sender:
+            return f"[{event.sender}] {event.content}"
+        return event.content
 
     def _trim(self, messages: list[ChatMessage]) -> list[ChatMessage]:
         self._last_trimmed = 0

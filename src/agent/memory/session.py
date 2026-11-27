@@ -15,7 +15,14 @@ from pydantic import BaseModel, Field
 
 from agent.errors import StorageError
 
-EventType = Literal["message", "tool_call", "tool_result", "summary", "system"]
+EventType = Literal[
+    "message",
+    "tool_call",
+    "assistant_tool_calls",
+    "tool_result",
+    "summary",
+    "system",
+]
 
 
 def utc_now_iso() -> str:
@@ -35,10 +42,12 @@ class SessionEvent(BaseModel):
     content: str = ""
     message_id: str | None = None
 
-    # tool_call / tool_result
+    # tool_call / assistant_tool_calls / tool_result
     tool: str | None = None
     arguments: dict[str, Any] | None = None
     tool_call_id: str | None = None
+    #: Assistant turn that requested one or more tools (``assistant_tool_calls``).
+    tool_calls: list[dict[str, Any]] | None = None
 
     # summary
     compacted_count: int | None = None

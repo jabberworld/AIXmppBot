@@ -153,3 +153,42 @@ def test_context_keeps_system_messages(estimator: TokenEstimator) -> None:
     ]
     messages = builder.build(events)
     assert any(m.role == "system" for m in messages)
+
+
+def test_context_reconstructs_tool_call_pairs(estimator: TokenEstimator) -> None:
+    events = [
+        SessionEvent(type="message", role="user", content="use a tool"),
+        SessionEvent(
+            type="assistant_tool_calls",
+            role="assistant",
+            tool_calls=[{"id": "call_1", "name": "lookup", "arguments": {"q": "x"}}],
+        ),
+        SessionEvent(type="tool_result", tool="lookup", content="result", tool_call_id="call_1"),
+    ]
+    messages = ContextBuilder(estimator, budget=1000).build(events)
+    assert messages[1].role == "assistant"
+    assert messages[1].tool_calls[0].id == "call_1"
+    assert messages[1].tool_calls[0].arguments == {"q": "x"}
+    assert messages[2].role == "tool"
+    assert messages[2].tool_call_id == "call_1"
+
+
+def test_room_context_prefixes_the_sender(layout, session_store: FilesystemSessionStore) -> None:
+    estimator = TokenEstimator("test")
+    session = Session.load(
+        layout.scope_for_room("room@conference.example.com"),
+        session_store,
+        estimator,
+        budget=1000,
+    )
+    session.add_user("hello room", sender="alice@example.com")
+    assert session.build_context()[0].content == "[alice@example.com] hello room"
+
+    dm = Session.load(
+        layout.scope_for_user("alice@example.com"),
+        session_store,
+        estimator,
+        budget=1000,
+    )
+    dm.add_user("hello", sender="alice@example.com")
+    assert dm.build_context()[0].content == "hello"

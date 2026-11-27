@@ -152,7 +152,7 @@ class AgentRuntime:
         scope = self.dm_scope(jid)
         session = self._session(scope, budget=self.config.llm.dm_history_token_budget)
 
-        confirmation = await self._resolve_confirmation(text, scope, jid, room=None)
+        confirmation = await self._resolve_confirmation(text, session, scope, jid, room=None)
         if confirmation is not None:
             return confirmation
 
@@ -173,6 +173,7 @@ class AgentRuntime:
                 images=bundle.images if bundle is not None else None,
             )
             self._record_usage(scope, outcome)
+            self._persist_transcript(session, outcome.transcript)
             prompt = self._offer_confirmation(outcome, scope, jid)
             if prompt is not None:
                 session.add_assistant(prompt)
@@ -216,7 +217,7 @@ class AgentRuntime:
         )
 
         confirmation = await self._resolve_confirmation(
-            text, scope, sender_jid, room=room, affiliation=affiliation
+            text, session, scope, sender_jid, room=room, affiliation=affiliation
         )
         if confirmation is not None:
             return confirmation
@@ -260,6 +261,7 @@ class AgentRuntime:
                 affiliation=affiliation,
             )
             self._record_usage(scope, outcome)
+            self._persist_transcript(session, outcome.transcript)
             prompt = self._offer_confirmation(outcome, scope, sender_jid)
             if prompt is not None:
                 session.add_assistant(prompt)
@@ -384,11 +386,47 @@ class AgentRuntime:
                 content=self.redactor.redact(self.translator.t("runtime.error", error=exc))
             )
 
+    def _persist_transcript(self, session: Session, transcript: list[ChatMessage]) -> None:
+        """Persist completed assistant tool-call groups.
+
+        A group is written only when every requested ``tool_call_id`` has a
+        result. The trailing group of a turn that stopped for confirmation is
+        therefore left for :meth:`_resolve_confirmation` once the user answers.
+        """
+        index = 0
+        while index < len(transcript):
+            message = transcript[index]
+            if message.role != "assistant" or not message.tool_calls:
+                index += 1
+                continue
+            results: dict[str, ChatMessage] = {}
+            cursor = index + 1
+            while cursor < len(transcript) and transcript[cursor].role == "tool":
+                tool_message = transcript[cursor]
+                if tool_message.tool_call_id is not None:
+                    results[tool_message.tool_call_id] = tool_message
+                cursor += 1
+            if any(call.id not in results for call in message.tool_calls):
+                return
+            session.add_assistant_tool_calls(
+                message.content,
+                [call.model_dump() for call in message.tool_calls],
+            )
+            for call in message.tool_calls:
+                tool_message = results[call.id]
+                session.add_tool_result(
+                    tool_message.name or call.name,
+                    tool_message.content,
+                    call.id,
+                )
+            index = cursor
+
     # -- confirmation flow (SPEC §51) ------------------------------------
 
     async def _resolve_confirmation(
         self,
         text: str,
+        session: Session,
         scope: str,
         jid: str,
         *,
@@ -437,6 +475,16 @@ class AgentRuntime:
             context,
             confirmations_required={action.skill},
         )
+        call_id = action.call_id or action.skill
+        session.add_assistant_tool_calls(
+            "",
+            [{"id": call_id, "name": action.skill, "arguments": action.arguments}],
+        )
+        session.add_tool_result(
+            action.skill,
+            result.content if result.ok else (result.error or ""),
+            call_id,
+        )
         if result.ok:
             return result.content or self.translator.t("runtime.done")
         return self.translator.t("runtime.action_not_completed", error=result.error)
@@ -451,6 +499,7 @@ class AgentRuntime:
             skill=execution.call.name,
             arguments=execution.call.arguments,
             prompt=prompt,
+            call_id=execution.call.id,
         )
 
     def _offer_confirmation(self, outcome: LoopOutcome, scope: str, jid: str) -> str | None:
@@ -464,7 +513,11 @@ class AgentRuntime:
     async def _maybe_compact(self, session: Session) -> None:
         if self.compactor is None:
             return
-        events, result = await self.compactor.compact(session.events, budget=session.budget)
+        events, result = await self.compactor.compact(
+            session.events,
+            budget=session.budget,
+            include_sender=session.scope.startswith("rooms/"),
+        )
         if result.compacted:
             session.replace_events(events)
             log.info(

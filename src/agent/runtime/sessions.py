@@ -86,6 +86,21 @@ class Session:
             )
         )
 
+    def add_assistant_tool_calls(self, content: str, tool_calls: list[dict[str, object]]) -> None:
+        """Persist one assistant turn that requested one or more tools.
+
+        Keeping all parallel calls in a single event preserves the
+        assistant-tool_calls → tool_result pairing providers require.
+        """
+        self.append(
+            SessionEvent(
+                type="assistant_tool_calls",
+                role="assistant",
+                content=content,
+                tool_calls=tool_calls,
+            )
+        )
+
     def add_tool_result(self, tool: str, content: str, call_id: str | None = None) -> None:
         self.append(
             SessionEvent(
@@ -109,7 +124,11 @@ class Session:
     # -- reading ---------------------------------------------------------
 
     def build_context(self) -> list[ChatMessage]:
-        return ContextBuilder(self.estimator, budget=self.budget).build(self.events)
+        return ContextBuilder(
+            self.estimator,
+            budget=self.budget,
+            include_sender=self.scope.startswith("rooms/"),
+        ).build(self.events)
 
     @property
     def last_trimmed(self) -> int:

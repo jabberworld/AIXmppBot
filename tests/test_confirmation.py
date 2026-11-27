@@ -94,6 +94,9 @@ async def test_confirmation_blocks_until_yes(tmp_path: Path) -> None:
     reply2 = await runtime.handle_dm("alice@example.com", "yes")
     assert reply2 is not None and "Deleted 123" in reply2
     assert skill.executed == [{"id": 123}]
+    events, _ = runtime.store.load_lenient(runtime.dm_scope("alice@example.com"))
+    assert any(event.type == "assistant_tool_calls" for event in events)
+    assert any(event.type == "tool_result" for event in events)
 
 
 async def test_confirmation_cancelled(tmp_path: Path) -> None:
