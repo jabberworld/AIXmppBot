@@ -26,10 +26,12 @@ from agent.runtime.rooms import RoomStore
 from agent.runtime.runtime import AgentRuntime
 from agent.search import build_search_provider
 from agent.search.base import SearchProvider
+from agent.security.capabilities import CapabilityGrant
 from agent.security.credentials import EnvCredentialStore, Redactor
 from agent.security.ignore_store import IgnoreStore
 from agent.security.policy import CapabilityPolicy
 from agent.security.room_permissions import RoomPermissionPolicy
+from agent.skills.base import Skill
 from agent.skills.registry import ConfirmationPolicy, SkillRegistry
 from agent.xmpp.base import BaseTransport
 from agent.xmpp.events import MessageEvent, MUCMessageEvent, PresenceEvent
@@ -49,7 +51,7 @@ class AgentApplication:
     ) -> None:
         self.config = config
         self.redactor = Redactor()
-        self.credentials = EnvCredentialStore()
+        self.credentials = EnvCredentialStore(overrides=_credential_overrides(config))
         self._register_secrets()
 
         layout = DataLayout(_resolve_data_dir(config, data_dir))
@@ -136,7 +138,6 @@ class AgentApplication:
                     self.redactor.register(value)
 
     def _register_skills(self, registry: SkillRegistry) -> None:
-        from agent.security.capabilities import CapabilityGrant
         from agent.skills.memory import MemoryRecallSkill, MemoryStoreSkill
         from agent.skills.persona import PersonaCreateSkill
         from agent.skills.url_fetch import UrlFetchSkill
@@ -146,15 +147,17 @@ class AgentApplication:
         registry.register(MemoryStoreSkill(memory))
         registry.register(MemoryRecallSkill(memory))
         # Lets the model create personas from a natural-language role.
-        registry.register(
+        self._register_with_defaults(
+            registry,
             PersonaCreateSkill(),
-            grants=[CapabilityGrant.parse("filesystem")],
+            [CapabilityGrant.parse("filesystem")],
         )
         # url_fetch may reach any public host (SSRF still applies); a deployment
         # can narrow this via [skills.capabilities.url_fetch] without code changes.
-        registry.register(
+        self._register_with_defaults(
+            registry,
             UrlFetchSkill(self.fetcher),
-            grants=[CapabilityGrant.parse("network")],
+            [CapabilityGrant.parse("network")],
         )
 
         search_config = self.config.skills.web_search
@@ -162,10 +165,23 @@ class AgentApplication:
             provider = _build_search_provider(search_config)
             if provider is not None:
                 max_results = int(search_config.get("max_results", 5) or 5)
-                registry.register(
+                self._register_with_defaults(
+                    registry,
                     WebSearchSkill(provider, max_results=max_results),
-                    grants=[CapabilityGrant.parse("network")],
+                    [
+                        CapabilityGrant.parse("network", [provider.endpoint]),
+                        CapabilityGrant.parse("credential", [provider.credential_name]),
+                    ],
                 )
+
+    def _register_with_defaults(
+        self, registry: SkillRegistry, skill: Skill, defaults: list[CapabilityGrant]
+    ) -> None:
+        """Register with narrow defaults unless [skills.capabilities] overrides."""
+        if skill.name in self.config.skills.capabilities:
+            registry.register(skill)
+        else:
+            registry.register(skill, grants=defaults)
 
     def runtime_memory(self) -> FilesystemMemoryStore:
         return FilesystemMemoryStore(self.layout.memory_dir)
@@ -329,6 +345,21 @@ def _build_search_provider(config: dict[str, Any]) -> SearchProvider | None:
     except ConfigError as exc:
         log.error("Web search disabled: %s", exc)
         return None
+
+
+def _credential_overrides(config: AppConfig) -> dict[str, str]:
+    overrides: dict[str, str] = {}
+    web_search = config.skills.web_search
+    api_key = web_search.get("api_key")
+    if isinstance(api_key, str) and api_key:
+        provider = str(web_search.get("provider", "tavily")).lower()
+        name = "perplexity-api-key" if provider == "perplexity" else "tavily-api-key"
+        overrides[name] = api_key
+    github = config.skills.github
+    token = github.get("token")
+    if isinstance(token, str) and token:
+        overrides["github-token"] = token
+    return overrides
 
 
 def _max_fetch_bytes(config: AppConfig) -> int:

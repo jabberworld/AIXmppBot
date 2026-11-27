@@ -38,7 +38,7 @@ class WebSearchSkill(BaseSkill):
         "required": ["query"],
         "additionalProperties": False,
     }
-    required_capabilities = ["network"]
+    required_capabilities = ["network", "credential"]
 
     def __init__(
         self,
@@ -56,7 +56,9 @@ class WebSearchSkill(BaseSkill):
         limit = int(arguments.get("max_results", self.max_results))
         limit = max(1, min(10, limit))
         try:
-            response = await self.provider.search(query, max_results=limit)
+            context.ensure_network(self.provider.endpoint)
+            api_key = context.credential(self.provider.credential_name)
+            response = await self.provider.search(query, max_results=limit, api_key=api_key)
         except AgentError as exc:
             return SkillResult.failure(f"Web search failed: {exc}")
 

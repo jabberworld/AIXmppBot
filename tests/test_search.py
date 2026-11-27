@@ -8,28 +8,51 @@ import pytest
 from agent.errors import SkillError
 from agent.search.base import SearchResponse, SearchResult
 from agent.search.tavily import TavilyProvider
-from agent.security.capabilities import CapabilitySet
+from agent.security.capabilities import CapabilityGrant
+from agent.security.credentials import EnvCredentialStore
 from agent.skills.base import SkillContext
 from agent.skills.web_search import WebSearchSkill
 
 
 class StubProvider:
+    endpoint = "https://api.test/search"
+    credential_name = "stub-api-key"
+
     def __init__(self, response: SearchResponse) -> None:
         self.response = response
         self.queries: list[tuple[str, int]] = []
+        self.api_keys: list[str | None] = []
 
-    async def search(self, query: str, *, max_results: int = 5) -> SearchResponse:
+    async def search(
+        self,
+        query: str,
+        *,
+        max_results: int = 5,
+        api_key: str | None = None,
+    ) -> SearchResponse:
         self.queries.append((query, max_results))
+        self.api_keys.append(api_key)
         return self.response
 
     async def aclose(self) -> None:
         pass
 
 
-def _context() -> SkillContext:
+def _context(
+    *,
+    grants: list[CapabilityGrant] | None = None,
+    credential_store: EnvCredentialStore | None = None,
+) -> SkillContext:
     return SkillContext(
         jid="alice@example.com",
-        capabilities=CapabilitySet.from_mapping({"network": []}),
+        grants=grants
+        if grants is not None
+        else [
+            CapabilityGrant.parse("network", ["api.test:443"]),
+            CapabilityGrant.parse("credential", ["stub-api-key"]),
+        ],
+        credential_store=credential_store
+        or EnvCredentialStore(overrides={"stub-api-key": "test-key"}),
     )
 
 
@@ -49,6 +72,28 @@ async def test_search_skill_returns_fenced_results() -> None:
     assert "xmpp.org" in result.content
     assert "UNTRUSTED_EXTERNAL_CONTENT" in result.content
     assert result.data["result_count"] == 1
+    assert provider.api_keys == ["test-key"]
+
+
+async def test_search_skill_denies_ungranted_host() -> None:
+    provider = StubProvider(SearchResponse(query="q"))
+    skill = WebSearchSkill(provider)  # type: ignore[arg-type]
+    context = _context(grants=[CapabilityGrant.parse("credential", ["stub-api-key"])])
+    result = await skill.execute({"query": "q"}, context)
+    assert not result.ok
+    assert "not permitted" in (result.error or "").lower()
+
+
+async def test_search_skill_requires_credential() -> None:
+    provider = StubProvider(SearchResponse(query="q"))
+    skill = WebSearchSkill(provider)  # type: ignore[arg-type]
+    context = _context(
+        grants=[CapabilityGrant.parse("network", ["api.test:443"])],
+        credential_store=EnvCredentialStore(),
+    )
+    result = await skill.execute({"query": "q"}, context)
+    assert not result.ok
+    assert "failed" in (result.error or "").lower()
 
 
 async def test_search_skill_rejects_empty_query() -> None:

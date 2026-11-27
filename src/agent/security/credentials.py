@@ -36,14 +36,23 @@ class EnvCredentialStore:
     underscores) then the literal name.
     """
 
-    def __init__(self, prefixes: tuple[str, ...] = ()) -> None:
+    def __init__(
+        self,
+        prefixes: tuple[str, ...] = (),
+        *,
+        overrides: dict[str, str] | None = None,
+    ) -> None:
         self.prefixes = prefixes
+        self.overrides = dict(overrides or {})
 
     @staticmethod
     def _env_name(name: str) -> str:
         return name.upper().replace("-", "_").replace(".", "_")
 
     def get(self, name: str) -> str | None:
+        override = self.overrides.get(name)
+        if override:
+            return override
         candidates = [self._env_name(name), name]
         if self.prefixes:
             prefixed = [f"{p.upper()}_{c}" for p in self.prefixes for c in candidates]

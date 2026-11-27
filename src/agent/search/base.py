@@ -37,6 +37,17 @@ class SearchResponse(BaseModel):
 class SearchProvider(Protocol):
     """A web search backend."""
 
-    async def search(self, query: str, *, max_results: int = 5) -> SearchResponse: ...
+    #: URL the provider sends requests to (checked against network grants).
+    endpoint: str
+    #: Name of the credential the provider needs (checked by the skill).
+    credential_name: str
+
+    async def search(
+        self,
+        query: str,
+        *,
+        max_results: int = 5,
+        api_key: str | None = None,
+    ) -> SearchResponse: ...
 
     async def aclose(self) -> None: ...

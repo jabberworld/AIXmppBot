@@ -11,6 +11,8 @@ _ENDPOINT = "https://api.tavily.com/search"
 
 
 class TavilyProvider:
+    credential_name = "tavily-api-key"
+
     def __init__(
         self,
         api_key: str,
@@ -23,12 +25,22 @@ class TavilyProvider:
             raise SkillError("web_search provider 'tavily' requires an API key")
         self.api_key = api_key
         self.base_url = base_url
+        self.endpoint = base_url
         self._client = client or httpx.AsyncClient(timeout=timeout)
         self._owns_client = client is None
 
-    async def search(self, query: str, *, max_results: int = 5) -> SearchResponse:
+    async def search(
+        self,
+        query: str,
+        *,
+        max_results: int = 5,
+        api_key: str | None = None,
+    ) -> SearchResponse:
+        key = api_key or self.api_key
+        if not key:
+            raise SkillError("web_search provider 'tavily' requires an API key")
         payload = {
-            "api_key": self.api_key,
+            "api_key": key,
             "query": query,
             "max_results": max_results,
             "include_answer": True,
