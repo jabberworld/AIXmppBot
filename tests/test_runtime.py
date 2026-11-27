@@ -264,7 +264,7 @@ async def test_room_owner_can_change_mode(tmp_path) -> None:
         anonymous=True,
         affiliation="member",
     )
-    assert reply is None or "owner" in reply.lower()
+    assert reply is None or "permission" in reply.lower()
     assert len(controller.modes) == 1
 
 
@@ -311,6 +311,7 @@ async def test_persona_command_works_in_room(tmp_path) -> None:
     assert reply is not None
     assert "general-assistant" in reply
 
+    # Switching the shared room persona is owner-only by default.
     reply = await runtime.handle_muc(
         room,
         "room@conference.example.com/Bob",
@@ -319,10 +320,36 @@ async def test_persona_command_works_in_room(tmp_path) -> None:
         anonymous=True,
         affiliation="member",
     )
+    assert reply is not None and "permission" in reply.lower()
+    assert manager.active_room_persona(room.jid) == "general-assistant"
+
+    reply = await runtime.handle_muc(
+        room,
+        "room@conference.example.com/Alice",
+        "/persona coder",
+        mentioned=False,
+        anonymous=True,
+        affiliation="owner",
+    )
     assert reply is not None
     assert manager.active_room_persona(room.jid) == "coder"
     # The user's own (DM) persona is unaffected.
     assert manager.active_persona("bob@example.com") == "general-assistant"
+
+
+async def test_denied_muc_command_never_reaches_the_llm(tmp_path) -> None:
+    runtime, client, _, _ = _runtime(tmp_path)
+    room = RoomConfig(jid="room@conference.example.com", nick="Bot", activation="all")
+
+    reply = await runtime.handle_muc(
+        room,
+        "alice@example.com",
+        "/debug",
+        mentioned=True,
+        affiliation="member",
+    )
+    assert reply is not None and "administrators" in reply.lower()
+    assert client.calls == []
 
 
 def test_persona_create_always_allowed_skill() -> None:

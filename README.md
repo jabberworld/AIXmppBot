@@ -200,15 +200,18 @@ rooms automatically.
 | `/ignore Nick` (or `nick:Nick` / `@Nick`) | Room owner (inside the room): ignore a nick in this room |
 | `/unignore <same>` | Remove an ignore entry |
 | `/ignore` | Show the ignore list (room + global) |
-| `/mode mention\|all` | Room owner: change the bot's activation mode (usable inside the room) |
+| `/mode mention\|all` | Room owner (or configured room role): change the bot's activation mode |
 | `/join <room> [nick] [mention\|all]` | Admin: join a public MUC room at runtime |
 | `/leave [room]` | Admin: leave a room |
 | `/rooms` | Admin: list active rooms |
 | `/debug`, `/context`, `/history`, `/tier`, `/usage` | Developer commands (JIDs in `ADMIN_JIDS`) |
 
-Commands are handled before the LLM and are never forwarded as prompts. Room
-commands are available only to administrators (`ADMIN_JIDS`); joined rooms are
-persisted under `data/state/rooms.json` and rejoined automatically after a
+Commands are handled before the LLM and are never forwarded as prompts.
+`/join`, `/leave`, `/rooms` and developer commands require `ADMIN_JIDS`. In a
+room, room-wide actions (`/new`, `/reset`, `/forget`, persona changes, `/mode`
+and nick ignore) are owner-only by default; bot admins are always allowed, and
+`[rooms.permissions]` can grant an action to `admin` or `member`. Joined rooms
+are persisted under `data/state/rooms.json` and rejoined automatically after a
 restart or reconnect.
 
 ### Language

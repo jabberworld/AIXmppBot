@@ -29,6 +29,7 @@ from agent.search.base import SearchProvider
 from agent.security.credentials import EnvCredentialStore, Redactor
 from agent.security.ignore_store import IgnoreStore
 from agent.security.policy import CapabilityPolicy
+from agent.security.room_permissions import RoomPermissionPolicy
 from agent.skills.registry import ConfirmationPolicy, SkillRegistry
 from agent.xmpp.base import BaseTransport
 from agent.xmpp.events import MessageEvent, MUCMessageEvent, PresenceEvent
@@ -91,6 +92,7 @@ class AgentApplication:
 
         self.transport: BaseTransport = build_transport(config)
         for room in self.room_store.load():
+            RoomPermissionPolicy.from_room(room)  # fail fast on a corrupt policy
             self.transport.register_room(room)
 
         self.runtime = AgentRuntime(

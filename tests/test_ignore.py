@@ -191,7 +191,7 @@ def test_room_non_owner_cannot_ignore_nick(tmp_path: Path) -> None:
         tmp_path, is_dev=False, room=RoomConfig(jid=ROOM, nick="Bot"), affiliation="member"
     )
     result = handler.dispatch("/ignore nick:Flooder", context)
-    assert result is not None and "owner" in result.reply.lower()
+    assert result is not None and "permission" in result.reply.lower()
     assert context.ignore_store is not None
     assert context.ignore_store.room_nicks(ROOM) == []
 

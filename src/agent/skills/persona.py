@@ -15,6 +15,7 @@ import re
 from typing import Any, Protocol
 
 from agent.errors import AgentError
+from agent.security.room_permissions import RoomAction
 from agent.skills.base import BaseSkill, SkillContext, SkillResult
 
 _MAX_DOC_CHARS = 4000
@@ -133,6 +134,8 @@ class PersonaCreateSkill(BaseSkill):
         tr = get_translator()
         if context.personas is None:
             return SkillResult.failure(tr.t("persona.unavailable"))
+        if context.room_jid and not context.can_room(RoomAction.MANAGE_PERSONA):
+            return SkillResult.failure(tr.t("persona.room_owner_only"))
 
         name = str(arguments["name"]).strip()
         documents = {

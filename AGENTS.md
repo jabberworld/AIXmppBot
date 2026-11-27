@@ -189,16 +189,20 @@ errors, so regressions should be treated as failures.
   registers the room on the transport and persists it to
   `data/state/rooms.json` (`RoomStore`). Config-defined rooms and runtime rooms
   share the transport's room map; C2S rejoins them all on reconnect.
-- `/mode mention|all` is **room-owner-only** and runs *inside* the room before
-  the mention gate. Ownership comes from MUC affiliation (`owner`), which the
-  server exposes even in anonymous rooms (parsed from `muc#user/item`, cached by
-  xep_0045). It updates the in-memory `RoomConfig` and persists the change.
+- Room-wide actions (`/mode`, `/new`, `/reset`, `/forget`, persona changes and
+  nick ignore) are guarded by `security/room_permissions.py`. Defaults are
+  owner-only; bot admins (`dev_command_jids`) are always allowed. A room can
+  grant an action to `admin`/`member` via `[rooms.permissions]`; unknown actions
+  or roles fail at config validation. Slash commands are always intercepted
+  before the mention gate: a denied command returns a localised reply and never
+  reaches the LLM.
 - Personas are **scope-aware**: `PersonaManager` has `*_room_*` methods mirroring
   the user ones, and `_PersonaCommandAdapter` routes to the room scope when
-  `room_jid` is set. `_run_loop` resolves the room persona in MUC. Public
-  commands (`_PUBLIC_COMMANDS` in `runtime.py`) — including `/persona` — are
-  handled before the mention gate and are available to any authorized occupant;
-  owner/admin/dev commands are not.
+  `room_jid` is set. `_run_loop` resolves the room persona in MUC. Any occupant
+  may show/list personas; only the configured room role may create, delete,
+  reset or switch the room persona. The `persona_create` skill checks
+  `SkillContext.room_actions` (`RoomAction.MANAGE_PERSONA`) and is not offered
+  to occupants who may not manage the room persona.
 - Persona names are validated by `personas/naming.py` (`validate_persona_name`):
   Unicode letters/digits from any script (Cyrillic included) plus `. _ -`, NFC
   normalised and lowercased. Never reintroduce an ASCII-only regex — it breaks

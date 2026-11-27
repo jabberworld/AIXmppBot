@@ -19,7 +19,7 @@ from agent.memory.store import DataLayout, FilesystemMemoryStore, FilesystemSess
 from agent.memory.summarize import Compactor
 from agent.net.attachments import AttachmentBundle, AttachmentHandler
 from agent.personas.manager import PersonaManager
-from agent.runtime.commands import CommandContext, CommandHandler
+from agent.runtime.commands import CommandContext, CommandHandler, parse_command
 from agent.runtime.loop import AgentLoop, LoopOutcome
 from agent.runtime.prompts import build_system_message
 from agent.runtime.rooms import RoomController
@@ -29,23 +29,11 @@ from agent.security.capabilities import CapabilitySet
 from agent.security.confirmation import PendingActionStore, classify_reply
 from agent.security.credentials import CredentialStore, EnvCredentialStore, Redactor
 from agent.security.ignore_store import IgnoreStore
+from agent.security.room_permissions import RoomAction, RoomPermissionPolicy
 from agent.skills.base import SkillContext
 from agent.skills.registry import SkillRegistry
 
 log = logging.getLogger(__name__)
-
-#: Commands any authorized occupant may run inside a room. Administrative,
-#: owner-only and developer commands are intentionally excluded.
-_PUBLIC_COMMANDS = frozenset(
-    {"new", "reset", "forget", "status", "ping", "help", "start", "persona", "skills"}
-)
-
-
-def _is_public_command(text: str) -> bool:
-    from agent.runtime.commands import parse_command
-
-    parsed = parse_command(text)
-    return parsed is not None and parsed[0] in _PUBLIC_COMMANDS
 
 
 @dataclass
@@ -122,7 +110,14 @@ class AgentRuntime:
 
     # -- capability context ---------------------------------------------
 
-    def _skill_context(self, jid: str, scope: str, *, room_jid: str | None = None) -> SkillContext:
+    def _skill_context(
+        self,
+        jid: str,
+        scope: str,
+        *,
+        room_jid: str | None = None,
+        room_actions: frozenset[RoomAction] = frozenset(),
+    ) -> SkillContext:
         # Capabilities are resolved per skill at execution time by the registry;
         # the context intentionally starts with an empty grant set.
         return SkillContext(
@@ -130,6 +125,7 @@ class AgentRuntime:
             capabilities=CapabilitySet(),
             redactor=self.redactor,
             room_jid=room_jid,
+            room_actions=room_actions,
             session_id=scope,
             credential_store=self.credentials,
             personas=self.personas,
@@ -218,17 +214,25 @@ class AgentRuntime:
             budget=room.history_token_budget or self.config.llm.muc_history_token_budget,
         )
 
-        confirmation = await self._resolve_confirmation(text, scope, sender_jid, room=room)
+        confirmation = await self._resolve_confirmation(
+            text, scope, sender_jid, room=room, affiliation=affiliation
+        )
         if confirmation is not None:
             return confirmation
 
-        # Commands are handled before the mention gate so they work without a
-        # mention. Room owners/admins may run any command (e.g. "/mode all");
-        # ordinary occupants may run the safe user-facing commands.
-        is_privileged = self.authorizer.is_dev(sender_jid) or affiliation in {"owner", "admin"}
-        if is_privileged or _is_public_command(text):
+        # Slash commands are always intercepted before the mention gate (and
+        # therefore never reach the LLM). The command handler enforces its own
+        # room permissions, so even a denied command produces a reply, not a
+        # model turn.
+        if parse_command(text) is not None:
             command_result = await self._maybe_command(
-                text, sender_jid, session, scope, room=room, affiliation=affiliation
+                text,
+                sender_jid,
+                session,
+                scope,
+                room=room,
+                affiliation=affiliation,
+                room_permissions=RoomPermissionPolicy.from_room(room),
             )
             if command_result is not None:
                 return command_result
@@ -252,6 +256,7 @@ class AgentRuntime:
                 room=room,
                 extra_instructions=extra,
                 images=bundle.images if bundle is not None else None,
+                affiliation=affiliation,
             )
             self._record_usage(scope, outcome)
             prompt = self._offer_confirmation(outcome, scope, sender_jid)
@@ -308,6 +313,7 @@ class AgentRuntime:
         extra_instructions: str,
         images: list[str] | None = None,
         confirmations_required: set[str] | None = None,
+        affiliation: str = "",
     ) -> LoopOutcome:
         await self._maybe_compact(session)
 
@@ -347,8 +353,20 @@ class AgentRuntime:
             max_tool_rounds=self.config.agent.max_tool_rounds,
             tier=tier,
         )
-        skill_context = self._skill_context(jid, scope, room_jid=room.jid if room else None)
-        allowed = self._allowed_skills(room, persona_skills)
+        room_actions = (
+            RoomPermissionPolicy.from_room(room).allowed_actions(
+                affiliation=affiliation, is_dev=self.authorizer.is_dev(jid)
+            )
+            if room is not None
+            else frozenset()
+        )
+        skill_context = self._skill_context(
+            jid,
+            scope,
+            room_jid=room.jid if room else None,
+            room_actions=room_actions,
+        )
+        allowed = self._allowed_skills(room, persona_skills, room_actions=room_actions)
         try:
             return await loop.run(
                 messages,
@@ -365,7 +383,13 @@ class AgentRuntime:
     # -- confirmation flow (SPEC §51) ------------------------------------
 
     async def _resolve_confirmation(
-        self, text: str, scope: str, jid: str, *, room: RoomConfig | None
+        self,
+        text: str,
+        scope: str,
+        jid: str,
+        *,
+        room: RoomConfig | None,
+        affiliation: str = "",
     ) -> str | None:
         """Handle a reply to a pending confirmation.
 
@@ -385,7 +409,19 @@ class AgentRuntime:
             return self.translator.t("runtime.cancelled")
         if action.jid != jid:
             return self.translator.t("runtime.wrong_confirm_jid")
-        context = self._skill_context(jid, scope, room_jid=room.jid if room else None)
+        room_actions = (
+            RoomPermissionPolicy.from_room(room).allowed_actions(
+                affiliation=affiliation, is_dev=self.authorizer.is_dev(jid)
+            )
+            if room is not None
+            else frozenset()
+        )
+        context = self._skill_context(
+            jid,
+            scope,
+            room_jid=room.jid if room else None,
+            room_actions=room_actions,
+        )
         result = await self.skills.execute(
             action.skill,
             action.arguments,
@@ -447,13 +483,22 @@ class AgentRuntime:
     _ALWAYS_ALLOWED_SKILLS = frozenset({"persona_create"})
 
     def _allowed_skills(
-        self, room: RoomConfig | None, persona_skills: set[str] | None
+        self,
+        room: RoomConfig | None,
+        persona_skills: set[str] | None,
+        *,
+        room_actions: frozenset[RoomAction] = frozenset(),
     ) -> set[str] | None:
         configured = set(self.config.skills.enabled)
         allowed: set[str] | None = configured or None
         if persona_skills is not None:
             merged = set(persona_skills) | self._ALWAYS_ALLOWED_SKILLS
             allowed = merged if allowed is None else allowed & merged
+        if room is not None and RoomAction.MANAGE_PERSONA not in room_actions:
+            # Do not advertise a tool the sender's room role may not use.
+            if allowed is None:
+                allowed = {registration.name for registration in self.skills.all()}
+            allowed = allowed - self._ALWAYS_ALLOWED_SKILLS
         return allowed
 
     def _record_usage(self, scope: str, outcome: LoopOutcome) -> None:
@@ -472,6 +517,7 @@ class AgentRuntime:
         *,
         room: RoomConfig | None,
         affiliation: str = "",
+        room_permissions: RoomPermissionPolicy | None = None,
     ) -> str | None:
         usage = self.usage_for(scope)
         context = CommandContext(
@@ -499,6 +545,7 @@ class AgentRuntime:
             current_room=room,
             affiliation=affiliation,
             ignore_store=self.ignore_store,
+            room_permissions=room_permissions,
         )
         result = self.commands.dispatch(text, context)
         if result is None or not result.handled:

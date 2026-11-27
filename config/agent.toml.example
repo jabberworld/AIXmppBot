@@ -129,3 +129,13 @@ jid = "room@conference.example.com"
 nick = "AI-Agent"
 activation = "mention"   # "mention" or "all"
 history_token_budget = 80000
+
+# Per-room permissions for room-wide actions. Default: every action is
+# owner-only; bot administrators (dev_command_jids) are always allowed.
+# Roles: "owner", "admin", "member".
+# [rooms.permissions]
+# reset_session = ["owner", "admin"]
+# clear_memory = ["owner"]
+# manage_persona = ["owner"]
+# change_mode = ["owner", "admin"]
+# ignore_nicks = ["owner", "admin"]

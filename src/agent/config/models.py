@@ -107,6 +107,12 @@ class RoomConfig(BaseModel):
 
     password: str = ""
 
+    #: Optional per-room permission overrides, keyed by room action (e.g.
+    #: ``reset_session``, ``manage_persona``, ``change_mode``). Values are MUC
+    #: roles (``owner``, ``admin``, ``member``). Unset actions default to the
+    #: room owner; bot administrators are always allowed.
+    permissions: dict[str, list[str]] = Field(default_factory=dict)
+
 
 class LLMTierConfig(BaseModel):
     """Model identifiers per capability tier (``provider:model``)."""

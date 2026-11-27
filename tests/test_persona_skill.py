@@ -8,11 +8,12 @@ from agent.config.models import PersonaConfig
 from agent.memory.store import DataLayout
 from agent.personas.manager import PersonaManager
 from agent.security.capabilities import CapabilitySet
+from agent.security.room_permissions import RoomAction
 from agent.skills.base import SkillContext
 from agent.skills.persona import PersonaCreateSkill
 
 
-def _setup(tmp_path: Path, *, room: bool = False):
+def _setup(tmp_path: Path, *, room: bool = False, room_admin: bool = True):
     layout = DataLayout(tmp_path / "data")
     manager = PersonaManager(layout, PersonaConfig(default_persona="general-assistant"))
     context = SkillContext(
@@ -20,6 +21,9 @@ def _setup(tmp_path: Path, *, room: bool = False):
         room_jid="room@conference.example.com" if room else None,
         capabilities=CapabilitySet(),
         personas=manager,
+        room_actions=(
+            frozenset({RoomAction.MANAGE_PERSONA}) if room and room_admin else frozenset()
+        ),
     )
     return PersonaCreateSkill(), manager, context
 
@@ -76,6 +80,17 @@ async def test_room_scoped_persona(tmp_path: Path) -> None:
     assert manager.active_room_persona("room@conference.example.com") == "room-bot"
     # The user's own scope is untouched.
     assert "room-bot" not in manager.list_user_personas("alice@example.com")
+
+
+async def test_room_persona_requires_room_permission(tmp_path: Path) -> None:
+    skill, manager, context = _setup(tmp_path, room=True, room_admin=False)
+    result = await skill.execute(
+        {"name": "room-bot", "identity": "I am the room bot.", "instructions": "Be terse."},
+        context,
+    )
+    assert not result.ok
+    assert result.error
+    assert "room-bot" not in manager.list_room_personas("room@conference.example.com")
 
 
 async def test_tier_and_skills_persisted(tmp_path: Path) -> None:

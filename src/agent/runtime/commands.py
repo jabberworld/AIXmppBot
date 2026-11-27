@@ -15,6 +15,7 @@ from agent.i18n import DEFAULT_LOCALE, Translator, get_translator
 from agent.runtime.rooms import RoomController
 from agent.runtime.sessions import Session
 from agent.security.ignore_store import IgnoreStore, classify_target
+from agent.security.room_permissions import RoomAction, RoomPermissionPolicy
 
 
 class PersonaCommands(Protocol):
@@ -52,6 +53,9 @@ class CommandContext:
     affiliation: str = ""
     #: Runtime ignore-list store (``/ignore``). ``None`` disables the commands.
     ignore_store: IgnoreStore | None = None
+    #: Effective room permission policy. ``None`` derives it from
+    #: ``current_room``; the runtime injects the resolved policy.
+    room_permissions: RoomPermissionPolicy | None = None
 
     def tr(self, key: str, /, **kwargs: object) -> str:
         translator = self.translator or get_translator()
@@ -130,6 +134,9 @@ class CommandHandler:
     # -- user commands ---------------------------------------------------
 
     def _cmd_new(self, args: list[str], context: CommandContext) -> CommandResult:
+        denied = self._require_room_action(context, RoomAction.RESET_SESSION)
+        if denied:
+            return denied
         return CommandResult(
             handled=True,
             reply=context.tr("command.new"),
@@ -137,9 +144,17 @@ class CommandHandler:
         )
 
     def _cmd_reset(self, args: list[str], context: CommandContext) -> CommandResult:
+        denied = self._require_room_action(context, RoomAction.RESET_SESSION)
+        if denied:
+            return denied
         return CommandResult(handled=True, reply=context.tr("command.reset"), new_session=True)
 
     def _cmd_forget(self, args: list[str], context: CommandContext) -> CommandResult:
+        denied = self._require_room_action(context, RoomAction.CLEAR_MEMORY) or (
+            self._require_room_action(context, RoomAction.RESET_SESSION)
+        )
+        if denied:
+            return denied
         return CommandResult(
             handled=True,
             reply=context.tr("command.forget"),
@@ -180,6 +195,10 @@ class CommandHandler:
             return CommandResult(handled=True, reply=context.tr("persona.active", name=active))
         sub = args[0].lower()
         rest = args[1:]
+        if sub != "list":
+            denied = self._require_room_action(context, RoomAction.MANAGE_PERSONA)
+            if denied:
+                return denied
         try:
             if sub == "list":
                 names = manager.list(context.jid)
@@ -313,8 +332,9 @@ class CommandHandler:
         room = context.current_room
         if room is None:
             return CommandResult(handled=True, reply=context.tr("room.mode.not_in_room"))
-        if context.affiliation != "owner":
-            return CommandResult(handled=True, reply=context.tr("room.owner_only"))
+        denied = self._require_room_action(context, RoomAction.CHANGE_MODE)
+        if denied:
+            return denied
         if not args:
             return CommandResult(
                 handled=True,
@@ -354,8 +374,9 @@ class CommandHandler:
         room = context.current_room
         if room is None:
             return CommandResult(handled=True, reply=context.tr("ignore.nick_in_dm"))
-        if not context.is_dev and context.affiliation != "owner":
-            return CommandResult(handled=True, reply=context.tr("ignore.nick_owner_only"))
+        denied = self._require_room_action(context, RoomAction.IGNORE_NICKS)
+        if denied:
+            return denied
         assert context.ignore_store is not None
         added = context.ignore_store.add_nick(room.jid, nick)
         key = "ignore.added" if added else "ignore.exists"
@@ -386,8 +407,9 @@ class CommandHandler:
             room = context.current_room
             if room is None:
                 return CommandResult(handled=True, reply=context.tr("ignore.nick_in_dm"))
-            if not context.is_dev and context.affiliation != "owner":
-                return CommandResult(handled=True, reply=context.tr("ignore.nick_owner_only"))
+            denied = self._require_room_action(context, RoomAction.IGNORE_NICKS)
+            if denied:
+                return denied
             removed = context.ignore_store.remove_nick(room.jid, value)
             key = "ignore.removed" if removed else "ignore.not_found"
             return CommandResult(
@@ -427,6 +449,24 @@ class CommandHandler:
             else:
                 lines.append("    " + context.tr("ignore.none"))
         return "\n".join(lines)
+
+    # -- room permissions -------------------------------------------------
+
+    def _require_room_action(
+        self, context: CommandContext, action: RoomAction
+    ) -> CommandResult | None:
+        """Deny a room-wide action unless the sender's role is allowed.
+
+        Outside a room there is nothing to restrict. Inside a room the policy
+        defaults to the owner and always allows bot administrators; a room may
+        grant the action to ``admin``/``member`` via ``[rooms.permissions]``.
+        """
+        if context.current_room is None:
+            return None
+        policy = context.room_permissions or RoomPermissionPolicy.from_room(context.current_room)
+        if policy.allows(action, affiliation=context.affiliation, is_dev=context.is_dev):
+            return None
+        return CommandResult(handled=True, reply=context.tr("room.not_permitted"))
 
     # -- developer commands ----------------------------------------------
 

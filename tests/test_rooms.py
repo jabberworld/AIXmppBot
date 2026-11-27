@@ -128,7 +128,44 @@ def test_rooms_admin_only(tmp_path: Path) -> None:
 # -- /mode (room owner only) -------------------------------------------------
 
 
-def _room_context(tmp_path: Path, *, affiliation: str, activation: str = "mention"):
+class RecordingPersonas:
+    """Minimal room-aware persona backend for command permission tests."""
+
+    def __init__(self) -> None:
+        self.created: list[tuple[str, str]] = []
+        self.selected: list[str] = []
+        self.deleted: list[str] = []
+        self.listed = 0
+
+    def list(self, jid: str) -> list[str]:
+        self.listed += 1
+        return ["default"]
+
+    def active(self, jid: str) -> str:
+        return "default"
+
+    def select(self, jid: str, name: str) -> None:
+        self.selected.append(name)
+
+    def reset(self, jid: str) -> None:
+        self.selected.append("reset")
+
+    def create(self, jid: str, name: str, description: str = "") -> None:
+        self.created.append((jid, name))
+
+    def delete(self, jid: str, name: str) -> None:
+        self.deleted.append(name)
+
+
+def _room_context(
+    tmp_path: Path,
+    *,
+    affiliation: str,
+    activation: str = "mention",
+    is_dev: bool = False,
+    permissions: dict[str, list[str]] | None = None,
+    personas: RecordingPersonas | None = None,
+):
     config = make_config()
     layout = DataLayout(tmp_path / "data")
     store = FilesystemSessionStore(layout.memory_dir)
@@ -139,17 +176,23 @@ def _room_context(tmp_path: Path, *, affiliation: str, activation: str = "mentio
         budget=1000,
     )
     controller = FakeRoomController()
-    room = RoomConfig(jid="room@conference.example.com", nick="Bot", activation=activation)
+    room = RoomConfig(
+        jid="room@conference.example.com",
+        nick="Bot",
+        activation=activation,
+        permissions=permissions or {},
+    )
     controller._rooms[room.jid.lower()] = room  # noqa: SLF001
     context = CommandContext(
         session=session,
         config=config,
         jid="room@conference.example.com/Alice",
-        is_dev=False,
+        is_dev=is_dev,
         translator=Translator("en"),
         rooms=controller,
         current_room=room,
         affiliation=affiliation,
+        personas=personas,
     )
     return CommandHandler(config, translator=Translator("en")), context, controller
 
@@ -167,7 +210,7 @@ def test_mode_non_owner_denied(tmp_path: Path) -> None:
     result = handler.dispatch("/mode all", context)
     assert result is not None
     assert result.set_room_mode is None
-    assert "owner" in result.reply.lower()
+    assert "permission" in result.reply.lower()
 
 
 def test_mode_anonymous_owner_denied_without_affiliation(tmp_path: Path) -> None:
@@ -199,6 +242,69 @@ def test_mode_requires_room_context(tmp_path: Path) -> None:
     result = handler.dispatch("/mode all", context)
     assert result is not None
     assert "inside a room" in result.reply
+
+
+# -- room-wide permissions ---------------------------------------------------
+
+
+def test_room_reset_requires_owner_by_default(tmp_path: Path) -> None:
+    handler, context, _ = _room_context(tmp_path, affiliation="member")
+    result = handler.dispatch("/new", context)
+    assert result is not None
+    assert not result.new_session
+    assert "permission" in result.reply.lower()
+
+
+def test_room_admin_can_reset_when_granted(tmp_path: Path) -> None:
+    handler, context, _ = _room_context(
+        tmp_path,
+        affiliation="admin",
+        permissions={"reset_session": ["owner", "admin"]},
+    )
+    result = handler.dispatch("/new", context)
+    assert result is not None
+    assert result.new_session
+
+
+def test_bot_admin_can_reset_in_room(tmp_path: Path) -> None:
+    handler, context, _ = _room_context(tmp_path, affiliation="member", is_dev=True)
+    result = handler.dispatch("/new", context)
+    assert result is not None
+    assert result.new_session
+
+
+def test_room_forget_requires_owner_by_default(tmp_path: Path) -> None:
+    handler, context, _ = _room_context(tmp_path, affiliation="admin")
+    result = handler.dispatch("/forget", context)
+    assert result is not None
+    assert not result.forget_memory
+    assert "permission" in result.reply.lower()
+
+
+def test_room_persona_create_requires_owner(tmp_path: Path) -> None:
+    personas = RecordingPersonas()
+    handler, context, _ = _room_context(tmp_path, affiliation="member", personas=personas)
+    result = handler.dispatch("/persona create room-buddy", context)
+    assert result is not None
+    assert personas.created == []
+    assert "permission" in result.reply.lower()
+
+
+def test_room_persona_create_allowed_for_owner(tmp_path: Path) -> None:
+    personas = RecordingPersonas()
+    handler, context, _ = _room_context(tmp_path, affiliation="owner", personas=personas)
+    result = handler.dispatch("/persona create room-buddy", context)
+    assert result is not None
+    assert personas.created == [("room@conference.example.com/Alice", "room-buddy")]
+
+
+def test_room_persona_list_is_public(tmp_path: Path) -> None:
+    personas = RecordingPersonas()
+    handler, context, _ = _room_context(tmp_path, affiliation="member", personas=personas)
+    result = handler.dispatch("/persona list", context)
+    assert result is not None
+    assert personas.listed == 1
+    assert "default" in result.reply
 
 
 # -- persistence -------------------------------------------------------------

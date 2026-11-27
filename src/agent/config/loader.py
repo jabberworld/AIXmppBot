@@ -123,3 +123,9 @@ def _cross_validate(config: AppConfig) -> None:
             "allowed_domains contains '*' but security.allow_wildcard is false. "
             "Set allow_wildcard=true to explicitly enable this."
         )
+
+    # Local import keeps config parsing free of security imports until validation.
+    from agent.security.room_permissions import RoomPermissionPolicy
+
+    for room in config.rooms:
+        RoomPermissionPolicy.from_room(room)

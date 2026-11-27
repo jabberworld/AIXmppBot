@@ -1,6 +1,6 @@
 {
   "command.unknown": "Unknown command: /{name}. Try /help.",
-  "command.help.public": "Available commands:\n/new        start a new session (archive current)\n/reset      clear the current session\n/forget     clear the session and long-term memory\n/status     show agent and session status\n/ping       connectivity check\n/help       show this help\n\nPersonas:\n/persona            show the active persona\n/persona list       list available personas\n/persona <name>     switch persona\n/persona reset      revert to the default persona\n/persona create <name>\n/persona delete <name>\n\nSkills:\n/skills     list enabled skills\n\nIn a room (owner only):\n/mode mention|all   change how the bot responds",
+  "command.help.public": "Available commands:\n/new        start a new session (archive current)\n/reset      clear the current session\n/forget     clear the session and long-term memory\n/status     show agent and session status\n/ping       connectivity check\n/help       show this help\n\nPersonas:\n/persona            show the active persona\n/persona list       list available personas\n/persona <name>     switch persona\n/persona reset      revert to the default persona\n/persona create <name>\n/persona delete <name>\n\nSkills:\n/skills     list enabled skills\n\nIn a room, room-wide commands and persona changes follow the room's permission policy (owner by default; bot admins are always allowed).\n\nRoom settings:\n/mode mention|all   change how the bot responds",
   "command.help.admin": "\n\nDeveloper commands (administrators only):\n/debug      configuration summary with secrets redacted\n/context    context-window usage\n/history    recent transcript events\n/tier       show the active model tier\n/usage      token usage for this session\n\nRooms:\n/join <room> [nick] [mention|all]   join a public room\n/leave [room]                       leave a room\n/rooms                              list active rooms\n/mode mention|all                   room owner: change how the bot responds\n\nIgnore (JID/domain global, nick per-room):\n/ignore user@domain | domain        admin: ignore a JID or domain everywhere\n/ignore Name | nick:Name | @Name    room owner: ignore a nick in this room\n/unignore <same>                    remove an entry\n/ignore                             show the ignore list",
 
   "command.new": "Started a new session. Previous transcript is archived.",
@@ -20,6 +20,7 @@
   "persona.none": "No personas defined.",
   "persona.list_header": "Personas:",
   "persona.reset": "Persona reset to default ({name}).",
+  "persona.room_owner_only": "Only the room owner can create or change the room persona.",
   "persona.created": "Persona '{name}' created.",
   "persona.deleted": "Persona '{name}' deleted.",
   "persona.switched": "Switched to persona '{name}'.",
@@ -54,6 +55,7 @@
   "room.mode.set": "Activation mode for {room} set to '{mode}'.",
   "room.mode.invalid": "Unknown mode '{mode}'. Use 'mention' or 'all'.",
   "room.mode.not_in_room": "This command can only be used inside a room.",
+  "room.not_permitted": "You do not have permission to do this in this room.",
   "room.owner_only": "Only the room owner can change this.",
 
   "ignore.usage": "Usage: /ignore Name (in a room) · /ignore user@domain | domain (admin) · /unignore ...",

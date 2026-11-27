@@ -16,6 +16,7 @@ from agent.errors import AuthorizationError
 from agent.llm.base import ToolSpec
 from agent.security.capabilities import CapabilityGrant, CapabilitySet
 from agent.security.credentials import CredentialStore, Redactor
+from agent.security.room_permissions import RoomAction
 
 
 class SkillResult(BaseModel):
@@ -78,6 +79,13 @@ class SkillContext:
     #: Persona manager, injected only for the persona skill. Skills never touch
     #: persona storage directly; they call this with validated arguments.
     personas: Any | None = None
+    #: Room-wide actions the sender may perform in this room (resolved by the
+    #: runtime from the room permission policy). Empty outside a room.
+    room_actions: frozenset[RoomAction] = field(default_factory=frozenset)
+
+    def can_room(self, action: RoomAction) -> bool:
+        """Whether the current sender may perform *action* in this room."""
+        return action in self.room_actions
 
     def redact(self, text: str) -> str:
         return self.redactor.redact(text) if self.redactor else text
