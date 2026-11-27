@@ -281,6 +281,18 @@ def test_room_forget_requires_owner_by_default(tmp_path: Path) -> None:
     assert "permission" in result.reply.lower()
 
 
+def test_room_admin_can_forget_when_granted(tmp_path: Path) -> None:
+    handler, context, _ = _room_context(
+        tmp_path,
+        affiliation="admin",
+        permissions={"clear_memory": ["owner", "admin"]},
+    )
+    result = handler.dispatch("/forget", context)
+    assert result is not None
+    assert result.forget_memory
+    assert result.new_session
+
+
 def test_room_persona_create_requires_owner(tmp_path: Path) -> None:
     personas = RecordingPersonas()
     handler, context, _ = _room_context(tmp_path, affiliation="member", personas=personas)

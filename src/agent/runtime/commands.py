@@ -150,9 +150,7 @@ class CommandHandler:
         return CommandResult(handled=True, reply=context.tr("command.reset"), new_session=True)
 
     def _cmd_forget(self, args: list[str], context: CommandContext) -> CommandResult:
-        denied = self._require_room_action(context, RoomAction.CLEAR_MEMORY) or (
-            self._require_room_action(context, RoomAction.RESET_SESSION)
-        )
+        denied = self._require_room_action(context, RoomAction.CLEAR_MEMORY)
         if denied:
             return denied
         return CommandResult(
