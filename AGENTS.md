@@ -9,9 +9,10 @@ Done (§67). Read it before implementing a new phase.
 **Phases 1–2 are implemented** under `src/agent/`, plus part of Phase 3:
 per-skill capabilities, confirmations, prompt-injection hardening and SQLite
 quota enforcement (global/per-user daily budgets, `reject` or `fallback_light`)
-are live. Still missing from Phase 3 (do not claim or scaffold them as working):
-GitHub/REST/JIRA/Front skills, generated skills and cost tracking. Phases 4–7 are
-not started. Do not add a feature as if implemented unless it is genuinely
+are live, plus a read-only GitHub skill (repositories, issues, PRs, commits and
+search). Still missing from Phase 3 (do not claim or scaffold them as working):
+GitHub write operations, REST/JIRA/Front skills, generated skills and cost
+tracking. Phases 4–7 are not started. Do not add a feature as if implemented unless it is genuinely
 working — stage unimplemented work explicitly (SPEC §62).
 
 Goal: a production-oriented XMPP AI agent in Python 3.12–3.13 (Slixmpp 1.10.0,
@@ -104,6 +105,10 @@ errors, so regressions should be treated as failures.
   refuses traversal; Alice can never read Bob's memory (SPEC §15, §57).
 - Sessions are JSONL, long-term memory is Markdown, and the future SQLite/Postgres
   backends sit behind `SessionStore` / `MemoryStore` protocols (SPEC §46).
+- The `github` skill is read-only by construction (GET only, fixed
+  `api.github.com` base, token via `context.credential("github-token")`,
+  responses fenced as untrusted). Never add write methods without confirmation
+  and an explicit capability policy.
 - Token quotas live in `data/state/usage.db` (stdlib SQLite, WAL) behind
   `agent/quotas/`. `QuotaManager` checks the estimated cost before each LLM call
   and records actual usage afterwards; compaction usage is recorded globally.

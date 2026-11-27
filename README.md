@@ -61,6 +61,10 @@ loop with tools, and persists per-user / per-room history and memory.
 - **Token quotas**: SQLite-backed daily global and per-user budgets, enforced
   before each model call; `on_exceed` can reject the turn or fall back to the
   light model tier. `/usage` shows today's usage.
+- **Read-only GitHub**: repositories, issues, pull requests, commits and
+  repository search via `api.github.com`. The token is resolved through the
+  credential guard and responses are fenced as untrusted data. Write operations
+  are intentionally not implemented.
 
 ### Phase 2 — Memory + Skills
 

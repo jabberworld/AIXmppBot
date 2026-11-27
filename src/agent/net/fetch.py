@@ -63,16 +63,28 @@ class SafeFetcher:
         )
         self._owns_client = client is None
 
-    async def fetch(self, url: str) -> FetchResult:
+    async def fetch(
+        self,
+        url: str,
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> FetchResult:
         current = url
+        origin_host = ""
         for _ in range(_MAX_REDIRECTS + 1):
             validated = validate_public_url(current, allow_private=self.allow_private)
+            if not origin_host:
+                origin_host = validated.host
             # Reject credentials in the URL: they must never reach logs or history.
             if "@" in current.split("://", 1)[-1].split("?", 1)[0]:
                 raise SecurityError("URLs with embedded credentials are not allowed")
 
+            # Never forward credentials to a different host after a redirect.
+            hop_headers = headers if validated.host == origin_host else None
             try:
-                async with self._client.stream("GET", validated.url) as response:
+                async with self._client.stream(
+                    "GET", validated.url, headers=hop_headers
+                ) as response:
                     if response.is_redirect:
                         location = response.headers.get("location")
                         if not location:

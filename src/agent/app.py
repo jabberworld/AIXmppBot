@@ -150,6 +150,7 @@ class AgentApplication:
                     self.redactor.register(value)
 
     def _register_skills(self, registry: SkillRegistry) -> None:
+        from agent.skills.github import GitHubSkill
         from agent.skills.memory import MemoryRecallSkill, MemoryStoreSkill
         from agent.skills.persona import PersonaCreateSkill
         from agent.skills.url_fetch import UrlFetchSkill
@@ -171,6 +172,20 @@ class AgentApplication:
             UrlFetchSkill(self.fetcher),
             [CapabilityGrant.parse("network")],
         )
+
+        github_config = self.config.skills.github
+        if github_config.get("enabled"):
+            self._register_with_defaults(
+                registry,
+                GitHubSkill(
+                    self.fetcher,
+                    default_owner=str(github_config.get("default_owner", "") or ""),
+                ),
+                [
+                    CapabilityGrant.parse("network", ["api.github.com:443"]),
+                    CapabilityGrant.parse("credential", ["github-token"]),
+                ],
+            )
 
         search_config = self.config.skills.web_search
         if search_config.get("enabled"):

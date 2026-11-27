@@ -111,6 +111,7 @@ api_key = "${TAVILY_API_KEY:-}"
 max_results = 5
 
 [skills.github]
+# Read-only: repositories, issues, pull requests, commits and search.
 enabled = false
 token = "${GITHUB_TOKEN:-}"
 default_owner = ""
