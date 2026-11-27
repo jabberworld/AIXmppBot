@@ -381,6 +381,7 @@ class AgentRuntime:
             self.skills,
             max_tool_rounds=self.config.agent.max_tool_rounds,
             tier=tier,
+            max_tokens=self.config.llm.max_tokens,
             quota=quota_guard,
         )
         room_actions = (
