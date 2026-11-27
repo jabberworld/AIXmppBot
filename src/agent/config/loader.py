@@ -137,6 +137,42 @@ def _cross_validate(config: AppConfig) -> None:
 
     _cross_validate_tasks(config)
     _cross_validate_presence_triggers(config)
+    _cross_validate_webhooks(config)
+
+
+def _cross_validate_webhooks(config: AppConfig) -> None:
+    from agent.security.authorization import Authorizer
+
+    webhooks = config.webhooks
+    if not webhooks.enabled:
+        return
+    if not webhooks.routes:
+        raise ConfigError("webhooks.enabled requires at least one [[webhooks.routes]] entry")
+    if not 1 <= webhooks.port <= 65535:
+        raise ConfigError("webhooks.port must be between 1 and 65535")
+    if webhooks.max_body_bytes <= 0 or webhooks.rate_limit_per_minute <= 0:
+        raise ConfigError("webhook size/rate limits must be positive")
+
+    authorizer = Authorizer(config.security)
+    room_jids = {room.jid.lower() for room in config.rooms}
+    seen: set[str] = set()
+    for route in webhooks.routes:
+        if route.id in seen:
+            raise ConfigError(f"Duplicate webhook route id: {route.id}")
+        seen.add(route.id)
+        if bool(route.jid) == bool(route.room_jid):
+            raise ConfigError(
+                f"Webhook route {route.id!r} must set exactly one of jid or room_jid."
+            )
+        if route.jid and not authorizer.check(route.jid).allowed:
+            raise ConfigError(
+                f"Webhook route {route.id!r} targets an unauthorized JID: {route.jid}"
+            )
+        if route.room_jid and route.room_jid.lower() not in room_jids:
+            raise ConfigError(
+                f"Webhook route {route.id!r} targets a room that is not configured: "
+                f"{route.room_jid}"
+            )
 
 
 def _cross_validate_presence_triggers(config: AppConfig) -> None:

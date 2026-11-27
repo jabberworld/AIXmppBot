@@ -25,11 +25,13 @@ ollama = ["httpx>=0.27"]
 mcp = ["mcp>=1.0"]
 rag = ["numpy>=1.26"]
 postgres = ["asyncpg>=0.29"]
+webhooks = ["aiohttp>=3.9"]
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
     "mypy>=1.10",
     "ruff>=0.5",
+    "aiohttp>=3.9",
 ]
 
 [project.scripts]

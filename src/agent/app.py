@@ -153,6 +153,7 @@ class AgentApplication:
             self.deferred_queue,
             self._deliver_deferred,
         )
+        self.webhook_server: Any = None
         self._wire_transport()
         self._stop = asyncio.Event()
 
@@ -273,6 +274,15 @@ class AgentApplication:
         await self.transport.connect()
         await self.scheduler.start()
         await self.deferred_worker.start()
+        if self.config.webhooks.enabled:
+            try:
+                from agent.webhooks import WebhookServer
+            except ImportError as exc:  # pragma: no cover - optional extra
+                raise ConfigError(
+                    "webhooks.enabled requires the 'webhooks' extra (aiohttp)"
+                ) from exc
+            self.webhook_server = WebhookServer(self.config.webhooks, self.deferred_queue)
+            await self.webhook_server.start()
         log.info("Agent is online")
 
     async def run_forever(self) -> None:
@@ -281,6 +291,8 @@ class AgentApplication:
 
     async def stop(self) -> None:
         self._stop.set()
+        if self.webhook_server is not None:
+            await self.webhook_server.stop()
         await self.scheduler.stop()
         await self.deferred_worker.stop()
         try:

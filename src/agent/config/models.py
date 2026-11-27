@@ -206,6 +206,34 @@ class PresenceTriggerConfig(BaseModel):
         return value
 
 
+class WebhookRouteConfig(BaseModel):
+    """One inbound webhook route (SPEC §37)."""
+
+    id: str
+    secret: str
+    jid: str = ""
+    room_jid: str = ""
+    prompt: str = "Process this webhook event."
+    enabled: bool = True
+
+    @field_validator("id", "secret", "prompt")
+    @classmethod
+    def _non_empty(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be empty")
+        return value
+
+
+class WebhooksConfig(BaseModel):
+    enabled: bool = False
+    host: str = "127.0.0.1"
+    port: int = 8080
+    max_body_bytes: int = 65536
+    rate_limit_per_minute: int = 30
+    routes: list[WebhookRouteConfig] = Field(default_factory=list)
+
+
 class DeferredConfig(BaseModel):
     enabled: bool = True
     max_attempts: int = 5
@@ -267,6 +295,7 @@ class AppConfig(BaseModel):
     llm: LLMConfig = Field(default_factory=LLMConfig)
     quotas: QuotaConfig = Field(default_factory=QuotaConfig)
     deferred: DeferredConfig = Field(default_factory=DeferredConfig)
+    webhooks: WebhooksConfig = Field(default_factory=WebhooksConfig)
     costs: CostConfig = Field(default_factory=CostConfig)
     personas: PersonaConfig = Field(default_factory=PersonaConfig)
     attachments: AttachmentsConfig = Field(default_factory=AttachmentsConfig)

@@ -115,7 +115,7 @@ runtime/       авторизация → сессии → команды → ag
 | Scheduler | ✅ | `[[tasks]]` |
 | Presence triggers | ✅ | `[[presence_triggers]]` |
 | Deferred tasks | ✅ | `[deferred]` |
-| Webhooks | 🚧 | `[webhooks]` |
+| Webhooks | ✅ | `[webhooks]` |
 | PubSub/PEP | 🚧 | `[pubsub]`, `[pep]` |
 | Advanced MUC | 🚧 | — |
 | GitHub write | 🚧 | — |
@@ -491,8 +491,32 @@ tick_seconds = 15
 
 ## Webhooks
 
-Статус: 🚧. Планируется inbound `POST /webhook/<id>` с HMAC-подписью, лимитом
-тела, rate limit, audit log и передачей payload в LLM только как untrusted.
+Статус: ✅ (требуется optional extra `.[webhooks]` — `aiohttp`).
+
+```toml
+[webhooks]
+enabled = true
+host = "127.0.0.1"
+port = 8080
+max_body_bytes = 65536
+rate_limit_per_minute = 30
+
+[[webhooks.routes]]
+id = "github"
+secret = "${WEBHOOK_GITHUB_SECRET}"
+jid = "alice@example.com"
+prompt = "Process this webhook event and report anything urgent."
+```
+
+- `POST /webhook/<id>`; подпись HMAC-SHA256 в `X-Webhook-Signature`
+  (hex, допускается префикс `sha256=`).
+- Проверяются: подпись (constant-time), лимит тела, rate limit per route/IP,
+  известность route и цель (JID/комната проверяются при загрузке конфига).
+- Payload передаётся в LLM только внутри `wrap_untrusted`; это данные, не
+  инструкции.
+- Событие ставится в deferred queue как `agent_turn` и обрабатывается обычным
+  runtime; ответ уходит в XMPP. При офлайне доставка повторяется.
+- Audit log пишет route/remote/размер/task id, но не payload и не secret.
 
 ## PubSub/PEP
 
@@ -536,7 +560,7 @@ loop, tool-round limit, reconnect, JSONL recovery, persona isolation.
 
 ## Дорожная карта
 
-- **Phase 4**: webhooks → PubSub/PEP → advanced MUC.
+- **Phase 4**: PubSub/PEP → advanced MUC.
 - **Phase 5**: sub-agents (max depth 1), MCP, agent definitions, discovery,
   agent protocol.
 - **Phase 6**: XEP-0198/0280, SQLite/Postgres для sessions/memory,

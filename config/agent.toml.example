@@ -229,3 +229,18 @@ history_token_budget = 80000
 # jid = "alice@example.com"
 # event = "online"          # "online" or "offline"
 # prompt = "Send Alice a short greeting and her pending summary."
+
+# --- Webhooks (Phase 4) ---
+# Requires the optional 'webhooks' extra (aiohttp).
+[webhooks]
+enabled = false
+host = "127.0.0.1"
+port = 8080
+max_body_bytes = 65536
+rate_limit_per_minute = 30
+#
+# [[webhooks.routes]]
+# id = "github"
+# secret = "${WEBHOOK_GITHUB_SECRET}"
+# jid = "alice@example.com"
+# prompt = "Process this webhook event and report anything urgent."

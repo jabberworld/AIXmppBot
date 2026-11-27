@@ -225,3 +225,72 @@ prompt = "x"
     )
     with pytest.raises(ConfigError, match="unauthorized"):
         validate_config(_write(tmp_path, body))
+
+
+def test_webhook_config(tmp_path: Path) -> None:
+    body = (
+        VALID
+        + """
+[webhooks]
+enabled = true
+host = "127.0.0.1"
+port = 8081
+
+[[webhooks.routes]]
+id = "hook"
+secret = "s3cret"
+jid = "alice@example.com"
+prompt = "Handle it"
+"""
+    )
+    config = validate_config(_write(tmp_path, body))
+    assert config.webhooks.enabled
+    assert config.webhooks.routes[0].id == "hook"
+
+
+def test_webhooks_require_routes(tmp_path: Path) -> None:
+    body = (
+        VALID
+        + """
+[webhooks]
+enabled = true
+"""
+    )
+    with pytest.raises(ConfigError, match="routes"):
+        validate_config(_write(tmp_path, body))
+
+
+def test_webhook_rejects_unauthorized_target(tmp_path: Path) -> None:
+    body = (
+        VALID
+        + """
+[webhooks]
+enabled = true
+
+[[webhooks.routes]]
+id = "hook"
+secret = "s3cret"
+jid = "mallory@evil.com"
+prompt = "x"
+"""
+    )
+    with pytest.raises(ConfigError, match="unauthorized"):
+        validate_config(_write(tmp_path, body))
+
+
+def test_webhook_rejects_unconfigured_room(tmp_path: Path) -> None:
+    body = (
+        VALID
+        + """
+[webhooks]
+enabled = true
+
+[[webhooks.routes]]
+id = "hook"
+secret = "s3cret"
+room_jid = "room@conference.example.com"
+prompt = "x"
+"""
+    )
+    with pytest.raises(ConfigError, match="not configured"):
+        validate_config(_write(tmp_path, body))
