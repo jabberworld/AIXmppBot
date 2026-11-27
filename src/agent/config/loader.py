@@ -134,3 +134,59 @@ def _cross_validate(config: AppConfig) -> None:
         from agent.skills.rest import load_rest_definitions
 
         load_rest_definitions(config.skills.rest)
+
+    _cross_validate_tasks(config)
+
+
+def _cross_validate_tasks(config: AppConfig) -> None:
+    from datetime import UTC, datetime
+
+    from agent.scheduler.cron import parse_cron
+    from agent.security.authorization import Authorizer
+
+    authorizer = Authorizer(config.security)
+    room_jids = {room.jid.lower() for room in config.rooms}
+    seen: set[str] = set()
+    for task in config.tasks:
+        if task.id in seen:
+            raise ConfigError(f"Duplicate scheduled task id: {task.id}")
+        seen.add(task.id)
+
+        if bool(task.jid) == bool(task.room_jid):
+            raise ConfigError(
+                f"Scheduled task {task.id!r} must set exactly one of jid or room_jid."
+            )
+        if task.jid and not authorizer.check(task.jid).allowed:
+            raise ConfigError(f"Scheduled task {task.id!r} targets an unauthorized JID: {task.jid}")
+        if task.room_jid and task.room_jid.lower() not in room_jids:
+            raise ConfigError(
+                f"Scheduled task {task.id!r} targets a room that is not configured: {task.room_jid}"
+            )
+
+        kinds = [bool(task.schedule), task.interval_seconds > 0, bool(task.run_at)]
+        if sum(kinds) != 1:
+            raise ConfigError(
+                f"Scheduled task {task.id!r} must set exactly one of schedule, "
+                "interval_seconds or run_at."
+            )
+        if task.interval_seconds < 0:
+            raise ConfigError(f"Scheduled task {task.id!r} has a negative interval.")
+        if task.schedule:
+            try:
+                parse_cron(task.schedule)
+            except ValueError as exc:
+                raise ConfigError(
+                    f"Scheduled task {task.id!r} has an invalid cron expression: {exc}"
+                ) from exc
+        if task.run_at:
+            text = task.run_at.strip()
+            if text.endswith("Z"):
+                text = f"{text[:-1]}+00:00"
+            try:
+                value = datetime.fromisoformat(text)
+            except ValueError as exc:
+                raise ConfigError(
+                    f"Scheduled task {task.id!r} has an invalid run_at timestamp."
+                ) from exc
+            if value.tzinfo is None:
+                value = value.replace(tzinfo=UTC)

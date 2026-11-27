@@ -133,3 +133,65 @@ def test_empty_env_admin_list_is_empty(tmp_path: Path, monkeypatch: pytest.Monke
     expanded = expand_env("${ADMIN_JIDS:-}")
     assert expanded == ""
     assert SecurityConfig(dev_command_jids=expanded).dev_command_jids == []
+
+
+def test_scheduled_task_config(tmp_path: Path) -> None:
+    body = (
+        VALID
+        + """
+[[tasks]]
+id = "morning"
+schedule = "0 9 * * *"
+jid = "alice@example.com"
+prompt = "Morning news"
+"""
+    )
+    config = validate_config(_write(tmp_path, body))
+    assert config.tasks[0].id == "morning"
+    assert config.tasks[0].schedule == "0 9 * * *"
+
+
+def test_scheduled_task_rejects_invalid_schedule(tmp_path: Path) -> None:
+    body = (
+        VALID
+        + """
+[[tasks]]
+id = "bad"
+schedule = "not a cron"
+jid = "alice@example.com"
+prompt = "x"
+"""
+    )
+    with pytest.raises(ConfigError, match="cron"):
+        validate_config(_write(tmp_path, body))
+
+
+def test_scheduled_task_rejects_unauthorized_target(tmp_path: Path) -> None:
+    body = (
+        VALID
+        + """
+[[tasks]]
+id = "bad"
+interval_seconds = 60
+jid = "mallory@evil.com"
+prompt = "x"
+"""
+    )
+    with pytest.raises(ConfigError, match="unauthorized"):
+        validate_config(_write(tmp_path, body))
+
+
+def test_scheduled_task_requires_exactly_one_schedule(tmp_path: Path) -> None:
+    body = (
+        VALID
+        + """
+[[tasks]]
+id = "bad"
+interval_seconds = 60
+run_at = "2026-01-01T00:00:00Z"
+jid = "alice@example.com"
+prompt = "x"
+"""
+    )
+    with pytest.raises(ConfigError, match="exactly one"):
+        validate_config(_write(tmp_path, body))

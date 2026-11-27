@@ -7,8 +7,9 @@ The agent connects to an XMPP server as a normal account (C2S) or as an XEP-0114
 component, answers direct messages and group-chat mentions, runs an LLM agentic
 loop with tools, and persists per-user / per-room history and memory.
 
-> **Status: Phase 1–2 implemented, plus part of Phase 3** (per-skill
-> capabilities, confirmations, prompt-injection hardening). The specification
+> **Status: Phases 1–2 implemented, Phase 3 nearly complete** (capabilities,
+> confirmations, prompt-injection hardening, quotas, cost tracking, read-only
+> GitHub/REST) and the first Phase 4 slice (scheduled tasks). The specification
 > this project is built against lives in [`SPEC.md`](SPEC.md).
 
 ## Features
@@ -72,6 +73,15 @@ loop with tools, and persists per-user / per-room history and memory.
 - **Cost tracking**: optional `[costs]` prices per model (USD per 1M tokens)
   recorded alongside token usage in the SQLite ledger; `/cost` shows today's
   spend.
+
+### Phase 4 — Proactivity
+
+- **Scheduled tasks**: `[[tasks]]` with a cron expression, `interval_seconds`
+  or one-shot `run_at`; results are delivered to a DM or a configured room.
+  `next_run`/`last_run` persist in `data/state/scheduler.json`, and a missed
+  run is executed once after a restart. Targets must be authorized.
+- Presence triggers, deferred tasks, webhooks, PubSub/PEP and advanced MUC are
+  staged for later Phase 4 work.
 
 ### Phase 2 — Memory + Skills
 

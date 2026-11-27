@@ -12,7 +12,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from agent.config.models import AppConfig, RoomConfig
+from agent.config.models import AppConfig, RoomConfig, TaskConfig
 from agent.errors import AgentError, ConfigError
 from agent.llm.router import LLMRouter
 from agent.llm.tokenizer import TokenEstimator
@@ -28,6 +28,7 @@ from agent.runtime.commands import parse_command
 from agent.runtime.rooms import RoomStore
 from agent.runtime.runtime import AgentRuntime
 from agent.runtime.skills_state import SkillStateStore
+from agent.scheduler.scheduler import Scheduler
 from agent.search import build_search_provider
 from agent.search.base import SearchProvider
 from agent.security.capabilities import CapabilityGrant
@@ -130,6 +131,11 @@ class AgentApplication:
             ignore_store=self.ignore_store,
             quota=self.quota,
             skill_state=self.skill_state,
+        )
+        self.scheduler = Scheduler(
+            config.tasks,
+            layout.state_dir / "scheduler.json",
+            self._run_scheduled_task,
         )
         self._wire_transport()
         self._stop = asyncio.Event()
@@ -249,6 +255,7 @@ class AgentApplication:
         await self.quota.initialize()
         log.info("Connecting to XMPP as %s", self.config.xmpp.effective_jid())
         await self.transport.connect()
+        await self.scheduler.start()
         log.info("Agent is online")
 
     async def run_forever(self) -> None:
@@ -257,6 +264,7 @@ class AgentApplication:
 
     async def stop(self) -> None:
         self._stop.set()
+        await self.scheduler.stop()
         try:
             await self.transport.disconnect()
         except Exception:  # noqa: BLE001 - shutdown must be best effort
@@ -264,6 +272,26 @@ class AgentApplication:
         await self.runtime.aclose()
         await self.quota.aclose()
         await self.fetcher.aclose()
+
+    async def _run_scheduled_task(self, task: TaskConfig) -> None:
+        room = None
+        if task.room_jid:
+            room = self.transport.room_for(task.room_jid)
+            if room is None:
+                log.warning("Scheduled task %s targets unknown room %s", task.id, task.room_jid)
+                return
+        reply = await self.runtime.handle_scheduled(
+            jid=task.jid or None,
+            room=room,
+            prompt=task.prompt,
+            task_id=task.id,
+        )
+        if reply is None:
+            return
+        if room is not None:
+            await self._send_muc(room.jid, reply)
+        else:
+            await self._send_dm(task.jid, reply)
 
     # -- transport callbacks ---------------------------------------------
 

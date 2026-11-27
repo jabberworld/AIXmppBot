@@ -337,6 +337,42 @@ async def test_persona_command_works_in_room(tmp_path) -> None:
     assert manager.active_persona("bob@example.com") == "general-assistant"
 
 
+async def test_scheduled_dm_runs_the_loop(tmp_path) -> None:
+    runtime, client, layout, store = _runtime(tmp_path)
+    client.queue_text("Morning news")
+
+    reply = await runtime.handle_scheduled(
+        jid="alice@example.com",
+        room=None,
+        prompt="Summarise the news",
+        task_id="morning",
+    )
+    assert reply == "Morning news"
+
+    events, _ = store.load_lenient(layout.scope_for_user("alice@example.com"))
+    assert events[0].sender == "scheduler"
+    assert events[0].content == "Summarise the news"
+    assert events[-1].content == "Morning news"
+
+
+async def test_scheduled_room_runs_the_loop(tmp_path) -> None:
+    runtime, client, layout, store = _runtime(tmp_path)
+    room = RoomConfig(jid="room@conference.example.com", nick="Bot", activation="mention")
+    client.queue_text("Room report")
+
+    reply = await runtime.handle_scheduled(
+        jid=None,
+        room=room,
+        prompt="Report status",
+        task_id="room-report",
+    )
+    assert reply == "Room report"
+
+    events, _ = store.load_lenient(layout.scope_for_room(room.jid))
+    assert events[0].sender == "scheduler"
+    assert events[-1].content == "Room report"
+
+
 async def test_tool_transcript_is_persisted(tmp_path) -> None:
     runtime, client, layout, store = _runtime(tmp_path)
     client.queue_tool("missing_skill", {"x": 1})

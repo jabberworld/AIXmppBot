@@ -13,9 +13,11 @@ are live, plus cost tracking, a read-only GitHub skill and a declarative
 read-only REST skill engine (JIRA/Front are configuration examples, not
 hardcoded integrations).
 Still missing from Phase 3 (do not claim or scaffold them as working): GitHub
-write operations and generated skills. Phases 4–7 are not started. Do not add a
-feature as if implemented unless it is genuinely working — stage unimplemented
-work explicitly (SPEC §62).
+write operations and generated skills. Phase 4 is just starting: the persistent
+scheduler (cron/interval/one-shot) is implemented; presence triggers, deferred
+tasks, webhooks, PubSub/PEP and advanced MUC are not. Phases 5–7 are not started.
+Do not add a feature as if implemented unless it is genuinely working — stage
+unimplemented work explicitly (SPEC §62).
 
 Goal: a production-oriented XMPP AI agent in Python 3.12–3.13 (Slixmpp 1.10.0,
 asyncio, Pydantic, TOML config): C2S + XEP-0114 component modes, MUC, agentic
@@ -116,6 +118,12 @@ errors, so regressions should be treated as failures.
   parameters and `credential:` references in headers. No generated Python, no
   shell, no arbitrary URLs. JIRA/Front are example definitions, not separate
   code paths. Write methods must stay staged until confirmations are wired.
+- The scheduler (`agent/scheduler/`) runs config `[[tasks]]` with cron
+  expressions, fixed intervals or one-shot timestamps. `next_run`/`last_run`
+  persist in `data/state/scheduler.json`; a missed run is executed once on the
+  next tick. Targets must be authorized JIDs or configured rooms; scheduled
+  turns go through the normal loop, quota and persistence paths and never
+  execute a confirmation-gated action.
 - Runtime `/skill enable|disable` toggles a registered skill and persists the
   disabled set in `data/state/skills.json`; `/skill info` shows declared
   capabilities and effective grants. Deleting skills is staged with generated

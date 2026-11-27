@@ -167,6 +167,27 @@ class CostConfig(BaseModel):
     models: dict[str, ModelPrice] = Field(default_factory=dict)
 
 
+class TaskConfig(BaseModel):
+    """A scheduled proactive task (SPEC §36)."""
+
+    id: str
+    prompt: str
+    jid: str = ""
+    room_jid: str = ""
+    schedule: str = ""
+    interval_seconds: int = 0
+    run_at: str = ""
+    enabled: bool = True
+
+    @field_validator("id", "prompt")
+    @classmethod
+    def _non_empty(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be empty")
+        return value
+
+
 class PersonaConfig(BaseModel):
     allow_user_personas: bool = True
     max_user_personas: int = 5
@@ -226,6 +247,7 @@ class AppConfig(BaseModel):
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
 
     rooms: list[RoomConfig] = Field(default_factory=list)
+    tasks: list[TaskConfig] = Field(default_factory=list)
 
     def redacted(self) -> dict[str, Any]:
         """Return a JSON-safe view with secrets removed (for logs/startup)."""

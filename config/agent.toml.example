@@ -188,3 +188,25 @@ history_token_budget = 80000
 # manage_persona = ["owner"]
 # change_mode = ["owner", "admin"]
 # ignore_nicks = ["owner", "admin"]
+
+# --- Scheduled tasks (Phase 4) ---
+# Targets must be authorized JIDs or rooms defined above. Exactly one of
+# schedule (cron), interval_seconds or run_at is required.
+#
+# [[tasks]]
+# id = "morning_news"
+# schedule = "0 9 * * *"
+# jid = "alice@example.com"
+# prompt = "Make a short summary of the latest news."
+#
+# [[tasks]]
+# id = "github_watch"
+# interval_seconds = 1800
+# room_jid = "room@conference.example.com"
+# prompt = "Check the project's GitHub issues and report anything urgent."
+#
+# [[tasks]]
+# id = "one_off_reminder"
+# run_at = "2026-01-01T09:00:00Z"
+# jid = "alice@example.com"
+# prompt = "Remind me about the release."

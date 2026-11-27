@@ -288,6 +288,60 @@ class AgentRuntime:
             if self.attachments is not None and bundle is not None:
                 self.attachments.cleanup(bundle)
 
+    async def handle_scheduled(
+        self,
+        *,
+        jid: str | None,
+        room: RoomConfig | None,
+        prompt: str,
+        task_id: str,
+    ) -> str | None:
+        """Run one proactive scheduled task and return the reply text.
+
+        Scheduled tasks are configured by an administrator, so they bypass the
+        sender allowlist; targets are validated at config load. They still go
+        through the normal loop, quota and persistence paths.
+        """
+        if room is not None:
+            scope = self.room_scope(room.jid)
+            session = self._session(
+                scope,
+                budget=room.history_token_budget or self.config.llm.muc_history_token_budget,
+            )
+            actor_jid = f"{room.jid}/scheduler"
+            extra = (
+                f"This is scheduled task {task_id!r}. Produce the requested result "
+                "without asking the user for confirmation."
+            )
+        elif jid:
+            scope = self.dm_scope(jid)
+            session = self._session(scope, budget=self.config.llm.dm_history_token_budget)
+            actor_jid = jid
+            extra = (
+                f"This is scheduled task {task_id!r}. Produce the requested result "
+                "without asking the user for confirmation."
+            )
+        else:
+            return None
+
+        session.add_user(prompt, sender="scheduler")
+        outcome = await self._run_loop(
+            session,
+            actor_jid,
+            scope,
+            room=room,
+            extra_instructions=extra,
+            affiliation="",
+            quota_actor=f"scheduler:{task_id}",
+        )
+        self._record_usage(scope, outcome)
+        self._persist_transcript(session, outcome.transcript)
+        if outcome.confirmation is not None:
+            log.warning("Scheduled task %s requested confirmation; skipping", task_id)
+            return None
+        session.add_assistant(outcome.content)
+        return outcome.content
+
     def _record_room_context(
         self,
         room: RoomConfig,
