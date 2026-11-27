@@ -136,6 +136,21 @@ async def test_room_presence_does_not_trigger_dm_proactivity(tmp_path) -> None:
     assert fake.calls == [("alice@example.com", True)]
 
 
+async def test_failed_proactive_dm_is_deferred(tmp_path) -> None:
+    app = _app(tmp_path)
+
+    class FailingTransport:
+        async def send_message(self, *args, **kwargs):
+            raise RuntimeError("offline")
+
+    app.transport = FailingTransport()  # type: ignore[assignment]
+    await app._deliver_proactive_dm("alice@example.com", "hello")
+    tasks = list(app.deferred_queue.load().tasks.values())
+    assert len(tasks) == 1
+    assert tasks[0].target_jid == "alice@example.com"
+    assert tasks[0].payload == "hello"
+
+
 def test_startup_report_hides_secrets(tmp_path) -> None:
     config = make_config()
     config.llm.api_key = "super-secret-key"

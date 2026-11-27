@@ -114,7 +114,7 @@ runtime/       авторизация → сессии → команды → ag
 | Учёт стоимости | ✅ | `[costs]` |
 | Scheduler | ✅ | `[[tasks]]` |
 | Presence triggers | ✅ | `[[presence_triggers]]` |
-| Deferred tasks | 🚧 | `[deferred]` |
+| Deferred tasks | ✅ | `[deferred]` |
 | Webhooks | 🚧 | `[webhooks]` |
 | PubSub/PEP | 🚧 | `[pubsub]`, `[pep]` |
 | Advanced MUC | 🚧 | — |
@@ -470,8 +470,24 @@ prompt = "Поприветствуй Алису и пришли сводку."
 
 ## Отложенные задачи
 
-Статус: 🚧. Планируется очередь `data/state/deferred.json` с retry/backoff для
-proactive-доставки, когда XMPP временно недоступен.
+Статус: ✅.
+
+```toml
+[deferred]
+enabled = true
+max_attempts = 5
+base_delay_seconds = 30
+max_delay_seconds = 3600
+retention_days = 7
+tick_seconds = 15
+```
+
+- Если proactive-сообщение (scheduler/presence/webhook) не удалось отправить,
+  оно попадает в `data/state/deferred.json`.
+- Worker повторяет доставку с экспоненциальным backoff, затем отбрасывает после
+  `max_attempts`.
+- Поддержаны сообщения и `agent_turn` (повторный запуск prompt).
+- Доставка at-least-once; payload хранится уже с применённым redaction.
 
 ## Webhooks
 
@@ -499,6 +515,7 @@ State-файлы:
 | `data/state/usage.db` | токены/стоимость |
 | `data/state/scheduler.json` | next/last run задач |
 | `data/state/presence.json` | последнее presence |
+| `data/state/deferred.json` | очередь отложенной доставки |
 | `data/state/ignored.json` | ignore-list |
 
 Логи: plain или JSON (`[logging]`), секреты редактируются. `--check-config`
@@ -519,7 +536,7 @@ loop, tool-round limit, reconnect, JSONL recovery, persona isolation.
 
 ## Дорожная карта
 
-- **Phase 4**: deferred tasks → webhooks → PubSub/PEP → advanced MUC.
+- **Phase 4**: webhooks → PubSub/PEP → advanced MUC.
 - **Phase 5**: sub-agents (max depth 1), MCP, agent definitions, discovery,
   agent protocol.
 - **Phase 6**: XEP-0198/0280, SQLite/Postgres для sessions/memory,

@@ -81,6 +81,15 @@ daily_tokens = 100000
 per_user_daily_tokens = 20000
 on_exceed = "reject"
 
+[deferred]
+# Retry proactive delivery when XMPP is temporarily unavailable.
+enabled = true
+max_attempts = 5
+base_delay_seconds = 30
+max_delay_seconds = 3600
+retention_days = 7
+tick_seconds = 15
+
 [costs]
 # Optional per-model prices, USD per 1M tokens. Unknown models cost 0.
 enabled = false

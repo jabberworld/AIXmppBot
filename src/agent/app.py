@@ -25,6 +25,7 @@ from agent.quotas.cost import CostCalculator
 from agent.quotas.manager import QuotaManager
 from agent.quotas.store import SQLiteUsageStore
 from agent.runtime.commands import parse_command
+from agent.runtime.deferred import DeferredQueue, DeferredTask, DeferredWorker
 from agent.runtime.presence_triggers import PresenceStateStore, PresenceTriggerManager
 from agent.runtime.rooms import RoomStore
 from agent.runtime.runtime import AgentRuntime
@@ -143,6 +144,14 @@ class AgentApplication:
             PresenceStateStore(layout.state_dir / "presence.json").load(),
             self._run_presence_trigger,
             is_allowed=self.runtime.authorizer.is_authorized,
+        )
+        self.deferred_queue = DeferredQueue(
+            layout.state_dir / "deferred.json",
+            config.deferred,
+        )
+        self.deferred_worker = DeferredWorker(
+            self.deferred_queue,
+            self._deliver_deferred,
         )
         self._wire_transport()
         self._stop = asyncio.Event()
@@ -263,6 +272,7 @@ class AgentApplication:
         log.info("Connecting to XMPP as %s", self.config.xmpp.effective_jid())
         await self.transport.connect()
         await self.scheduler.start()
+        await self.deferred_worker.start()
         log.info("Agent is online")
 
     async def run_forever(self) -> None:
@@ -272,6 +282,7 @@ class AgentApplication:
     async def stop(self) -> None:
         self._stop.set()
         await self.scheduler.stop()
+        await self.deferred_worker.stop()
         try:
             await self.transport.disconnect()
         except Exception:  # noqa: BLE001 - shutdown must be best effort
@@ -296,9 +307,51 @@ class AgentApplication:
         if reply is None:
             return
         if room is not None:
-            await self._send_muc(room.jid, reply)
+            await self._deliver_proactive_muc(room.jid, reply)
         else:
-            await self._send_dm(task.jid, reply)
+            await self._deliver_proactive_dm(task.jid, reply)
+
+    async def _deliver_proactive_dm(self, jid: str, body: str) -> None:
+        safe = self.redactor.redact(body)
+        try:
+            await self.transport.send_message(jid, safe)
+        except Exception:  # noqa: BLE001 - retry via the deferred queue
+            log.exception("Failed to deliver proactive DM to %s; deferring", jid)
+            if self.deferred_queue.config.enabled:
+                self.deferred_queue.enqueue(kind="message", payload=safe, target_jid=jid)
+
+    async def _deliver_proactive_muc(self, room_jid: str, body: str) -> None:
+        safe = self.redactor.redact(body)
+        try:
+            await self.transport.send_muc_message(room_jid, safe)
+        except Exception:  # noqa: BLE001 - retry via the deferred queue
+            log.exception("Failed to deliver proactive MUC message to %s; deferring", room_jid)
+            if self.deferred_queue.config.enabled:
+                self.deferred_queue.enqueue(kind="message", payload=safe, room_jid=room_jid)
+
+    async def _deliver_deferred(self, task: DeferredTask) -> None:
+        if task.kind == "message":
+            if task.room_jid:
+                await self.transport.send_muc_message(task.room_jid, task.payload)
+            else:
+                await self.transport.send_message(task.target_jid, task.payload)
+            return
+        room = self.transport.room_for(task.room_jid) if task.room_jid else None
+        if task.room_jid and room is None:
+            raise RuntimeError(f"deferred task targets unknown room: {task.room_jid}")
+        reply = await self.runtime.handle_scheduled(
+            jid=task.target_jid or None,
+            room=room,
+            prompt=task.payload,
+            task_id=f"deferred:{task.id}",
+        )
+        if reply is None:
+            return
+        safe = self.redactor.redact(reply)
+        if room is not None:
+            await self.transport.send_muc_message(room.jid, safe)
+        else:
+            await self.transport.send_message(task.target_jid, safe)
 
     # -- transport callbacks ---------------------------------------------
 
@@ -405,7 +458,7 @@ class AgentApplication:
             task_id=f"presence:{trigger.id}",
         )
         if reply is not None:
-            await self._send_dm(trigger.jid, reply)
+            await self._deliver_proactive_dm(trigger.jid, reply)
 
     # -- outbound helpers ------------------------------------------------
 

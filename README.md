@@ -84,8 +84,9 @@ loop with tools, and persists per-user / per-room history and memory.
 - **Presence triggers**: configurable `[[presence_triggers]]` run a prompt when
   an authorized contact goes online/offline (only real transitions; initial
   presence after startup just records state).
-- Deferred tasks, webhooks, PubSub/PEP and advanced MUC are staged for later
-  Phase 4 work.
+- **Deferred delivery**: proactive messages that fail while XMPP is offline are
+  retried from `data/state/deferred.json` with exponential backoff.
+- Webhooks, PubSub/PEP and advanced MUC are staged for later Phase 4 work.
 
 ### Phase 2 — Memory + Skills
 

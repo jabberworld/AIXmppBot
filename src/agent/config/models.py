@@ -206,6 +206,15 @@ class PresenceTriggerConfig(BaseModel):
         return value
 
 
+class DeferredConfig(BaseModel):
+    enabled: bool = True
+    max_attempts: int = 5
+    base_delay_seconds: float = 30.0
+    max_delay_seconds: float = 3600.0
+    retention_days: int = 7
+    tick_seconds: float = 15.0
+
+
 class PersonaConfig(BaseModel):
     allow_user_personas: bool = True
     max_user_personas: int = 5
@@ -257,6 +266,7 @@ class AppConfig(BaseModel):
     agent: AgentConfig = Field(default_factory=AgentConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
     quotas: QuotaConfig = Field(default_factory=QuotaConfig)
+    deferred: DeferredConfig = Field(default_factory=DeferredConfig)
     costs: CostConfig = Field(default_factory=CostConfig)
     personas: PersonaConfig = Field(default_factory=PersonaConfig)
     attachments: AttachmentsConfig = Field(default_factory=AttachmentsConfig)

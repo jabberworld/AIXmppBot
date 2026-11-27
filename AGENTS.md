@@ -14,8 +14,8 @@ read-only REST skill engine (JIRA/Front are configuration examples, not
 hardcoded integrations).
 Still missing from Phase 3 (do not claim or scaffold them as working): GitHub
 write operations and generated skills. Phase 4 is just starting: the persistent
-scheduler (cron/interval/one-shot) and presence triggers are implemented;
-deferred tasks, webhooks, PubSub/PEP and advanced MUC are not. Phases 5–7 are not started.
+scheduler (cron/interval/one-shot), presence triggers and deferred delivery are
+implemented; webhooks, PubSub/PEP and advanced MUC are not. Phases 5–7 are not started.
 Do not add a feature as if implemented unless it is genuinely working — stage
 unimplemented work explicitly (SPEC §62).
 
@@ -129,6 +129,9 @@ errors, so regressions should be treated as failures.
   next tick. Targets must be authorized JIDs or configured rooms; scheduled
   turns go through the normal loop, quota and persistence paths and never
   execute a confirmation-gated action.
+- Deferred proactive delivery lives in `runtime/deferred.py`: failed
+  scheduler/presence/webhook messages are persisted in
+  `data/state/deferred.json` and retried with exponential backoff.
 - Presence triggers (`runtime/presence_triggers.py`) fire once on an authorized
   contact's online/offline transition. Initial presence after startup only
   records state; MUC presence events are ignored. State lives in
