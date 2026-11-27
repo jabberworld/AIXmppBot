@@ -9,10 +9,11 @@ Done (§67). Read it before implementing a new phase.
 **Phases 1–2 are implemented** under `src/agent/`, plus part of Phase 3:
 per-skill capabilities, confirmations, prompt-injection hardening and SQLite
 quota enforcement (global/per-user daily budgets, `reject` or `fallback_light`)
-are live, plus a read-only GitHub skill (repositories, issues, PRs, commits and
-search). Still missing from Phase 3 (do not claim or scaffold them as working):
-GitHub write operations, REST/JIRA/Front skills, generated skills and cost
-tracking. Phases 4–7 are not started. Do not add a feature as if implemented unless it is genuinely
+are live, plus a read-only GitHub skill and a declarative read-only REST skill
+engine (JIRA/Front are configuration examples, not hardcoded integrations).
+Still missing from Phase 3 (do not claim or scaffold them as working): GitHub
+write operations, generated skills and cost tracking. Phases 4–7 are not
+started. Do not add a feature as if implemented unless it is genuinely
 working — stage unimplemented work explicitly (SPEC §62).
 
 Goal: a production-oriented XMPP AI agent in Python 3.12–3.13 (Slixmpp 1.10.0,
@@ -109,6 +110,11 @@ errors, so regressions should be treated as failures.
   `api.github.com` base, token via `context.credential("github-token")`,
   responses fenced as untrusted). Never add write methods without confirmation
   and an explicit capability policy.
+- Declarative REST skills live under `[skills.rest.<id>]` (`skills/rest.py`).
+  Only fixed GET endpoints are supported; placeholders are limited to declared
+  parameters and `credential:` references in headers. No generated Python, no
+  shell, no arbitrary URLs. JIRA/Front are example definitions, not separate
+  code paths. Write methods must stay staged until confirmations are wired.
 - Token quotas live in `data/state/usage.db` (stdlib SQLite, WAL) behind
   `agent/quotas/`. `QuotaManager` checks the estimated cost before each LLM call
   and records actual usage afterwards; compaction usage is recorded globally.

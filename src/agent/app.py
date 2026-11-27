@@ -187,6 +187,15 @@ class AgentApplication:
                 ],
             )
 
+        from agent.skills.rest import RestSkill, load_rest_definitions
+
+        for definition in load_rest_definitions(self.config.skills.rest):
+            grants = [CapabilityGrant.parse("network", list(definition.network))]
+            grants.extend(
+                CapabilityGrant.parse("credential", [name]) for name in definition.credentials
+            )
+            self._register_with_defaults(registry, RestSkill(definition, self.fetcher), grants)
+
         search_config = self.config.skills.web_search
         if search_config.get("enabled"):
             provider = _build_search_provider(search_config)

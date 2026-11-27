@@ -116,6 +116,47 @@ enabled = false
 token = "${GITHUB_TOKEN:-}"
 default_owner = ""
 
+# Declarative read-only REST skills. Only GET is supported; credentials are
+# resolved through the credential store by name, never templated from raw env.
+# JIRA and Front are just examples of this engine.
+#
+# [skills.rest.front_conversations]
+# name = "Front Conversations"
+# description = "List recent Front conversations."
+# method = "GET"
+# url = "https://api2.frontapp.com/conversations"
+# network = ["api2.frontapp.com:443"]
+# credential = ["front-api-key"]
+# query = { limit = "${param:limit}" }
+# headers = { Authorization = "Bearer ${credential:front-api-key}" }
+# response_format = "json"
+#
+# [skills.rest.front_conversations.parameters.limit]
+# type = "integer"
+# required = false
+# default = 20
+#
+# [skills.rest.jira_search]
+# name = "JIRA Search"
+# description = "Search JIRA issues by JQL."
+# method = "GET"
+# url = "https://your-domain.atlassian.net/rest/api/3/search"
+# network = ["your-domain.atlassian.net:443"]
+# credential = ["jira-authorization"]
+# query = { jql = "${param:jql}", maxResults = "${param:limit}" }
+# headers = { Authorization = "${credential:jira-authorization}" }
+# response_format = "json"
+#
+# [skills.rest.jira_search.parameters.jql]
+# type = "string"
+# required = true
+# max_length = 1000
+#
+# [skills.rest.jira_search.parameters.limit]
+# type = "integer"
+# required = false
+# default = 20
+
 [storage]
 backend = "filesystem"
 data_dir = "data"

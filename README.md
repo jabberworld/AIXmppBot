@@ -65,6 +65,10 @@ loop with tools, and persists per-user / per-room history and memory.
   repository search via `api.github.com`. The token is resolved through the
   credential guard and responses are fenced as untrusted data. Write operations
   are intentionally not implemented.
+- **Declarative REST skills**: fixed read-only GET endpoints configured under
+  `[skills.rest.<id>]`, with declared network/credential grants and validated
+  parameter placeholders. JIRA and Front are shipped as configuration examples;
+  no generated code or arbitrary URLs.
 
 ### Phase 2 — Memory + Skills
 

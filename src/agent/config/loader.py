@@ -129,3 +129,8 @@ def _cross_validate(config: AppConfig) -> None:
 
     for room in config.rooms:
         RoomPermissionPolicy.from_room(room)
+
+    if config.skills.rest:
+        from agent.skills.rest import load_rest_definitions
+
+        load_rest_definitions(config.skills.rest)
