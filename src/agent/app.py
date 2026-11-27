@@ -318,13 +318,13 @@ class AgentApplication:
 
     async def _send_dm(self, jid: str, body: str) -> None:
         try:
-            await self.transport.send_message(jid, body)
+            await self.transport.send_message(jid, self.redactor.redact(body))
         except Exception:  # noqa: BLE001
             log.exception("Failed to send DM to %s", jid)
 
     async def _send_muc(self, room_jid: str, body: str) -> None:
         try:
-            await self.transport.send_muc_message(room_jid, body)
+            await self.transport.send_muc_message(room_jid, self.redactor.redact(body))
         except Exception:  # noqa: BLE001
             log.exception("Failed to send MUC message to %s", room_jid)
 

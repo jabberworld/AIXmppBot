@@ -116,3 +116,16 @@ def test_startup_report_hides_secrets(tmp_path) -> None:
     report = startup_report(config)
     assert "super-secret-key" not in report
     assert "c2s" in report
+
+
+async def test_dm_reply_is_redacted(tmp_path, monkeypatch) -> None:
+    app = _app(tmp_path)
+    fake = FakeTransport()
+    app.transport = fake
+
+    async def fake_handle_dm(jid, text, *, message_id=None, attachment_urls=None):
+        return "the password is secret"
+
+    monkeypatch.setattr(app.runtime, "handle_dm", fake_handle_dm)
+    await app._handle_dm(MessageEvent(sender_jid="alice@example.com", text="hi"))
+    assert fake.sent[-1] == ("dm", "alice@example.com", "the password is ***")
