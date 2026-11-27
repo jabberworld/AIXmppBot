@@ -1,20 +1,17 @@
 {
   "command.unknown": "Unknown command: /{name}. Try /help.",
-  "command.help.public": "Available commands:\n/new        start a new session (archive current)\n/reset      clear the current session\n/forget     clear the session and long-term memory\n/status     show agent and session status\n/ping       connectivity check\n/help       show this help\n\nPersonas:\n/persona            show the active persona\n/persona list       list available personas\n/persona <name>     switch persona\n/persona reset      revert to the default persona\n/persona create <name>\n/persona delete <name>\n\nSkills:\n/skills     list enabled skills\n\nIn a room, room-wide commands and persona changes follow the room's permission policy (owner by default; bot admins are always allowed).\n\nRoom settings:\n/mode mention|all   change how the bot responds",
-  "command.help.admin": "\n\nDeveloper commands (administrators only):\n/debug      configuration summary with secrets redacted\n/context    context-window usage\n/history    recent transcript events\n/tier       show the active model tier\n/usage      token usage for this session\n\nRooms:\n/join <room> [nick] [mention|all]   join a public room\n/leave [room]                       leave a room\n/rooms                              list active rooms\n/mode mention|all                   room owner: change how the bot responds\n\nIgnore (JID/domain global, nick per-room):\n/ignore user@domain | domain        admin: ignore a JID or domain everywhere\n/ignore Name | nick:Name | @Name    room owner: ignore a nick in this room\n/unignore <same>                    remove an entry\n/ignore                             show the ignore list",
-
+  "command.help.public": "Available commands:\n/new        start a new session (archive current)\n/reset      clear the current session\n/forget     clear the session and long-term memory\n/status     show agent and session status\n/usage      today's token usage\n/ping       connectivity check\n/help       show this help\n\nPersonas:\n/persona            show the active persona\n/persona list       list available personas\n/persona <name>     switch persona\n/persona reset      revert to the default persona\n/persona create <name>\n/persona delete <name>\n\nSkills:\n/skills     list enabled skills\n\nIn a room, room-wide commands and persona changes follow the room's permission policy (owner by default; bot admins are always allowed).\n\nRoom settings:\n/mode mention|all   change how the bot responds",
+  "command.help.admin": "\n\nDeveloper commands (administrators only):\n/debug      configuration summary with secrets redacted\n/context    context-window usage\n/history    recent transcript events\n/tier       show the active model tier\n\nRooms:\n/join <room> [nick] [mention|all]   join a public room\n/leave [room]                       leave a room\n/rooms                              list active rooms\n/mode mention|all                   room owner: change how the bot responds\n\nIgnore (JID/domain global, nick per-room):\n/ignore user@domain | domain        admin: ignore a JID or domain everywhere\n/ignore Name | nick:Name | @Name    room owner: ignore a nick in this room\n/unignore <same>                    remove an entry\n/ignore                             show the ignore list",
   "command.new": "Started a new session. Previous transcript is archived.",
   "command.reset": "Session cleared.",
   "command.forget": "Session and long-term memory cleared.",
   "command.ping": "pong",
-
   "status.title": "Agent: {name}",
   "status.scope": "Session scope: {scope}",
   "status.messages": "Messages in session: {count}",
   "status.persona": "Active persona: {persona}",
   "status.tier": "Active tier: {tier}",
   "status.default": "(default)",
-
   "persona.unavailable": "Personas are not available here.",
   "persona.active": "Active persona: {name}\nUse /persona list to see options.",
   "persona.none": "No personas defined.",
@@ -32,12 +29,10 @@
   "persona.unsafe": "I can't create a persona that removes my safety rules or restrictions. Try describing a role, tone or expertise instead.",
   "persona.usage.create": "Usage: /persona create <name>",
   "persona.usage.delete": "Usage: /persona delete <name>",
-
   "skills.enabled": "Enabled skills: {names}",
   "skills.none": "(none listed)",
   "skill.usage": "Usage: /skill <name|info|list>",
   "skill.restricted": "Skill management is restricted to administrators in this phase.",
-
   "room.join.usage": "Usage: /join <room@conference.example.com> [nick] [mention|all]",
   "room.leave.usage": "Usage: /leave <room@conference.example.com> (or use /leave from the room)",
   "room.invalid_jid": "That does not look like a room JID (expected name@conference.example.com).",
@@ -57,7 +52,6 @@
   "room.mode.not_in_room": "This command can only be used inside a room.",
   "room.not_permitted": "You do not have permission to do this in this room.",
   "room.owner_only": "Only the room owner can change this.",
-
   "ignore.usage": "Usage: /ignore Name (in a room) · /ignore user@domain | domain (admin) · /unignore ...",
   "ignore.unavailable": "The ignore list is not available here.",
   "ignore.added": "Ignoring {kind} '{target}'.",
@@ -71,39 +65,36 @@
   "ignore.nick_in_dm": "Nick ignores are per-room; run /ignore Name inside the room.",
   "ignore.nick_owner_only": "Only the room owner can ignore a nickname here.",
   "ignore.jid_admin_only": "Only a bot administrator can ignore a JID or domain (use a direct message).",
-
-
   "dev.restricted": "/{command} is available to bot administrators only.",
-
   "context.tokens": "Context tokens (est.): {estimate}",
   "context.budget": "Budget: {budget}",
   "context.events": "Events stored: {events}",
-
   "history.usage": "Usage: /history [count]",
   "history.empty": "(empty)",
-
   "tier.active": "Active tier: {tier}",
   "tier.configured": "Configured tiers: {tiers}",
   "tier.default_model": "(default model)",
-
   "usage.input": "Input tokens: {count}",
   "usage.output": "Output tokens: {count}",
   "usage.total": "Total: {count}",
-
   "raw.disabled": "/raw requires a developer JID and security.allow_raw_xml=true.",
   "raw.unavailable": "/raw is available but raw stanza sending is not enabled in this phase.",
-
   "runtime.error": "Sorry, an error occurred: {error}",
   "runtime.cancelled": "Cancelled.",
   "runtime.done": "Done.",
   "runtime.confirm_prompt": "Confirm? [yes/no]",
   "runtime.wrong_confirm_jid": "Only the person who requested this action can confirm it.",
   "runtime.action_not_completed": "Action not completed: {error}",
-
   "confirmation.prompt": "I am about to run '{skill}' with {details}. This action may be irreversible. Confirm? [yes/no]",
-
   "memory.stored": "Stored.",
   "memory.empty": "No long-term memory stored for this user yet.",
   "memory.secret_refused": "Refusing to store content that looks like a secret or credential.",
-  "memory.nothing": "Nothing to store: content is empty."
+  "memory.nothing": "Nothing to store: content is empty.",
+  "quota.exceeded_global": "The daily token quota is exhausted ({used}/{limit}). Please try again tomorrow.",
+  "quota.exceeded_user": "Your daily token quota is exhausted ({used}/{limit}). Please try again tomorrow.",
+  "usage.day": "Usage for {day} (UTC):",
+  "usage.global": "Global: {used}/{limit} tokens",
+  "usage.user": "You: {used}/{limit} tokens",
+  "usage.room": "This room: {used} tokens",
+  "usage.disabled": "Token quotas are disabled."
 }

@@ -12,6 +12,7 @@ from typing import Protocol
 
 from agent.config.models import AppConfig, RoomConfig
 from agent.i18n import DEFAULT_LOCALE, Translator, get_translator
+from agent.quotas.manager import QuotaSnapshot
 from agent.runtime.rooms import RoomController
 from agent.runtime.sessions import Session
 from agent.security.ignore_store import IgnoreStore, classify_target
@@ -56,6 +57,8 @@ class CommandContext:
     #: Effective room permission policy. ``None`` derives it from
     #: ``current_room``; the runtime injects the resolved policy.
     room_permissions: RoomPermissionPolicy | None = None
+    #: Today's quota snapshot (SQLite). ``None`` when quotas are disabled.
+    quota: QuotaSnapshot | None = None
 
     def tr(self, key: str, /, **kwargs: object) -> str:
         translator = self.translator or get_translator()
@@ -528,15 +531,28 @@ class CommandHandler:
         return CommandResult(handled=True, reply="\n".join(lines))
 
     def _cmd_usage(self, args: list[str], context: CommandContext) -> CommandResult:
-        denied = self._require_dev(context, "usage")
-        if denied:
-            return denied
-        total = context.usage_input + context.usage_output
+        snapshot = context.quota
+        if snapshot is None or not snapshot.enabled:
+            return CommandResult(handled=True, reply=context.tr("usage.disabled"))
+        show_all = bool(args and args[0].lower() == "all" and context.is_dev)
         lines = [
-            context.tr("usage.input", count=context.usage_input),
-            context.tr("usage.output", count=context.usage_output),
-            context.tr("usage.total", count=total),
+            context.tr("usage.day", day=snapshot.day),
+            context.tr(
+                "usage.global",
+                used=snapshot.global_usage.total,
+                limit=snapshot.daily_limit or "∞",
+            ),
         ]
+        if show_all:
+            lines.append(context.tr("usage.room", used=snapshot.room_usage.total))
+        else:
+            lines.append(
+                context.tr(
+                    "usage.user",
+                    used=snapshot.user_usage.total,
+                    limit=snapshot.user_daily_limit or "∞",
+                )
+            )
         return CommandResult(handled=True, reply="\n".join(lines))
 
     def _cmd_raw(self, args: list[str], context: CommandContext) -> CommandResult:

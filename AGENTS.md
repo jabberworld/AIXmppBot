@@ -7,13 +7,12 @@ for requirements, TOML config formats, directory layout, and the Definition of
 Done (§67). Read it before implementing a new phase.
 
 **Phases 1–2 are implemented** under `src/agent/`, plus part of Phase 3:
-per-skill capabilities, confirmations and prompt-injection hardening are live.
-Still missing from Phase 3 (do not claim or scaffold them as working):
-GitHub/REST/JIRA/Front skills, generated skills, cost tracking, and **quota
-enforcement** — `QuotaConfig` and `QuotaError` exist but nothing consumes them,
-so `[quotas]` has no effect. Phases 4–7 are not started. Do not add a feature as
-if implemented unless it is genuinely working — stage unimplemented work
-explicitly (SPEC §62).
+per-skill capabilities, confirmations, prompt-injection hardening and SQLite
+quota enforcement (global/per-user daily budgets, `reject` or `fallback_light`)
+are live. Still missing from Phase 3 (do not claim or scaffold them as working):
+GitHub/REST/JIRA/Front skills, generated skills and cost tracking. Phases 4–7 are
+not started. Do not add a feature as if implemented unless it is genuinely
+working — stage unimplemented work explicitly (SPEC §62).
 
 Goal: a production-oriented XMPP AI agent in Python 3.12–3.13 (Slixmpp 1.10.0,
 asyncio, Pydantic, TOML config): C2S + XEP-0114 component modes, MUC, agentic
@@ -105,6 +104,11 @@ errors, so regressions should be treated as failures.
   refuses traversal; Alice can never read Bob's memory (SPEC §15, §57).
 - Sessions are JSONL, long-term memory is Markdown, and the future SQLite/Postgres
   backends sit behind `SessionStore` / `MemoryStore` protocols (SPEC §46).
+- Token quotas live in `data/state/usage.db` (stdlib SQLite, WAL) behind
+  `agent/quotas/`. `QuotaManager` checks the estimated cost before each LLM call
+  and records actual usage afterwards; compaction usage is recorded globally.
+  Per-user keys are the bare JID in DMs, the real bare JID in MUC, and the
+  synthetic ``room@conference/nick`` for anonymous occupants.
 - `SkillRegistry.execute` is the single choke point enforcing
   validate → authorize → capability → confirmation → run → redact. Skills never
   receive a shell, raw filesystem root, or an HTTP client; they act through the

@@ -12,10 +12,11 @@ LLM call fails, the session is left untouched rather than losing history.
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from agent.errors import LLMError
-from agent.llm.base import ChatMessage, ToolCall
+from agent.llm.base import ChatMessage, ToolCall, Usage
 from agent.llm.router import LLMRouter
 from agent.llm.tokenizer import TokenEstimator
 from agent.memory.session import SessionEvent, utc_now_iso
@@ -48,10 +49,12 @@ class Compactor:
         estimator: TokenEstimator,
         *,
         keep_recent: int = 20,
+        usage_sink: Callable[[Usage], Awaitable[None]] | None = None,
     ) -> None:
         self.router = router
         self.estimator = estimator
         self.keep_recent = keep_recent
+        self.usage_sink = usage_sink
 
     async def compact(
         self,
@@ -157,6 +160,8 @@ class Compactor:
             ],
             tier="light",
         )
+        if self.usage_sink is not None:
+            await self.usage_sink(response.usage)
         return response.content.strip()
 
 

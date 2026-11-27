@@ -58,6 +58,9 @@ loop with tools, and persists per-user / per-room history and memory.
   TTL and per-scope isolation (DM and MUC).
 - **Prompt-injection hardening** on skill output and credential redaction on all
   tool results.
+- **Token quotas**: SQLite-backed daily global and per-user budgets, enforced
+  before each model call; `on_exceed` can reject the turn or fall back to the
+  light model tier. `/usage` shows today's usage.
 
 ### Phase 2 — Memory + Skills
 

@@ -21,6 +21,8 @@ from agent.memory.summarize import Compactor
 from agent.net.attachments import AttachmentHandler
 from agent.net.fetch import SafeFetcher
 from agent.personas.manager import PersonaManager
+from agent.quotas.manager import QuotaManager
+from agent.quotas.store import SQLiteUsageStore
 from agent.runtime.commands import parse_command
 from agent.runtime.rooms import RoomStore
 from agent.runtime.runtime import AgentRuntime
@@ -81,7 +83,16 @@ class AgentApplication:
             if config.attachments.enabled
             else None
         )
-        compactor = Compactor(router, self._estimator_for(router))
+        self.quota = QuotaManager(
+            config.quotas,
+            SQLiteUsageStore(layout.state_dir / "usage.db"),
+            self._estimator_for(router),
+        )
+        compactor = Compactor(
+            router,
+            self._estimator_for(router),
+            usage_sink=self.quota.record_global,
+        )
         self._register_skills(skills)
 
         self.skills = skills
@@ -110,6 +121,7 @@ class AgentApplication:
             credentials=self.credentials,
             rooms=self,
             ignore_store=self.ignore_store,
+            quota=self.quota,
         )
         self._wire_transport()
         self._stop = asyncio.Event()
@@ -202,6 +214,7 @@ class AgentApplication:
     # -- lifecycle -------------------------------------------------------
 
     async def start(self) -> None:
+        await self.quota.initialize()
         log.info("Connecting to XMPP as %s", self.config.xmpp.effective_jid())
         await self.transport.connect()
         log.info("Agent is online")
@@ -217,6 +230,7 @@ class AgentApplication:
         except Exception:  # noqa: BLE001 - shutdown must be best effort
             log.exception("Error during transport shutdown")
         await self.runtime.aclose()
+        await self.quota.aclose()
         await self.fetcher.aclose()
 
     # -- transport callbacks ---------------------------------------------

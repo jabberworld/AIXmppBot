@@ -19,12 +19,13 @@ from agent.memory.store import DataLayout, FilesystemMemoryStore, FilesystemSess
 from agent.memory.summarize import Compactor
 from agent.net.attachments import AttachmentBundle, AttachmentHandler
 from agent.personas.manager import PersonaManager
+from agent.quotas.manager import QuotaManager, QuotaSnapshot
 from agent.runtime.commands import CommandContext, CommandHandler, parse_command
 from agent.runtime.loop import AgentLoop, LoopOutcome
 from agent.runtime.prompts import build_system_message
 from agent.runtime.rooms import RoomController
 from agent.runtime.sessions import Session
-from agent.security.authorization import Authorizer
+from agent.security.authorization import Authorizer, bare_jid
 from agent.security.capabilities import CapabilitySet
 from agent.security.confirmation import PendingActionStore, classify_reply
 from agent.security.credentials import CredentialStore, EnvCredentialStore, Redactor
@@ -66,6 +67,7 @@ class AgentRuntime:
         translator: Translator | None = None,
         rooms: RoomController | None = None,
         ignore_store: IgnoreStore | None = None,
+        quota: QuotaManager | None = None,
     ) -> None:
         self.config = config
         self.router = router
@@ -76,6 +78,7 @@ class AgentRuntime:
         self.credentials = credentials or EnvCredentialStore()
         self.translator = translator or set_locale(config.agent.language)
         self.ignore_store = ignore_store
+        self.quota = quota
 
         self.estimator = TokenEstimator(config.llm.model)
         self.memory = FilesystemMemoryStore(layout.memory_dir)
@@ -156,7 +159,14 @@ class AgentRuntime:
         if confirmation is not None:
             return confirmation
 
-        command_result = await self._maybe_command(text, jid, session, scope, room=None)
+        command_result = await self._maybe_command(
+            text,
+            jid,
+            session,
+            scope,
+            room=None,
+            quota_actor=bare_jid(jid),
+        )
         if command_result is not None:
             return command_result
 
@@ -171,6 +181,7 @@ class AgentRuntime:
                 room=None,
                 extra_instructions="",
                 images=bundle.images if bundle is not None else None,
+                quota_actor=bare_jid(jid),
             )
             self._record_usage(scope, outcome)
             self._persist_transcript(session, outcome.transcript)
@@ -235,6 +246,7 @@ class AgentRuntime:
                 room=room,
                 affiliation=affiliation,
                 room_permissions=RoomPermissionPolicy.from_room(room),
+                quota_actor=sender_jid if anonymous else bare_jid(sender_jid),
             )
             if command_result is not None:
                 return command_result
@@ -259,6 +271,7 @@ class AgentRuntime:
                 extra_instructions=extra,
                 images=bundle.images if bundle is not None else None,
                 affiliation=affiliation,
+                quota_actor=sender_jid if anonymous else bare_jid(sender_jid),
             )
             self._record_usage(scope, outcome)
             self._persist_transcript(session, outcome.transcript)
@@ -320,6 +333,7 @@ class AgentRuntime:
         images: list[str] | None = None,
         confirmations_required: set[str] | None = None,
         affiliation: str = "",
+        quota_actor: str = "",
     ) -> LoopOutcome:
         await self._maybe_compact(session)
 
@@ -353,11 +367,21 @@ class AgentRuntime:
             context = _attach_images(context, images)
         messages: list[ChatMessage] = [system, *context]
 
+        quota_guard = (
+            self.quota.for_turn(
+                actor=quota_actor,
+                room=room.jid if room is not None else None,
+                light_available=bool(self.config.llm.tiers.light),
+            )
+            if self.quota is not None and self.quota.enabled
+            else None
+        )
         loop = AgentLoop(
             self.router,
             self.skills,
             max_tool_rounds=self.config.agent.max_tool_rounds,
             tier=tier,
+            quota=quota_guard,
         )
         room_actions = (
             RoomPermissionPolicy.from_room(room).allowed_actions(
@@ -580,8 +604,15 @@ class AgentRuntime:
         room: RoomConfig | None,
         affiliation: str = "",
         room_permissions: RoomPermissionPolicy | None = None,
+        quota_actor: str = "",
     ) -> str | None:
         usage = self.usage_for(scope)
+        quota_snapshot: QuotaSnapshot | None = None
+        if self.quota is not None and self.quota.enabled:
+            quota_snapshot = await self.quota.snapshot(
+                actor=quota_actor or bare_jid(jid),
+                room=room.jid if room is not None else None,
+            )
         context = CommandContext(
             session=session,
             config=self.config,
@@ -608,6 +639,7 @@ class AgentRuntime:
             affiliation=affiliation,
             ignore_store=self.ignore_store,
             room_permissions=room_permissions,
+            quota=quota_snapshot,
         )
         result = self.commands.dispatch(text, context)
         if result is None or not result.handled:

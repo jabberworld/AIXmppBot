@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from agent.errors import LLMError
 from agent.llm.base import ChatMessage, ToolCall, Usage
 from agent.llm.router import LLMRouter
+from agent.quotas.manager import QuotaAction, QuotaGuard
 from agent.skills.base import SkillContext
 from agent.skills.registry import SkillRegistry
 
@@ -46,6 +47,8 @@ class LoopOutcome:
     transcript: list[ChatMessage] = field(default_factory=list)
     #: Set when a tool needs the user to confirm before it can run.
     confirmation: ToolExecution | None = None
+    #: Set when a token quota rejected the turn.
+    quota_exceeded: bool = False
 
 
 class AgentLoop:
@@ -62,6 +65,7 @@ class AgentLoop:
         max_tokens: int | None = None,
         temperature: float | None = None,
         allow_tools: bool = True,
+        quota: QuotaGuard | None = None,
     ) -> None:
         self.router = router
         self.skills = skills
@@ -71,6 +75,7 @@ class AgentLoop:
         self.max_tokens = max_tokens
         self.temperature = temperature
         self.allow_tools = allow_tools
+        self.quota = quota
 
     async def run(
         self,
@@ -86,14 +91,28 @@ class AgentLoop:
         confirmed = confirmations_required or set()
 
         for round_index in range(self.max_tool_rounds + 1):
+            call_tier = self.tier or "standard"
+            if self.quota is not None:
+                decision = await self.quota.before_call(
+                    working, tier=call_tier, max_tokens=self.max_tokens
+                )
+                if decision.action is QuotaAction.REJECT:
+                    outcome.content = decision.message
+                    outcome.quota_exceeded = True
+                    outcome.rounds = round_index
+                    return outcome
+                if decision.action is QuotaAction.FALLBACK:
+                    call_tier = decision.tier
             response = await self.router.chat(
                 working,
                 tools=tools or None,
-                tier=self.tier,
+                tier=call_tier,
                 model=self.model,
                 max_tokens=self.max_tokens,
                 temperature=self.temperature,
             )
+            if self.quota is not None:
+                await self.quota.after_call(response.usage)
             outcome.usage.input_tokens += response.usage.input_tokens
             outcome.usage.output_tokens += response.usage.output_tokens
 
@@ -167,11 +186,22 @@ class AgentLoop:
 
     async def _final_answer(self, working: list[ChatMessage], outcome: LoopOutcome) -> LoopOutcome:
         working.append(ChatMessage(role="system", content=_LIMIT_NOTE))
+        call_tier = self.tier or "standard"
+        if self.quota is not None:
+            decision = await self.quota.before_call(
+                working, tier=call_tier, max_tokens=self.max_tokens
+            )
+            if decision.action is QuotaAction.REJECT:
+                outcome.content = decision.message
+                outcome.quota_exceeded = True
+                return outcome
+            if decision.action is QuotaAction.FALLBACK:
+                call_tier = decision.tier
         try:
             response = await self.router.chat(
                 working,
                 tools=None,
-                tier=self.tier,
+                tier=call_tier,
                 model=self.model,
                 max_tokens=self.max_tokens,
                 temperature=self.temperature,
@@ -181,6 +211,8 @@ class AgentLoop:
                 f"I reached the tool-call limit and could not produce a final answer: {exc}"
             )
             return outcome
+        if self.quota is not None:
+            await self.quota.after_call(response.usage)
         outcome.usage.input_tokens += response.usage.input_tokens
         outcome.usage.output_tokens += response.usage.output_tokens
         outcome.content = response.content
