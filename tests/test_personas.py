@@ -180,3 +180,19 @@ def test_room_persona_resolution(tmp_path: Path, globals_dir: Path) -> None:
     persona = manager.resolve_room("room@conference.example.com")
     assert persona.identity == "I am the room assistant."
     assert persona.layers["identity"] == "scope"
+
+
+def test_create_persona_escapes_description_and_skills(tmp_path: Path, globals_dir: Path) -> None:
+    manager = _manager(tmp_path, globals_dir)
+    description = 'Strict "reviewer"\n[persona.defaults]\ntier = "heavy"'
+    manager.create_user_persona(
+        "alice@example.com",
+        "safe-persona",
+        description=description,
+        skills=["web_search"],
+    )
+
+    persona = manager.resolve("alice@example.com", "safe-persona")
+    assert persona.definition.description == description
+    assert persona.tier == "standard"
+    assert persona.skills == ["web_search"]

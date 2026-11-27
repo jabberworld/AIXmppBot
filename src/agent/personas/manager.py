@@ -19,6 +19,8 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+import tomli_w
+
 from agent.config.models import PersonaConfig
 from agent.errors import AuthorizationError, ConfigError
 from agent.memory.store import DataLayout, jid_to_dirname
@@ -37,17 +39,6 @@ from agent.personas.naming import (
 log = logging.getLogger(__name__)
 
 _DOCS = ("identity", "personality", "instructions", "context")
-
-_PERSONA_TOML_TEMPLATE = """[persona]
-id = "{name}"
-name = "{name}"
-description = ""
-
-[persona.defaults]
-tier = "standard"
-skills = []
-max_tokens_per_message = 8192
-"""
 
 
 @dataclass(frozen=True)
@@ -200,15 +191,19 @@ class PersonaManager:
             raise AuthorizationError(f"Persona limit reached ({self.config.max_user_personas})")
         directory = scope.personas_root / name
         directory.mkdir(parents=True, exist_ok=True)
-        skill_list = ", ".join(f'"{skill}"' for skill in (skills or []))
-        manifest = (
-            _PERSONA_TOML_TEMPLATE.format(name=name)
-            .replace('tier = "standard"', f'tier = "{tier}"')
-            .replace("skills = []", f"skills = [{skill_list}]")
-        )
-        if description:
-            manifest = manifest.replace('description = ""', f'description = "{description}"')
-        (directory / "persona.toml").write_text(manifest, encoding="utf-8")
+        manifest = {
+            "persona": {
+                "id": name,
+                "name": name,
+                "description": description,
+                "defaults": {
+                    "tier": tier,
+                    "skills": list(skills or []),
+                    "max_tokens_per_message": 8192,
+                },
+            }
+        }
+        (directory / "persona.toml").write_text(tomli_w.dumps(manifest), encoding="utf-8")
         docs = documents or {}
         # Always create the standard documents so the persona is editable later.
         for doc in _DOCS:
