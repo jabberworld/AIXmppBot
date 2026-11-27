@@ -44,8 +44,9 @@ def build_system_message(
         if identity:
             parts.append(f"# Identity\n{identity}")
     if long_term_memory:
+        scope = "this room" if room is not None else "this user"
         parts.append(
-            "# Long-term memory about this user\n"
+            f"# Long-term memory about {scope}\n"
             "The following facts were previously stored. Use them when relevant; "
             "do not repeat them unprompted.\n"
             f"{long_term_memory}"

@@ -13,7 +13,12 @@ from agent.net.fetch import SafeFetcher
 from agent.personas.manager import PersonaManager
 from agent.runtime.runtime import AgentRuntime
 from agent.security.credentials import Redactor
-from agent.skills.memory import MemoryStoreSkill
+from agent.skills.memory import (
+    MemoryRecallSkill,
+    MemoryStoreSkill,
+    room_memory_key,
+    user_memory_key,
+)
 from agent.skills.registry import SkillRegistry
 from tests.conftest import FakeLLMClient, make_config
 from tests.test_runtime import FakeRouter
@@ -95,6 +100,60 @@ async def test_long_term_memory_injected(tmp_path: Path) -> None:
 
     system = client.calls[0][0].content
     assert "Alice prefers Python" in system
+
+
+async def test_room_memory_store_uses_room_scope(tmp_path: Path) -> None:
+    runtime, _, layout, _ = _runtime(tmp_path)
+    memory = FilesystemMemoryStore(layout.memory_dir)
+    skill = MemoryStoreSkill(memory)
+    from agent.skills.base import SkillContext
+
+    room = "room@conference.example.com"
+    result = await skill.execute(
+        {"content": "The release is on Friday"},
+        SkillContext(jid="alice@example.com", room_jid=room),
+    )
+    assert result.ok
+    assert "release is on Friday" in memory.read(room_memory_key(room))
+    assert "release is on Friday" not in memory.read(user_memory_key("alice@example.com"))
+
+
+async def test_room_memory_recall_does_not_leak_dm_memory(tmp_path: Path) -> None:
+    runtime, _, layout, _ = _runtime(tmp_path)
+    memory = FilesystemMemoryStore(layout.memory_dir)
+    room = "room@conference.example.com"
+    memory.write(user_memory_key("alice@example.com"), "- Alice's private secret")
+    memory.append(room_memory_key(room), "- The room meets on Monday")
+
+    skill = MemoryRecallSkill(memory)
+    from agent.skills.base import SkillContext
+
+    result = await skill.execute({}, SkillContext(jid="alice@example.com", room_jid=room))
+    assert "The room meets on Monday" in result.content
+    assert "private secret" not in result.content
+
+
+async def test_room_prompt_uses_room_memory_only(tmp_path: Path) -> None:
+    from agent.config.models import RoomConfig
+
+    runtime, client, layout, _ = _runtime(tmp_path)
+    memory = FilesystemMemoryStore(layout.memory_dir)
+    room = RoomConfig(jid="room@conference.example.com", nick="Agent", activation="all")
+    memory.write(user_memory_key("alice@example.com"), "- Alice's private secret")
+    memory.append(room_memory_key(room.jid), "- The room meets on Monday")
+
+    client.queue_text("ok")
+    await runtime.handle_muc(
+        room,
+        "alice@example.com",
+        "hi",
+        mentioned=True,
+        affiliation="owner",
+    )
+    system = client.calls[0][0].content
+    assert "The room meets on Monday" in system
+    assert "private secret" not in system
+    assert "about this room" in system
 
 
 async def test_attachment_text_merged_into_message(tmp_path: Path) -> None:

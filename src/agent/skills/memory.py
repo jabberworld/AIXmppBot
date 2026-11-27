@@ -1,9 +1,11 @@
 """Built-in memory skills: ``memory_store`` and ``memory_recall`` (SPEC §22).
 
-Memory is per-caller: each skill derives its storage key from ``context.jid``
-and can only ever touch that caller's own ``memory.md``. This is a deliberate
-data-isolation guarantee (SPEC §57) — a skill invoked by Alice cannot read or
-write Bob's memory even if the LLM asks it to.
+Memory is scope-isolated: in a DM each skill derives its storage key from
+``context.jid`` and can only ever touch that caller's own ``memory.md``. In a
+MUC it uses the shared room memory (``context.room_jid``), matching the
+long-term memory injected into the prompt and preventing a user's private DM
+memory from leaking into a room. Alice can never read or write Bob's DM memory
+even if the LLM asks her to (SPEC §57).
 
 Secrets are never stored: content that looks like a credential is rejected.
 """
@@ -32,12 +34,30 @@ def user_memory_key(jid: str) -> str:
     return f"users/{jid_to_dirname(jid)}/memory.md"
 
 
+def room_memory_key(room_jid: str) -> str:
+    return f"rooms/{jid_to_dirname(room_jid)}/memory.md"
+
+
+def memory_key(jid: str, room_jid: str | None = None) -> str:
+    """Return the memory key for the current scope.
+
+    In a room, every occupant reads and writes the shared room memory; in a DM
+    the key is the caller's own memory. This keeps the memory tools consistent
+    with the long-term memory injected into the system prompt and prevents a
+    user's private DM memory from leaking into a public room.
+    """
+    if room_jid:
+        return room_memory_key(room_jid)
+    return user_memory_key(jid)
+
+
 class MemoryStoreSkill(BaseSkill):
     skill_name = "memory_store"
     skill_description = (
-        "Store a durable fact or preference about the current user in their "
-        "long-term memory. Use for stable preferences, ongoing projects and "
-        "explicit requests to remember something. Never store secrets."
+        "Store a durable fact or preference in the current scope's long-term "
+        "memory (the user's own memory in a DM, the shared room memory in a "
+        "group chat). Use for stable preferences, ongoing projects and explicit "
+        "requests to remember something. Never store secrets."
     )
     schema = {
         "type": "object",
@@ -69,15 +89,16 @@ class MemoryStoreSkill(BaseSkill):
             return SkillResult.failure(tr.t("memory.secret_refused"))
         category = str(arguments.get("category", "")).strip()
         line = f"- {content}" + (f"  _(category: {category})_" if category else "")
-        self.memory.append(user_memory_key(context.jid), line)
+        self.memory.append(memory_key(context.jid, context.room_jid), line)
         return SkillResult.success(tr.t("memory.stored"), stored=content, category=category or None)
 
 
 class MemoryRecallSkill(BaseSkill):
     skill_name = "memory_recall"
     skill_description = (
-        "Recall everything previously stored in the current user's long-term "
-        "memory. Use when the user asks what you remember about them."
+        "Recall everything previously stored in the current scope's long-term "
+        "memory (the user's own memory in a DM, the shared room memory in a "
+        "group chat). Use when the user asks what you remember."
     )
     schema = {
         "type": "object",
@@ -91,7 +112,7 @@ class MemoryRecallSkill(BaseSkill):
     async def execute(self, arguments: dict[str, Any], context: SkillContext) -> SkillResult:
         from agent.i18n import get_translator
 
-        stored = self.memory.read(user_memory_key(context.jid)).strip()
+        stored = self.memory.read(memory_key(context.jid, context.room_jid)).strip()
         if not stored:
             return SkillResult.success(get_translator().t("memory.empty"))
         return SkillResult.success(stored, memory=stored)
