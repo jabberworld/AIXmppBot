@@ -69,6 +69,11 @@ LLM loop, skills, memory, personas, MCP, sub-agents, scheduler.
   `pydantic-settings`, `tomli-w`, `jinja2`, tokenizer abstraction. Optional
   functionality via extras: `[ollama]`, `[mcp]`, `[rag]`, `[postgres]`.
 
+## Documentation
+
+`docs/GUIDE.md` is the living feature guide. Every feature commit must update the
+relevant section and the capability matrix in the same commit.
+
 ## Commands
 
 - Tests: `.venv/bin/python -m pytest` (all), or a single test

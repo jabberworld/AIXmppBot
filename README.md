@@ -10,7 +10,8 @@ loop with tools, and persists per-user / per-room history and memory.
 > **Status: Phases 1–2 implemented, Phase 3 nearly complete** (capabilities,
 > confirmations, prompt-injection hardening, quotas, cost tracking, read-only
 > GitHub/REST) and the first Phase 4 slice (scheduled tasks). The specification
-> this project is built against lives in [`SPEC.md`](SPEC.md).
+> this project is built against lives in [`SPEC.md`](SPEC.md). A detailed,
+> continuously updated feature guide is in [`docs/GUIDE.md`](docs/GUIDE.md).
 
 ## Features
 
