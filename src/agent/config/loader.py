@@ -136,6 +136,22 @@ def _cross_validate(config: AppConfig) -> None:
         load_rest_definitions(config.skills.rest)
 
     _cross_validate_tasks(config)
+    _cross_validate_presence_triggers(config)
+
+
+def _cross_validate_presence_triggers(config: AppConfig) -> None:
+    from agent.security.authorization import Authorizer
+
+    authorizer = Authorizer(config.security)
+    seen: set[str] = set()
+    for trigger in config.presence_triggers:
+        if trigger.id in seen:
+            raise ConfigError(f"Duplicate presence trigger id: {trigger.id}")
+        seen.add(trigger.id)
+        if not authorizer.check(trigger.jid).allowed:
+            raise ConfigError(
+                f"Presence trigger {trigger.id!r} targets an unauthorized JID: {trigger.jid}"
+            )
 
 
 def _cross_validate_tasks(config: AppConfig) -> None:

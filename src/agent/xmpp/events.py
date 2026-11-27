@@ -52,6 +52,8 @@ class PresenceEvent:
     available: bool
     status: str = ""
     show: str = ""
+    #: Room JID when this presence came from a MUC occupant.
+    room_jid: str | None = None
 
 
 class XMPPTransport(Protocol):

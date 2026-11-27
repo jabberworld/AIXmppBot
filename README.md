@@ -80,8 +80,11 @@ loop with tools, and persists per-user / per-room history and memory.
   or one-shot `run_at`; results are delivered to a DM or a configured room.
   `next_run`/`last_run` persist in `data/state/scheduler.json`, and a missed
   run is executed once after a restart. Targets must be authorized.
-- Presence triggers, deferred tasks, webhooks, PubSub/PEP and advanced MUC are
-  staged for later Phase 4 work.
+- **Presence triggers**: configurable `[[presence_triggers]]` run a prompt when
+  an authorized contact goes online/offline (only real transitions; initial
+  presence after startup just records state).
+- Deferred tasks, webhooks, PubSub/PEP and advanced MUC are staged for later
+  Phase 4 work.
 
 ### Phase 2 — Memory + Skills
 

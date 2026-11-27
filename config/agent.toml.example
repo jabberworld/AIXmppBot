@@ -210,3 +210,13 @@ history_token_budget = 80000
 # run_at = "2026-01-01T09:00:00Z"
 # jid = "alice@example.com"
 # prompt = "Remind me about the release."
+
+# --- Presence triggers (Phase 4) ---
+# Fire once on a contact's online/offline transition (initial presence after
+# startup only records the state; it does not fire).
+#
+# [[presence_triggers]]
+# id = "alice_online"
+# jid = "alice@example.com"
+# event = "online"          # "online" or "offline"
+# prompt = "Send Alice a short greeting and her pending summary."

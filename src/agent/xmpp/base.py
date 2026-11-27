@@ -228,7 +228,12 @@ class BaseTransport:
         jid = self._resolve_occupant_jid(room_jid, nick, pres)
         available = pres["type"] != "unavailable"
         await self.on_presence(
-            PresenceEvent(jid=jid, available=available, status=pres["status"] or "")
+            PresenceEvent(
+                jid=jid,
+                available=available,
+                status=pres["status"] or "",
+                room_jid=room_jid,
+            )
         )
 
     async def _on_presence(self, pres: Any) -> None:

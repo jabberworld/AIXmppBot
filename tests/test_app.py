@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from agent.app import AgentApplication, startup_report
 from agent.config.models import RoomConfig
-from agent.xmpp.events import MessageEvent, MUCMessageEvent
+from agent.xmpp.events import MessageEvent, MUCMessageEvent, PresenceEvent
 from tests.conftest import make_config
 
 
@@ -108,6 +108,32 @@ async def test_muc_reply_sent_to_room(tmp_path, monkeypatch) -> None:
     await app._handle_muc(room, event)
 
     assert fake.muc == [("room@conference.example.com", "room answer")]
+
+
+async def test_room_presence_does_not_trigger_dm_proactivity(tmp_path) -> None:
+    app = _app(tmp_path)
+
+    class FakePresence:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, bool]] = []
+
+        async def handle(self, jid: str, available: bool) -> list[str]:
+            self.calls.append((jid, available))
+            return []
+
+    fake = FakePresence()
+    app.presence = fake  # type: ignore[assignment]
+    await app._handle_presence(
+        PresenceEvent(
+            jid="alice@example.com",
+            available=True,
+            room_jid="room@conference.example.com",
+        )
+    )
+    assert fake.calls == []
+
+    await app._handle_presence(PresenceEvent(jid="alice@example.com", available=True))
+    assert fake.calls == [("alice@example.com", True)]
 
 
 def test_startup_report_hides_secrets(tmp_path) -> None:

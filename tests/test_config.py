@@ -195,3 +195,33 @@ prompt = "x"
     )
     with pytest.raises(ConfigError, match="exactly one"):
         validate_config(_write(tmp_path, body))
+
+
+def test_presence_trigger_config(tmp_path: Path) -> None:
+    body = (
+        VALID
+        + """
+[[presence_triggers]]
+id = "alice_online"
+jid = "alice@example.com"
+event = "online"
+prompt = "Say hello"
+"""
+    )
+    config = validate_config(_write(tmp_path, body))
+    assert config.presence_triggers[0].id == "alice_online"
+
+
+def test_presence_trigger_rejects_unauthorized_jid(tmp_path: Path) -> None:
+    body = (
+        VALID
+        + """
+[[presence_triggers]]
+id = "bad"
+jid = "mallory@evil.com"
+event = "online"
+prompt = "x"
+"""
+    )
+    with pytest.raises(ConfigError, match="unauthorized"):
+        validate_config(_write(tmp_path, body))

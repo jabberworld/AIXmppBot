@@ -12,7 +12,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from agent.config.models import AppConfig, RoomConfig, TaskConfig
+from agent.config.models import AppConfig, PresenceTriggerConfig, RoomConfig, TaskConfig
 from agent.errors import AgentError, ConfigError
 from agent.llm.router import LLMRouter
 from agent.llm.tokenizer import TokenEstimator
@@ -25,6 +25,7 @@ from agent.quotas.cost import CostCalculator
 from agent.quotas.manager import QuotaManager
 from agent.quotas.store import SQLiteUsageStore
 from agent.runtime.commands import parse_command
+from agent.runtime.presence_triggers import PresenceStateStore, PresenceTriggerManager
 from agent.runtime.rooms import RoomStore
 from agent.runtime.runtime import AgentRuntime
 from agent.runtime.skills_state import SkillStateStore
@@ -136,6 +137,12 @@ class AgentApplication:
             config.tasks,
             layout.state_dir / "scheduler.json",
             self._run_scheduled_task,
+        )
+        self.presence = PresenceTriggerManager(
+            list(config.presence_triggers),
+            PresenceStateStore(layout.state_dir / "presence.json").load(),
+            self._run_presence_trigger,
+            is_allowed=self.runtime.authorizer.is_authorized,
         )
         self._wire_transport()
         self._stop = asyncio.Event()
@@ -387,6 +394,18 @@ class AgentApplication:
 
     async def _handle_presence(self, event: PresenceEvent) -> None:
         log.debug("Presence: %s available=%s", event.jid, event.available)
+        if event.room_jid is None:
+            await self.presence.handle(event.jid, event.available)
+
+    async def _run_presence_trigger(self, trigger: PresenceTriggerConfig) -> None:
+        reply = await self.runtime.handle_scheduled(
+            jid=trigger.jid,
+            room=None,
+            prompt=trigger.prompt,
+            task_id=f"presence:{trigger.id}",
+        )
+        if reply is not None:
+            await self._send_dm(trigger.jid, reply)
 
     # -- outbound helpers ------------------------------------------------
 

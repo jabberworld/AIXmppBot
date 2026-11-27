@@ -188,6 +188,24 @@ class TaskConfig(BaseModel):
         return value
 
 
+class PresenceTriggerConfig(BaseModel):
+    """Proactive DM action on a contact's presence transition (SPEC §39)."""
+
+    id: str
+    jid: str
+    event: Literal["online", "offline"] = "online"
+    prompt: str
+    enabled: bool = True
+
+    @field_validator("id", "jid", "prompt")
+    @classmethod
+    def _non_empty(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be empty")
+        return value
+
+
 class PersonaConfig(BaseModel):
     allow_user_personas: bool = True
     max_user_personas: int = 5
@@ -248,6 +266,7 @@ class AppConfig(BaseModel):
 
     rooms: list[RoomConfig] = Field(default_factory=list)
     tasks: list[TaskConfig] = Field(default_factory=list)
+    presence_triggers: list[PresenceTriggerConfig] = Field(default_factory=list)
 
     def redacted(self) -> dict[str, Any]:
         """Return a JSON-safe view with secrets removed (for logs/startup)."""
