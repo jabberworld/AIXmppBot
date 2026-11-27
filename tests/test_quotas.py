@@ -252,3 +252,108 @@ def test_usage_command_shows_sqlite_snapshot(tmp_path: Path) -> None:
     assert "2026-01-01" in result.reply
     assert "15/100" in result.reply
     assert "5/50" in result.reply
+
+
+def test_cost_calculator_uses_per_million_prices() -> None:
+    from agent.config.models import CostConfig, ModelPrice
+    from agent.quotas.cost import CostCalculator
+
+    calculator = CostCalculator(
+        CostConfig(
+            enabled=True,
+            models={"test-model": ModelPrice(input_per_million=2.0, output_per_million=8.0)},
+        )
+    )
+    cost = calculator.cost("test-model", Usage(input_tokens=1_000_000, output_tokens=500_000))
+    assert cost == 6.0
+    # provider-prefixed names resolve to the same price
+    assert calculator.cost("p:test-model", Usage(input_tokens=1_000_000)) == 2.0
+    assert calculator.cost("unknown", Usage(input_tokens=100)) == 0.0
+
+
+async def test_manager_records_cost(tmp_path: Path) -> None:
+    from agent.config.models import CostConfig, ModelPrice
+    from agent.quotas.cost import CostCalculator
+
+    manager, _ = _manager(tmp_path)
+    manager.cost_calculator = CostCalculator(
+        CostConfig(
+            enabled=True,
+            models={"test-model": ModelPrice(input_per_million=1.0, output_per_million=1.0)},
+        )
+    )
+    await manager.record(
+        actor="alice@example.com",
+        room=None,
+        usage=Usage(input_tokens=1_000_000, output_tokens=1_000_000),
+        model="test-model",
+    )
+    snapshot = await manager.snapshot(actor="alice@example.com")
+    assert snapshot.costs_enabled
+    assert snapshot.global_usage.cost_usd == 2.0
+    assert snapshot.user_usage.cost_usd == 2.0
+
+
+def test_cost_command_shows_today_cost(tmp_path: Path) -> None:
+    from agent.i18n import Translator
+    from agent.llm.tokenizer import TokenEstimator
+    from agent.memory.store import DataLayout, FilesystemSessionStore
+    from agent.quotas.manager import QuotaSnapshot
+    from agent.quotas.store import UsageTotals
+    from agent.runtime.commands import CommandContext, CommandHandler
+    from agent.runtime.sessions import Session
+    from tests.conftest import make_config
+
+    config = make_config()
+    layout = DataLayout(tmp_path / "data")
+    store = FilesystemSessionStore(layout.memory_dir)
+    session = Session.load(
+        layout.scope_for_user("alice@example.com"),
+        store,
+        TokenEstimator("test"),
+        budget=1000,
+    )
+    snapshot = QuotaSnapshot(
+        enabled=True,
+        day="2026-01-01",
+        global_usage=UsageTotals(cost_usd=1.25),
+        user_usage=UsageTotals(cost_usd=0.5),
+        room_usage=UsageTotals(),
+        daily_limit=100,
+        user_daily_limit=50,
+        costs_enabled=True,
+    )
+    context = CommandContext(
+        session=session,
+        config=config,
+        jid="alice@example.com",
+        translator=Translator("en"),
+        quota=snapshot,
+    )
+    result = CommandHandler(config, translator=Translator("en")).dispatch("/cost", context)
+    assert result is not None
+    assert "1.2500" in result.reply
+    assert "0.5000" in result.reply
+
+
+async def test_usage_store_migrates_old_schema(tmp_path: Path) -> None:
+    import sqlite3
+
+    path = tmp_path / "usage.db"
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "CREATE TABLE usage (day TEXT NOT NULL, scope TEXT NOT NULL, "
+            "input_tokens INTEGER NOT NULL DEFAULT 0, "
+            "output_tokens INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, scope))"
+        )
+        connection.execute(
+            "INSERT INTO usage (day, scope, input_tokens, output_tokens) VALUES (?, ?, ?, ?)",
+            ("2026-01-01", "global", 1, 2),
+        )
+
+    store = SQLiteUsageStore(path)
+    await store.add("2026-01-01", "global", cost_usd=0.25)
+    totals = await store.get("2026-01-01", "global")
+    assert totals.input_tokens == 1
+    assert totals.output_tokens == 2
+    assert totals.cost_usd == 0.25

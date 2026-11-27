@@ -1,6 +1,6 @@
 {
   "command.unknown": "Unknown command: /{name}. Try /help.",
-  "command.help.public": "Available commands:\n/new        start a new session (archive current)\n/reset      clear the current session\n/forget     clear the session and long-term memory\n/status     show agent and session status\n/usage      today's token usage\n/ping       connectivity check\n/help       show this help\n\nPersonas:\n/persona            show the active persona\n/persona list       list available personas\n/persona <name>     switch persona\n/persona reset      revert to the default persona\n/persona create <name>\n/persona delete <name>\n\nSkills:\n/skills     list enabled skills\n\nIn a room, room-wide commands and persona changes follow the room's permission policy (owner by default; bot admins are always allowed).\n\nRoom settings:\n/mode mention|all   change how the bot responds",
+  "command.help.public": "Available commands:\n/new        start a new session (archive current)\n/reset      clear the current session\n/forget     clear the session and long-term memory\n/status     show agent and session status\n/usage      today's token usage\n/cost       today's model cost\n/ping       connectivity check\n/help       show this help\n\nPersonas:\n/persona            show the active persona\n/persona list       list available personas\n/persona <name>     switch persona\n/persona reset      revert to the default persona\n/persona create <name>\n/persona delete <name>\n\nSkills:\n/skills     list enabled skills\n\nIn a room, room-wide commands and persona changes follow the room's permission policy (owner by default; bot admins are always allowed).\n\nRoom settings:\n/mode mention|all   change how the bot responds",
   "command.help.admin": "\n\nDeveloper commands (administrators only):\n/debug      configuration summary with secrets redacted\n/context    context-window usage\n/history    recent transcript events\n/tier       show the active model tier\n\nRooms:\n/join <room> [nick] [mention|all]   join a public room\n/leave [room]                       leave a room\n/rooms                              list active rooms\n/mode mention|all                   room owner: change how the bot responds\n\nIgnore (JID/domain global, nick per-room):\n/ignore user@domain | domain        admin: ignore a JID or domain everywhere\n/ignore Name | nick:Name | @Name    room owner: ignore a nick in this room\n/unignore <same>                    remove an entry\n/ignore                             show the ignore list",
   "command.new": "Started a new session. Previous transcript is archived.",
   "command.reset": "Session cleared.",
@@ -96,5 +96,10 @@
   "usage.global": "Global: {used}/{limit} tokens",
   "usage.user": "You: {used}/{limit} tokens",
   "usage.room": "This room: {used} tokens",
-  "usage.disabled": "Token quotas are disabled."
+  "usage.disabled": "Token quotas are disabled.",
+  "cost.day": "Cost for {day} (UTC):",
+  "cost.global": "Global: ${cost}",
+  "cost.user": "You: ${cost}",
+  "cost.room": "This room: ${cost}",
+  "cost.disabled": "Cost tracking is disabled."
 }

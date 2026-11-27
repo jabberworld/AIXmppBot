@@ -128,6 +128,7 @@ class CommandHandler:
             "history": self._cmd_history,
             "tier": self._cmd_tier,
             "usage": self._cmd_usage,
+            "cost": self._cmd_cost,
             "raw": self._cmd_raw,
         }.get(name)
         if handler is None:
@@ -553,6 +554,21 @@ class CommandHandler:
                     limit=snapshot.user_daily_limit or "∞",
                 )
             )
+        return CommandResult(handled=True, reply="\n".join(lines))
+
+    def _cmd_cost(self, args: list[str], context: CommandContext) -> CommandResult:
+        snapshot = context.quota
+        if snapshot is None or not snapshot.costs_enabled:
+            return CommandResult(handled=True, reply=context.tr("cost.disabled"))
+        show_all = bool(args and args[0].lower() == "all" and context.is_dev)
+        lines = [
+            context.tr("cost.day", day=snapshot.day),
+            context.tr("cost.global", cost=f"{snapshot.global_usage.cost_usd:.4f}"),
+        ]
+        if show_all:
+            lines.append(context.tr("cost.room", cost=f"{snapshot.room_usage.cost_usd:.4f}"))
+        else:
+            lines.append(context.tr("cost.user", cost=f"{snapshot.user_usage.cost_usd:.4f}"))
         return CommandResult(handled=True, reply="\n".join(lines))
 
     def _cmd_raw(self, args: list[str], context: CommandContext) -> CommandResult:

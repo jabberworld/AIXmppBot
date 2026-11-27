@@ -69,6 +69,9 @@ loop with tools, and persists per-user / per-room history and memory.
   `[skills.rest.<id>]`, with declared network/credential grants and validated
   parameter placeholders. JIRA and Front are shipped as configuration examples;
   no generated code or arbitrary URLs.
+- **Cost tracking**: optional `[costs]` prices per model (USD per 1M tokens)
+  recorded alongside token usage in the SQLite ledger; `/cost` shows today's
+  spend.
 
 ### Phase 2 — Memory + Skills
 
@@ -207,6 +210,8 @@ rooms automatically.
 | `/persona reset` | Revert to the default persona |
 | `/persona create\|delete` | Manage personas (user in DM, room in MUC) |
 | `/skills` | List enabled skills |
+| `/usage` | Today's token usage (global + your own) |
+| `/cost` | Today's model cost (global + your own) |
 | `/ignore user@domain \| domain` | Admin (in DM): ignore a JID or domain everywhere |
 | `/ignore Nick` (or `nick:Nick` / `@Nick`) | Room owner (inside the room): ignore a nick in this room |
 | `/unignore <same>` | Remove an ignore entry |

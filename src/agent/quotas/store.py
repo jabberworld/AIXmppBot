@@ -22,6 +22,7 @@ def utc_day() -> str:
 class UsageTotals:
     input_tokens: int = 0
     output_tokens: int = 0
+    cost_usd: float = 0.0
 
     @property
     def total(self) -> int:
@@ -55,10 +56,16 @@ class SQLiteUsageStore:
                     scope TEXT NOT NULL,
                     input_tokens INTEGER NOT NULL DEFAULT 0,
                     output_tokens INTEGER NOT NULL DEFAULT 0,
+                    cost_usd REAL NOT NULL DEFAULT 0,
                     PRIMARY KEY (day, scope)
                 )
                 """
             )
+            columns = {
+                str(row[1]) for row in connection.execute("PRAGMA table_info(usage)").fetchall()
+            }
+            if "cost_usd" not in columns:
+                connection.execute("ALTER TABLE usage ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0")
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(str(self.path), timeout=5.0)
@@ -73,21 +80,30 @@ class SQLiteUsageStore:
         *,
         input_tokens: int = 0,
         output_tokens: int = 0,
+        cost_usd: float = 0.0,
     ) -> None:
         await self.initialize()
-        await asyncio.to_thread(self._add, day, scope, input_tokens, output_tokens)
+        await asyncio.to_thread(self._add, day, scope, input_tokens, output_tokens, cost_usd)
 
-    def _add(self, day: str, scope: str, input_tokens: int, output_tokens: int) -> None:
+    def _add(
+        self,
+        day: str,
+        scope: str,
+        input_tokens: int,
+        output_tokens: int,
+        cost_usd: float,
+    ) -> None:
         with self._connect() as connection:
             connection.execute(
                 """
-                INSERT INTO usage (day, scope, input_tokens, output_tokens)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO usage (day, scope, input_tokens, output_tokens, cost_usd)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(day, scope) DO UPDATE SET
                     input_tokens = input_tokens + excluded.input_tokens,
-                    output_tokens = output_tokens + excluded.output_tokens
+                    output_tokens = output_tokens + excluded.output_tokens,
+                    cost_usd = cost_usd + excluded.cost_usd
                 """,
-                (day, scope, input_tokens, output_tokens),
+                (day, scope, input_tokens, output_tokens, cost_usd),
             )
 
     async def get(self, day: str, scope: str) -> UsageTotals:
@@ -97,12 +113,17 @@ class SQLiteUsageStore:
     def _get(self, day: str, scope: str) -> UsageTotals:
         with self._connect() as connection:
             row = connection.execute(
-                "SELECT input_tokens, output_tokens FROM usage WHERE day = ? AND scope = ?",
+                "SELECT input_tokens, output_tokens, cost_usd "
+                "FROM usage WHERE day = ? AND scope = ?",
                 (day, scope),
             ).fetchone()
         if row is None:
             return UsageTotals()
-        return UsageTotals(input_tokens=int(row[0]), output_tokens=int(row[1]))
+        return UsageTotals(
+            input_tokens=int(row[0]),
+            output_tokens=int(row[1]),
+            cost_usd=float(row[2]),
+        )
 
     async def get_many(self, day: str, scopes: list[str]) -> dict[str, UsageTotals]:
         await self.initialize()
@@ -114,13 +135,17 @@ class SQLiteUsageStore:
         placeholders = ",".join("?" for _ in scopes)
         with self._connect() as connection:
             rows = connection.execute(
-                f"SELECT scope, input_tokens, output_tokens FROM usage "
+                f"SELECT scope, input_tokens, output_tokens, cost_usd FROM usage "
                 f"WHERE day = ? AND scope IN ({placeholders})",
                 (day, *scopes),
             ).fetchall()
         found = {
-            str(scope): UsageTotals(input_tokens=int(inp), output_tokens=int(out))
-            for scope, inp, out in rows
+            str(scope): UsageTotals(
+                input_tokens=int(inp),
+                output_tokens=int(out),
+                cost_usd=float(cost),
+            )
+            for scope, inp, out, cost in rows
         }
         return {scope: found.get(scope, UsageTotals()) for scope in scopes}
 

@@ -49,7 +49,7 @@ class Compactor:
         estimator: TokenEstimator,
         *,
         keep_recent: int = 20,
-        usage_sink: Callable[[Usage], Awaitable[None]] | None = None,
+        usage_sink: Callable[[Usage, str], Awaitable[None]] | None = None,
     ) -> None:
         self.router = router
         self.estimator = estimator
@@ -161,7 +161,7 @@ class Compactor:
             tier="light",
         )
         if self.usage_sink is not None:
-            await self.usage_sink(response.usage)
+            await self.usage_sink(response.usage, response.model)
         return response.content.strip()
 
 

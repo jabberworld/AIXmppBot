@@ -112,7 +112,7 @@ class AgentLoop:
                 temperature=self.temperature,
             )
             if self.quota is not None:
-                await self.quota.after_call(response.usage)
+                await self.quota.after_call(response.usage, response.model)
             outcome.usage.input_tokens += response.usage.input_tokens
             outcome.usage.output_tokens += response.usage.output_tokens
 
@@ -212,7 +212,7 @@ class AgentLoop:
             )
             return outcome
         if self.quota is not None:
-            await self.quota.after_call(response.usage)
+            await self.quota.after_call(response.usage, response.model)
         outcome.usage.input_tokens += response.usage.input_tokens
         outcome.usage.output_tokens += response.usage.output_tokens
         outcome.content = response.content

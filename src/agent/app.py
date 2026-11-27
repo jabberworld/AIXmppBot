@@ -21,6 +21,7 @@ from agent.memory.summarize import Compactor
 from agent.net.attachments import AttachmentHandler
 from agent.net.fetch import SafeFetcher
 from agent.personas.manager import PersonaManager
+from agent.quotas.cost import CostCalculator
 from agent.quotas.manager import QuotaManager
 from agent.quotas.store import SQLiteUsageStore
 from agent.runtime.commands import parse_command
@@ -87,6 +88,7 @@ class AgentApplication:
             config.quotas,
             SQLiteUsageStore(layout.state_dir / "usage.db"),
             self._estimator_for(router),
+            cost_calculator=CostCalculator(config.costs),
         )
         compactor = Compactor(
             router,

@@ -9,12 +9,13 @@ Done (§67). Read it before implementing a new phase.
 **Phases 1–2 are implemented** under `src/agent/`, plus part of Phase 3:
 per-skill capabilities, confirmations, prompt-injection hardening and SQLite
 quota enforcement (global/per-user daily budgets, `reject` or `fallback_light`)
-are live, plus a read-only GitHub skill and a declarative read-only REST skill
-engine (JIRA/Front are configuration examples, not hardcoded integrations).
+are live, plus cost tracking, a read-only GitHub skill and a declarative
+read-only REST skill engine (JIRA/Front are configuration examples, not
+hardcoded integrations).
 Still missing from Phase 3 (do not claim or scaffold them as working): GitHub
-write operations, generated skills and cost tracking. Phases 4–7 are not
-started. Do not add a feature as if implemented unless it is genuinely
-working — stage unimplemented work explicitly (SPEC §62).
+write operations and generated skills. Phases 4–7 are not started. Do not add a
+feature as if implemented unless it is genuinely working — stage unimplemented
+work explicitly (SPEC §62).
 
 Goal: a production-oriented XMPP AI agent in Python 3.12–3.13 (Slixmpp 1.10.0,
 asyncio, Pydantic, TOML config): C2S + XEP-0114 component modes, MUC, agentic
@@ -119,7 +120,8 @@ errors, so regressions should be treated as failures.
   `agent/quotas/`. `QuotaManager` checks the estimated cost before each LLM call
   and records actual usage afterwards; compaction usage is recorded globally.
   Per-user keys are the bare JID in DMs, the real bare JID in MUC, and the
-  synthetic ``room@conference/nick`` for anonymous occupants.
+  synthetic ``room@conference/nick`` for anonymous occupants. Optional
+  `[costs]` prices record USD alongside tokens; `/cost` shows today's spend.
 - `SkillRegistry.execute` is the single choke point enforcing
   validate → authorize → capability → confirmation → run → redact. Skills never
   receive a shell, raw filesystem root, or an HTTP client; they act through the

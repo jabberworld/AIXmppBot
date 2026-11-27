@@ -81,6 +81,13 @@ daily_tokens = 100000
 per_user_daily_tokens = 20000
 on_exceed = "reject"
 
+[costs]
+# Optional per-model prices, USD per 1M tokens. Unknown models cost 0.
+enabled = false
+# [costs.models."gpt-4o-mini"]
+# input_per_million = 0.15
+# output_per_million = 0.60
+
 [personas]
 allow_user_personas = true
 max_user_personas = 5

@@ -157,6 +157,16 @@ class QuotaConfig(BaseModel):
     on_exceed: Literal["reject", "fallback_light"] = "reject"
 
 
+class ModelPrice(BaseModel):
+    input_per_million: float = 0.0
+    output_per_million: float = 0.0
+
+
+class CostConfig(BaseModel):
+    enabled: bool = False
+    models: dict[str, ModelPrice] = Field(default_factory=dict)
+
+
 class PersonaConfig(BaseModel):
     allow_user_personas: bool = True
     max_user_personas: int = 5
@@ -208,6 +218,7 @@ class AppConfig(BaseModel):
     agent: AgentConfig = Field(default_factory=AgentConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
     quotas: QuotaConfig = Field(default_factory=QuotaConfig)
+    costs: CostConfig = Field(default_factory=CostConfig)
     personas: PersonaConfig = Field(default_factory=PersonaConfig)
     attachments: AttachmentsConfig = Field(default_factory=AttachmentsConfig)
     skills: SkillsConfig = Field(default_factory=SkillsConfig)

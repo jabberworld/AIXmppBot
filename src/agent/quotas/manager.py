@@ -16,6 +16,7 @@ from agent.config.models import QuotaConfig
 from agent.i18n import get_translator
 from agent.llm.base import ChatMessage, Usage
 from agent.llm.tokenizer import TokenEstimator
+from agent.quotas.cost import CostCalculator
 from agent.quotas.store import SQLiteUsageStore, UsageTotals, utc_day
 
 
@@ -44,6 +45,7 @@ class QuotaSnapshot:
     room_usage: UsageTotals
     daily_limit: int
     user_daily_limit: int
+    costs_enabled: bool = False
 
 
 @dataclass
@@ -72,8 +74,8 @@ class QuotaGuard:
             light_available=self.light_available,
         )
 
-    async def after_call(self, usage: Usage) -> None:
-        await self.manager.record(actor=self.actor, room=self.room, usage=usage)
+    async def after_call(self, usage: Usage, model: str = "") -> None:
+        await self.manager.record(actor=self.actor, room=self.room, usage=usage, model=model)
 
 
 @dataclass
@@ -82,6 +84,7 @@ class QuotaManager:
     store: SQLiteUsageStore
     estimator: TokenEstimator
     day_provider: Callable[[], str] = field(default=utc_day)
+    cost_calculator: CostCalculator | None = None
 
     @property
     def enabled(self) -> bool:
@@ -104,6 +107,7 @@ class QuotaManager:
             room_usage=totals.get(f"room:{room}", UsageTotals()) if room else UsageTotals(),
             daily_limit=self.config.daily_tokens,
             user_daily_limit=self.config.per_user_daily_tokens,
+            costs_enabled=bool(self.cost_calculator and self.cost_calculator.enabled),
         )
 
     def for_turn(
@@ -173,22 +177,31 @@ class QuotaManager:
             limit=limit,
         )
 
-    async def record(self, *, actor: str, room: str | None, usage: Usage) -> None:
+    async def record(
+        self,
+        *,
+        actor: str,
+        room: str | None,
+        usage: Usage,
+        model: str = "",
+    ) -> None:
         if not self.enabled:
             return
         day = self.day_provider()
         scopes = ["global", f"user:{actor}"]
         if room:
             scopes.append(f"room:{room}")
+        cost = self._cost(model, usage)
         for scope in scopes:
             await self.store.add(
                 day,
                 scope,
                 input_tokens=usage.input_tokens,
                 output_tokens=usage.output_tokens,
+                cost_usd=cost,
             )
 
-    async def record_global(self, usage: Usage) -> None:
+    async def record_global(self, usage: Usage, model: str = "") -> None:
         if not self.enabled:
             return
         await self.store.add(
@@ -196,7 +209,13 @@ class QuotaManager:
             "global",
             input_tokens=usage.input_tokens,
             output_tokens=usage.output_tokens,
+            cost_usd=self._cost(model, usage),
         )
+
+    def _cost(self, model: str, usage: Usage) -> float:
+        if self.cost_calculator is None:
+            return 0.0
+        return self.cost_calculator.cost(model, usage)
 
     async def aclose(self) -> None:
         await self.store.aclose()
