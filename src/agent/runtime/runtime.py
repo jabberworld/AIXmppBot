@@ -396,19 +396,24 @@ class AgentRuntime:
         Returns the reply to send, or ``None`` when there is no pending action
         or the message is unrelated (which clears the pending action and lets
         normal processing continue).
+
+        Only the sender who requested the action may confirm, cancel or clear
+        it. Someone else's ``yes``/``no`` is refused without consuming the
+        pending action, so the original sender can still answer.
         """
         action = self.pending.peek(scope)
         if action is None:
             return None
         verdict = classify_reply(text)
         if verdict is None:
-            self.pending.clear(scope)
+            if action.jid == jid:
+                self.pending.clear(scope)
             return None
+        if action.jid != jid:
+            return self.translator.t("runtime.wrong_confirm_jid")
         self.pending.pop(scope)
         if verdict == "no":
             return self.translator.t("runtime.cancelled")
-        if action.jid != jid:
-            return self.translator.t("runtime.wrong_confirm_jid")
         room_actions = (
             RoomPermissionPolicy.from_room(room).allowed_actions(
                 affiliation=affiliation, is_dev=self.authorizer.is_dev(jid)
