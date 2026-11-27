@@ -53,6 +53,12 @@ class C2STransport(BaseTransport):
         assert self.xmpp is not None
         self._bound_jid = str(self.xmpp.boundjid.bare)
         self.xmpp.send_presence(pstatus="Online")
+        for namespace in self._pep_namespaces:
+            try:
+                self.xmpp.plugin["xep_0163"].add_interest(namespace)
+            except Exception:  # pragma: no cover - optional server support
+                log.exception("Failed to register PEP interest %s", namespace)
+        await self.subscribe_pubsub()
         for room in self._rooms.values():
             await self.join_muc(room.jid, room.nick, password=room.password)
 

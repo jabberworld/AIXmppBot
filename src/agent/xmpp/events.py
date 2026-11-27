@@ -56,6 +56,15 @@ class PresenceEvent:
     room_jid: str | None = None
 
 
+@dataclass(frozen=True)
+class PubSubEvent:
+    """A PubSub or PEP publish notification."""
+
+    node: str
+    sender_jid: str
+    payload: str
+
+
 class XMPPTransport(Protocol):
     """Interface implemented by both C2S and component transports."""
 

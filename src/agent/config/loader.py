@@ -138,6 +138,57 @@ def _cross_validate(config: AppConfig) -> None:
     _cross_validate_tasks(config)
     _cross_validate_presence_triggers(config)
     _cross_validate_webhooks(config)
+    _cross_validate_pubsub(config)
+
+
+def _cross_validate_pubsub(config: AppConfig) -> None:
+    from agent.security.authorization import Authorizer
+
+    pubsub = config.pubsub
+    if not pubsub.subscriptions and not pubsub.pep.enabled:
+        return
+    if not config.deferred.enabled:
+        raise ConfigError("PubSub/PEP triggers require [deferred].enabled = true")
+
+    authorizer = Authorizer(config.security)
+    room_jids = {room.jid.lower() for room in config.rooms}
+    seen: set[str] = set()
+    for subscription in pubsub.subscriptions:
+        if subscription.id in seen:
+            raise ConfigError(f"Duplicate PubSub subscription id: {subscription.id}")
+        seen.add(subscription.id)
+        if not subscription.service:
+            raise ConfigError(f"PubSub subscription {subscription.id!r} requires a service JID")
+        if bool(subscription.jid) == bool(subscription.room_jid):
+            raise ConfigError(
+                f"PubSub subscription {subscription.id!r} must set exactly one of jid or room_jid"
+            )
+        if subscription.jid and not authorizer.check(subscription.jid).allowed:
+            raise ConfigError(
+                f"PubSub subscription {subscription.id!r} targets an unauthorized JID: "
+                f"{subscription.jid}"
+            )
+        if subscription.room_jid and subscription.room_jid.lower() not in room_jids:
+            raise ConfigError(
+                f"PubSub subscription {subscription.id!r} targets an unconfigured room: "
+                f"{subscription.room_jid}"
+            )
+
+    pep = pubsub.pep
+    if pep.enabled:
+        if not pep.allowed_jids:
+            raise ConfigError("PEP requires at least one allowed JID")
+        if not pep.event_types:
+            raise ConfigError("PEP requires at least one event type")
+        if bool(pep.jid) == bool(pep.room_jid):
+            raise ConfigError("PEP must set exactly one of jid or room_jid")
+        if pep.jid and not authorizer.check(pep.jid).allowed:
+            raise ConfigError(f"PEP targets an unauthorized JID: {pep.jid}")
+        if pep.room_jid and pep.room_jid.lower() not in room_jids:
+            raise ConfigError(f"PEP targets an unconfigured room: {pep.room_jid}")
+        for jid in pep.allowed_jids:
+            if not authorizer.check(jid).allowed:
+                raise ConfigError(f"PEP allowed JID is not authorized: {jid}")
 
 
 def _cross_validate_webhooks(config: AppConfig) -> None:

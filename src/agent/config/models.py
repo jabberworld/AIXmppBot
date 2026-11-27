@@ -234,6 +234,38 @@ class WebhooksConfig(BaseModel):
     routes: list[WebhookRouteConfig] = Field(default_factory=list)
 
 
+class PubSubSubscriptionConfig(BaseModel):
+    id: str
+    node: str
+    service: str = ""
+    jid: str = ""
+    room_jid: str = ""
+    prompt: str = "Process this PubSub event."
+    enabled: bool = True
+
+    @field_validator("id", "node", "prompt")
+    @classmethod
+    def _non_empty(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be empty")
+        return value
+
+
+class PepConfig(BaseModel):
+    enabled: bool = False
+    allowed_jids: list[str] = Field(default_factory=list)
+    event_types: list[Literal["mood", "activity", "tune", "location"]] = Field(default_factory=list)
+    jid: str = ""
+    room_jid: str = ""
+    prompt: str = "Process this PEP event."
+
+
+class PubSubConfig(BaseModel):
+    subscriptions: list[PubSubSubscriptionConfig] = Field(default_factory=list)
+    pep: PepConfig = Field(default_factory=PepConfig)
+
+
 class DeferredConfig(BaseModel):
     enabled: bool = True
     max_attempts: int = 5
@@ -296,6 +328,7 @@ class AppConfig(BaseModel):
     quotas: QuotaConfig = Field(default_factory=QuotaConfig)
     deferred: DeferredConfig = Field(default_factory=DeferredConfig)
     webhooks: WebhooksConfig = Field(default_factory=WebhooksConfig)
+    pubsub: PubSubConfig = Field(default_factory=PubSubConfig)
     costs: CostConfig = Field(default_factory=CostConfig)
     personas: PersonaConfig = Field(default_factory=PersonaConfig)
     attachments: AttachmentsConfig = Field(default_factory=AttachmentsConfig)

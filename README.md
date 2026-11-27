@@ -88,7 +88,9 @@ loop with tools, and persists per-user / per-room history and memory.
   retried from `data/state/deferred.json` with exponential backoff.
 - **Webhooks**: optional `POST /webhook/<id>` with HMAC-SHA256, body/rate
   limits and deferred agent processing (`.[webhooks]` extra).
-- PubSub/PEP and advanced MUC are staged for later Phase 4 work.
+- **PubSub/PEP**: configured PubSub subscriptions and opt-in PEP event types
+  are turned into deferred agent turns.
+- Advanced MUC is staged for later Phase 4 work.
 
 ### Phase 2 — Memory + Skills
 

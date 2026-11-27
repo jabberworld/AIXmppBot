@@ -27,6 +27,7 @@ from agent.quotas.store import SQLiteUsageStore
 from agent.runtime.commands import parse_command
 from agent.runtime.deferred import DeferredQueue, DeferredTask, DeferredWorker
 from agent.runtime.presence_triggers import PresenceStateStore, PresenceTriggerManager
+from agent.runtime.pubsub_triggers import PubSubTriggerManager
 from agent.runtime.rooms import RoomStore
 from agent.runtime.runtime import AgentRuntime
 from agent.runtime.skills_state import SkillStateStore
@@ -41,7 +42,7 @@ from agent.security.room_permissions import RoomPermissionPolicy
 from agent.skills.base import Skill
 from agent.skills.registry import ConfirmationPolicy, SkillRegistry
 from agent.xmpp.base import BaseTransport
-from agent.xmpp.events import MessageEvent, MUCMessageEvent, PresenceEvent
+from agent.xmpp.events import MessageEvent, MUCMessageEvent, PresenceEvent, PubSubEvent
 
 log = logging.getLogger(__name__)
 
@@ -153,6 +154,11 @@ class AgentApplication:
             self.deferred_queue,
             self._deliver_deferred,
         )
+        self.pubsub = PubSubTriggerManager(
+            config.pubsub,
+            self.deferred_queue,
+            is_allowed=self.runtime.authorizer.is_authorized,
+        )
         self.webhook_server: Any = None
         self._wire_transport()
         self._stop = asyncio.Event()
@@ -257,6 +263,7 @@ class AgentApplication:
         self.transport.on_message = self._handle_dm
         self.transport.on_muc_message = self._handle_muc
         self.transport.on_presence = self._handle_presence
+        self.transport.on_pubsub = self._handle_pubsub
         self.transport.on_connected = self._handle_connected
         self.transport.on_disconnected = self._handle_disconnected
         if self.config.security.auto_authorize_subscriptions:
@@ -456,6 +463,11 @@ class AgentApplication:
             return
         if reply is not None:
             await self._send_muc(room.jid, reply)
+
+    async def _handle_pubsub(self, event: PubSubEvent) -> None:
+        tasks = await self.pubsub.handle(event)
+        if tasks:
+            log.info("PubSub event queued: %s", ", ".join(tasks))
 
     async def _handle_presence(self, event: PresenceEvent) -> None:
         log.debug("Presence: %s available=%s", event.jid, event.available)

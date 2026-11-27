@@ -244,3 +244,19 @@ rate_limit_per_minute = 30
 # secret = "${WEBHOOK_GITHUB_SECRET}"
 # jid = "alice@example.com"
 # prompt = "Process this webhook event and report anything urgent."
+
+# --- PubSub / PEP (Phase 4) ---
+# Events are converted into deferred agent turns.
+# [[pubsub.subscriptions]]
+# id = "news"
+# service = "pubsub.example.com"
+# node = "news"
+# jid = "alice@example.com"
+# prompt = "Summarise this PubSub update."
+#
+# [pubsub.pep]
+# enabled = false
+# allowed_jids = ["alice@example.com"]
+# event_types = ["mood", "tune"]
+# jid = "alice@example.com"
+# prompt = "React to this PEP event."

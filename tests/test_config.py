@@ -294,3 +294,59 @@ prompt = "x"
     )
     with pytest.raises(ConfigError, match="not configured"):
         validate_config(_write(tmp_path, body))
+
+
+def test_pubsub_config(tmp_path: Path) -> None:
+    body = (
+        VALID
+        + """
+[[pubsub.subscriptions]]
+id = "news"
+service = "pubsub.example.com"
+node = "news"
+jid = "alice@example.com"
+prompt = "Summarise"
+
+[pubsub.pep]
+enabled = true
+allowed_jids = ["alice@example.com"]
+event_types = ["mood"]
+jid = "alice@example.com"
+prompt = "React"
+"""
+    )
+    config = validate_config(_write(tmp_path, body))
+    assert config.pubsub.subscriptions[0].id == "news"
+    assert config.pubsub.pep.enabled
+
+
+def test_pubsub_requires_deferred(tmp_path: Path) -> None:
+    body = (
+        VALID
+        + """
+[deferred]
+enabled = false
+
+[[pubsub.subscriptions]]
+id = "news"
+service = "pubsub.example.com"
+node = "news"
+jid = "alice@example.com"
+"""
+    )
+    with pytest.raises(ConfigError, match="deferred"):
+        validate_config(_write(tmp_path, body))
+
+
+def test_pubsub_subscription_requires_service(tmp_path: Path) -> None:
+    body = (
+        VALID
+        + """
+[[pubsub.subscriptions]]
+id = "news"
+node = "news"
+jid = "alice@example.com"
+"""
+    )
+    with pytest.raises(ConfigError, match="service"):
+        validate_config(_write(tmp_path, body))

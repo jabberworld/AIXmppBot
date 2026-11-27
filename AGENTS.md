@@ -15,7 +15,8 @@ hardcoded integrations).
 Still missing from Phase 3 (do not claim or scaffold them as working): GitHub
 write operations and generated skills. Phase 4 is just starting: the persistent
 scheduler (cron/interval/one-shot), presence triggers, deferred delivery and
-inbound webhooks are implemented; PubSub/PEP and advanced MUC are not. Phases 5–7 are not started.
+inbound webhooks, PubSub subscriptions and opt-in PEP are implemented; advanced
+MUC is not. Phases 5–7 are not started.
 Do not add a feature as if implemented unless it is genuinely working — stage
 unimplemented work explicitly (SPEC §62).
 
@@ -135,6 +136,8 @@ errors, so regressions should be treated as failures.
 - Inbound webhooks (`agent/webhooks.py`, optional `aiohttp` extra) verify an
   HMAC-SHA256 signature, enforce body/rate limits, fence the payload as
   untrusted and enqueue an `agent_turn` in the deferred queue.
+- PubSub/PEP events (`runtime/pubsub_triggers.py`, XEP-0060/0163) become deferred
+  agent turns; PEP is opt-in, only allowed JIDs, and payloads are fenced.
 - Presence triggers (`runtime/presence_triggers.py`) fire once on an authorized
   contact's online/offline transition. Initial presence after startup only
   records state; MUC presence events are ignored. State lives in

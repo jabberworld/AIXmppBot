@@ -13,11 +13,12 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 
 import slixmpp
-from slixmpp.xmlstream import JID
+from slixmpp.xmlstream import ET, JID
 
 from agent.config.models import AppConfig, RoomConfig
 from agent.errors import TimeoutError_, XMPPError
-from agent.xmpp.events import MessageEvent, MUCMessageEvent, PresenceEvent
+from agent.pubsub import PEP_NAMESPACES
+from agent.xmpp.events import MessageEvent, MUCMessageEvent, PresenceEvent, PubSubEvent
 from agent.xmpp.markup import MarkupResult, MarkupSpan, markdown_to_markup
 from agent.xmpp.xhtml import render_xhtml_im
 
@@ -35,10 +36,12 @@ PresenceCallback = Callable[[PresenceEvent], Awaitable[None]]
 #: Plugins registered on both transports (SPEC §5, §6, §7, §25, §41-43).
 BASE_PLUGINS = (
     "xep_0030",  # Service Discovery
+    "xep_0060",  # PubSub
     "xep_0066",  # Out-of-Band Data (attachments)
     "xep_0071",  # XHTML-IM (dependency of xep_0394)
     "xep_0085",  # Chat State Notifications
     "xep_0115",  # Entity Capabilities
+    "xep_0163",  # PEP (depends on 0030/0060/0115)
     "xep_0199",  # Ping / keepalive
     "xep_0394",  # Message Markup
 )
@@ -58,10 +61,17 @@ class BaseTransport:
         self.on_message: MessageCallback | None = None
         self.on_muc_message: MUCCallback | None = None
         self.on_presence: PresenceCallback | None = None
+        self.on_pubsub: Callable[[PubSubEvent], Awaitable[None]] | None = None
         self.on_connected: Callable[[], Awaitable[None]] | None = None
         self.on_disconnected: Callable[[], Awaitable[None]] | None = None
         #: Returns whether to approve a roster subscription from a JID.
         self.subscription_decider: Callable[[str], bool] | None = None
+        self._pubsub_subscriptions = [sub for sub in config.pubsub.subscriptions if sub.enabled]
+        self._pep_namespaces = [
+            PEP_NAMESPACES[event_type]
+            for event_type in config.pubsub.pep.event_types
+            if config.pubsub.pep.enabled and event_type in PEP_NAMESPACES
+        ]
 
     # -- lifecycle hooks (subclass responsibility) -----------------------
 
@@ -99,6 +109,7 @@ class BaseTransport:
         xmpp.add_event_handler("disconnected", self._on_disconnected)
         xmpp.add_event_handler("message", self._on_message)
         xmpp.add_event_handler("presence", self._on_presence)
+        xmpp.add_event_handler("pubsub_publish", self._on_pubsub_publish)
         # Roster subscription requests: accept only allowlisted senders.
         xmpp.add_event_handler("roster_subscription_request", self._on_subscription_request)
 
@@ -235,6 +246,42 @@ class BaseTransport:
                 room_jid=room_jid,
             )
         )
+
+    async def _on_pubsub_publish(self, msg: Any) -> None:
+        if self.on_pubsub is None:
+            return
+        try:
+            items = msg["pubsub_event"]["items"]
+            node = str(items["node"])
+            payloads = [ET.tostring(item.xml, encoding="unicode") for item in items]
+            await self.on_pubsub(
+                PubSubEvent(
+                    node=node,
+                    sender_jid=str(msg["from"].bare),
+                    payload="\n".join(payloads)[:20000],
+                )
+            )
+        except Exception:  # pragma: no cover - malformed pubsub stanzas vary
+            log.exception("Failed to handle pubsub publish")
+
+    async def subscribe_pubsub(self) -> None:
+        if self.xmpp is None:
+            return
+        for subscription in self._pubsub_subscriptions:
+            if not subscription.service:
+                log.warning(
+                    "Skipping PubSub subscription %s without a service JID",
+                    subscription.id,
+                )
+                continue
+            try:
+                await self.xmpp.plugin["xep_0060"].subscribe(  # type: ignore[no-untyped-call]
+                    JID(subscription.service),
+                    subscription.node,
+                    timeout=10,
+                )
+            except Exception:  # pragma: no cover - remote errors vary
+                log.exception("Failed to subscribe to PubSub node %s", subscription.node)
 
     async def _on_presence(self, pres: Any) -> None:
         if self.on_presence is None:

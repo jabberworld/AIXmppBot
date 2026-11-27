@@ -116,7 +116,7 @@ runtime/       авторизация → сессии → команды → ag
 | Presence triggers | ✅ | `[[presence_triggers]]` |
 | Deferred tasks | ✅ | `[deferred]` |
 | Webhooks | ✅ | `[webhooks]` |
-| PubSub/PEP | 🚧 | `[pubsub]`, `[pep]` |
+| PubSub/PEP | ✅ | `[pubsub]` |
 | Advanced MUC | 🚧 | — |
 | GitHub write | 🚧 | — |
 | Generated skills | 🚧 | Phase 7 sandbox |
@@ -520,8 +520,31 @@ prompt = "Process this webhook event and report anything urgent."
 
 ## PubSub/PEP
 
-Статус: 🚧. Планируется opt-in подписка на PubSub-узлы и PEP-события; только
-разрешённые JID, без лишнего хранения данных.
+Статус: ✅ (PEP — opt-in).
+
+```toml
+[[pubsub.subscriptions]]
+id = "news"
+service = "pubsub.example.com"
+node = "news"
+jid = "alice@example.com"
+prompt = "Summarise this PubSub update."
+
+[pubsub.pep]
+enabled = true
+allowed_jids = ["alice@example.com"]
+event_types = ["mood", "tune"]   # mood | activity | tune | location
+jid = "alice@example.com"
+prompt = "React to this PEP event."
+```
+
+- PubSub: подписка на настроенные узлы сервиса; события фильтруются по node и
+  service.
+- PEP: регистрируются интересы для выбранных namespace; события принимаются
+  только от `allowed_jids` и только для выбранных типов.
+- Payload фенсится как untrusted и ставится в deferred queue как `agent_turn`.
+- Требуется `[deferred].enabled = true`; иначе конфигурация отклоняется.
+- PEP/PubSub данные не хранятся дольше, чем нужно для обработки события.
 
 ## Advanced MUC
 
@@ -560,7 +583,7 @@ loop, tool-round limit, reconnect, JSONL recovery, persona isolation.
 
 ## Дорожная карта
 
-- **Phase 4**: PubSub/PEP → advanced MUC.
+- **Phase 4**: advanced MUC.
 - **Phase 5**: sub-agents (max depth 1), MCP, agent definitions, discovery,
   agent protocol.
 - **Phase 6**: XEP-0198/0280, SQLite/Postgres для sessions/memory,
