@@ -20,6 +20,8 @@ class FakeRoomController:
         self.joined: list[RoomConfig] = []
         self.left: list[str] = []
         self.modes: list[tuple[str, str]] = []
+        self.subjects: list[tuple[str, str]] = []
+        self.invites: list[tuple[str, str, str]] = []
 
     async def join_room(self, room: RoomConfig) -> None:
         self.joined.append(room)
@@ -28,6 +30,12 @@ class FakeRoomController:
     async def leave_room(self, room_jid: str) -> None:
         self.left.append(room_jid)
         self._rooms.pop(room_jid.lower(), None)
+
+    async def set_room_subject(self, room_jid: str, subject: str) -> None:
+        self.subjects.append((room_jid, subject))
+
+    async def invite_to_room(self, room_jid: str, jid: str, reason: str = "") -> None:
+        self.invites.append((room_jid, jid, reason))
 
     def set_room_mode(self, room_jid: str, mode: str) -> None:
         self.modes.append((room_jid, mode))
@@ -317,6 +325,51 @@ def test_room_persona_list_is_public(tmp_path: Path) -> None:
     assert result is not None
     assert personas.listed == 1
     assert "default" in result.reply
+
+
+# -- subject / invite --------------------------------------------------------
+
+
+def test_subject_requires_owner_by_default(tmp_path: Path) -> None:
+    handler, context, _ = _room_context(tmp_path, affiliation="member")
+    result = handler.dispatch("/subject New topic", context)
+    assert result is not None
+    assert result.set_room_subject is None
+    assert "permission" in result.reply.lower()
+
+
+def test_subject_owner_can_set(tmp_path: Path) -> None:
+    handler, context, _ = _room_context(tmp_path, affiliation="owner")
+    result = handler.dispatch("/subject New topic", context)
+    assert result is not None
+    assert result.set_room_subject == ("room@conference.example.com", "New topic")
+
+
+def test_subject_requires_text(tmp_path: Path) -> None:
+    handler, context, _ = _room_context(tmp_path, affiliation="owner")
+    result = handler.dispatch("/subject", context)
+    assert result is not None
+    assert result.set_room_subject is None
+    assert "Usage" in result.reply
+
+
+def test_invite_owner_can_send(tmp_path: Path) -> None:
+    handler, context, _ = _room_context(tmp_path, affiliation="owner")
+    result = handler.dispatch("/invite bob@example.com Welcome", context)
+    assert result is not None
+    assert result.invite_room == (
+        "room@conference.example.com",
+        "bob@example.com",
+        "Welcome",
+    )
+
+
+def test_invite_requires_owner(tmp_path: Path) -> None:
+    handler, context, _ = _room_context(tmp_path, affiliation="member")
+    result = handler.dispatch("/invite bob@example.com", context)
+    assert result is not None
+    assert result.invite_room is None
+    assert "permission" in result.reply.lower()
 
 
 # -- persistence -------------------------------------------------------------

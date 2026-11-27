@@ -90,7 +90,8 @@ loop with tools, and persists per-user / per-room history and memory.
   limits and deferred agent processing (`.[webhooks]` extra).
 - **PubSub/PEP**: configured PubSub subscriptions and opt-in PEP event types
   are turned into deferred agent turns.
-- Advanced MUC is staged for later Phase 4 work.
+- **Advanced MUC**: room subject changes and invitations, with incoming invites
+  forwarded to bot admins instead of auto-joining. Moderation is staged.
 
 ### Phase 2 — Memory + Skills
 

@@ -27,6 +27,8 @@ class RoomAction(StrEnum):
     MANAGE_PERSONA = "manage_persona"
     CHANGE_MODE = "change_mode"
     IGNORE_NICKS = "ignore_nicks"
+    SET_SUBJECT = "set_subject"
+    INVITE = "invite"
 
 
 ROOM_ROLES = frozenset({"owner", "admin", "member", "none"})

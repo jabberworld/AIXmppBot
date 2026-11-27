@@ -110,6 +110,29 @@ async def test_muc_reply_sent_to_room(tmp_path, monkeypatch) -> None:
     assert fake.muc == [("room@conference.example.com", "room answer")]
 
 
+async def test_muc_invite_notifies_bot_admin(tmp_path, monkeypatch) -> None:
+    app = _app(tmp_path)
+    sent: list[tuple[str, str]] = []
+
+    async def fake_deliver(jid, body):
+        sent.append((jid, body))
+
+    monkeypatch.setattr(app, "_deliver_proactive_dm", fake_deliver)
+    from agent.xmpp.events import MUCInviteEvent
+
+    await app._handle_muc_invite(
+        MUCInviteEvent(
+            room_jid="room@conference.example.com",
+            inviter_jid="alice@example.com",
+            reason="join us",
+        )
+    )
+    assert sent
+    assert sent[0][0] == "admin@example.com"
+    assert "room@conference.example.com" in sent[0][1]
+    assert "/join" in sent[0][1]
+
+
 async def test_room_presence_does_not_trigger_dm_proactivity(tmp_path) -> None:
     app = _app(tmp_path)
 

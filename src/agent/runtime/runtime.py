@@ -718,6 +718,12 @@ class AgentRuntime:
         elif result.set_room_mode is not None:
             room_jid, mode = result.set_room_mode
             self._set_room_mode(room_jid, mode)
+        elif result.set_room_subject is not None:
+            room_jid, subject = result.set_room_subject
+            reply = await self._set_room_subject(room_jid, subject)
+        elif result.invite_room is not None:
+            room_jid, target, reason = result.invite_room
+            reply = await self._invite_to_room(room_jid, target, reason)
         return reply
 
     def _set_room_mode(self, room_jid: str, mode: str) -> None:
@@ -727,6 +733,35 @@ class AgentRuntime:
             self.rooms.set_room_mode(room_jid, mode)
         except Exception:  # noqa: BLE001 - report, never crash
             log.exception("Failed to set mode for room %s", room_jid)
+
+    async def _set_room_subject(self, room_jid: str, subject: str) -> str:
+        if self.rooms is None:
+            return self.translator.t("room.unavailable")
+        try:
+            await self.rooms.set_room_subject(room_jid, subject)
+        except Exception as exc:  # noqa: BLE001 - report, never crash
+            log.exception("Failed to set subject for room %s", room_jid)
+            return self.translator.t("room.subject_failed", room=room_jid, error=exc)
+        return self.translator.t("room.subject.set", room=room_jid)
+
+    async def _invite_to_room(self, room_jid: str, jid: str, reason: str) -> str:
+        if self.rooms is None:
+            return self.translator.t("room.unavailable")
+        try:
+            await self.rooms.invite_to_room(room_jid, jid, reason)
+        except Exception as exc:  # noqa: BLE001 - report, never crash
+            log.exception("Failed to invite %s to room %s", jid, room_jid)
+            return self.translator.t("room.invite_failed", room=room_jid, error=exc)
+        return self.translator.t("room.invite.sent", room=room_jid, jid=jid)
+
+    def record_room_subject(self, room: RoomConfig, sender: str, subject: str) -> None:
+        """Record a subject change in the room transcript for later context."""
+        scope = self.room_scope(room.jid)
+        session = self._session(
+            scope,
+            budget=room.history_token_budget or self.config.llm.muc_history_token_budget,
+        )
+        session.add_system(f"Room subject changed by {sender}: {subject}")
 
     async def _join_room(self, room: RoomConfig) -> str:
         if self.rooms is None:

@@ -18,7 +18,14 @@ from slixmpp.xmlstream import ET, JID
 from agent.config.models import AppConfig, RoomConfig
 from agent.errors import TimeoutError_, XMPPError
 from agent.pubsub import PEP_NAMESPACES
-from agent.xmpp.events import MessageEvent, MUCMessageEvent, PresenceEvent, PubSubEvent
+from agent.xmpp.events import (
+    MessageEvent,
+    MUCInviteEvent,
+    MUCMessageEvent,
+    MUCSubjectEvent,
+    PresenceEvent,
+    PubSubEvent,
+)
 from agent.xmpp.markup import MarkupResult, MarkupSpan, markdown_to_markup
 from agent.xmpp.xhtml import render_xhtml_im
 
@@ -62,6 +69,8 @@ class BaseTransport:
         self.on_muc_message: MUCCallback | None = None
         self.on_presence: PresenceCallback | None = None
         self.on_pubsub: Callable[[PubSubEvent], Awaitable[None]] | None = None
+        self.on_muc_invite: Callable[[MUCInviteEvent], Awaitable[None]] | None = None
+        self.on_muc_subject: Callable[[MUCSubjectEvent], Awaitable[None]] | None = None
         self.on_connected: Callable[[], Awaitable[None]] | None = None
         self.on_disconnected: Callable[[], Awaitable[None]] | None = None
         #: Returns whether to approve a roster subscription from a JID.
@@ -138,6 +147,8 @@ class BaseTransport:
         xmpp.register_plugin("xep_0045")
         xmpp.add_event_handler("groupchat_message", self._on_groupchat_message)
         xmpp.add_event_handler("groupchat_presence", self._on_groupchat_presence)
+        xmpp.add_event_handler("groupchat_invite", self._on_groupchat_invite)
+        xmpp.add_event_handler("groupchat_subject", self._on_groupchat_subject)
 
     # -- room registration (config + runtime) ----------------------------
 
@@ -244,6 +255,38 @@ class BaseTransport:
                 available=available,
                 status=pres["status"] or "",
                 room_jid=room_jid,
+            )
+        )
+
+    async def _on_groupchat_invite(self, invite: Any) -> None:
+        if self.on_muc_invite is None:
+            return
+        try:
+            room_jid = str(invite["from"].bare).lower()
+            payload = invite["muc"]["invite"]
+            inviter = str(payload["from"] or invite["from"].bare)
+            reason = str(payload["reason"] or "")
+        except Exception:  # pragma: no cover - stanza variations
+            log.exception("Failed to parse MUC invite")
+            return
+        await self.on_muc_invite(
+            MUCInviteEvent(room_jid=room_jid, inviter_jid=inviter, reason=reason)
+        )
+
+    async def _on_groupchat_subject(self, msg: Any) -> None:
+        if self.on_muc_subject is None:
+            return
+        room_jid = str(msg["from"].bare).lower()
+        if room_jid not in self._rooms:
+            return
+        subject = str(msg["subject"] or "").strip()
+        if not subject:
+            return
+        await self.on_muc_subject(
+            MUCSubjectEvent(
+                room_jid=room_jid,
+                sender_jid=str(msg["from"]),
+                subject=subject,
             )
         )
 
@@ -446,6 +489,16 @@ class BaseTransport:
         if self.xmpp is None:
             return
         self.xmpp.plugin["xep_0045"].leave_muc(JID(room_jid), nick, msg=status)
+
+    async def set_muc_subject(self, room_jid: str, subject: str) -> None:
+        if self.xmpp is None:
+            return
+        self.xmpp.plugin["xep_0045"].set_subject(JID(room_jid), subject)
+
+    async def invite_to_muc(self, room_jid: str, jid: str, reason: str = "") -> None:
+        if self.xmpp is None:
+            return
+        self.xmpp.plugin["xep_0045"].invite(JID(room_jid), JID(jid), reason=reason)
 
     async def send_muc_message(self, room_jid: str, body: str) -> None:
         if self.xmpp is None:

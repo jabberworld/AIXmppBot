@@ -197,6 +197,8 @@ history_token_budget = 80000
 # manage_persona = ["owner"]
 # change_mode = ["owner", "admin"]
 # ignore_nicks = ["owner", "admin"]
+# set_subject = ["owner", "admin"]
+# invite = ["owner", "admin"]
 
 # --- Scheduled tasks (Phase 4) ---
 # Targets must be authorized JIDs or rooms defined above. Exactly one of

@@ -82,6 +82,10 @@ class CommandResult:
     leave_room: str | None = None
     #: ``(room_jid, mode)`` the runtime should persist after this command.
     set_room_mode: tuple[str, str] | None = None
+    #: ``(room_jid, subject)`` to set after this command.
+    set_room_subject: tuple[str, str] | None = None
+    #: ``(room_jid, jid, reason)`` to invite after this command.
+    invite_room: tuple[str, str, str] | None = None
 
 
 def parse_command(text: str) -> tuple[str, list[str]] | None:
@@ -126,6 +130,8 @@ class CommandHandler:
             "leave": self._cmd_leave,
             "rooms": self._cmd_rooms,
             "mode": self._cmd_mode,
+            "subject": self._cmd_subject,
+            "invite": self._cmd_invite,
             "ignore": self._cmd_ignore,
             "unignore": self._cmd_unignore,
             "debug": self._cmd_debug,
@@ -410,6 +416,41 @@ class CommandHandler:
             handled=True,
             reply=context.tr("room.mode.set", room=room.jid, mode=mode),
             set_room_mode=(room.jid, mode),
+        )
+
+    def _cmd_subject(self, args: list[str], context: CommandContext) -> CommandResult:
+        room = context.current_room
+        if room is None:
+            return CommandResult(handled=True, reply=context.tr("room.mode.not_in_room"))
+        denied = self._require_room_action(context, RoomAction.SET_SUBJECT)
+        if denied:
+            return denied
+        subject = " ".join(args).strip()
+        if not subject:
+            return CommandResult(handled=True, reply=context.tr("room.subject.usage"))
+        if len(subject) > 200:
+            return CommandResult(handled=True, reply=context.tr("room.subject.too_long"))
+        return CommandResult(
+            handled=True,
+            reply=context.tr("room.subject.set", room=room.jid),
+            set_room_subject=(room.jid, subject),
+        )
+
+    def _cmd_invite(self, args: list[str], context: CommandContext) -> CommandResult:
+        room = context.current_room
+        if room is None:
+            return CommandResult(handled=True, reply=context.tr("room.mode.not_in_room"))
+        denied = self._require_room_action(context, RoomAction.INVITE)
+        if denied:
+            return denied
+        if not args or "@" not in args[0]:
+            return CommandResult(handled=True, reply=context.tr("room.invite.usage"))
+        jid = args[0].strip().lower()
+        reason = " ".join(args[1:]).strip()
+        return CommandResult(
+            handled=True,
+            reply=context.tr("room.invite.sent", room=room.jid, jid=jid),
+            invite_room=(room.jid, jid, reason),
         )
 
     # -- ignore list -----------------------------------------------------

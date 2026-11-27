@@ -117,7 +117,7 @@ runtime/       авторизация → сессии → команды → ag
 | Deferred tasks | ✅ | `[deferred]` |
 | Webhooks | ✅ | `[webhooks]` |
 | PubSub/PEP | ✅ | `[pubsub]` |
-| Advanced MUC | 🚧 | — |
+| Advanced MUC | ✅ | `[[rooms]]`, room permissions |
 | GitHub write | 🚧 | — |
 | Generated skills | 🚧 | Phase 7 sandbox |
 | MCP / sub-agents | 🚧 | Phase 5 |
@@ -548,8 +548,22 @@ prompt = "React to this PEP event."
 
 ## Advanced MUC
 
-Статус: 🚧. Планируемый минимальный набор: discovery, subject/history,
-invites с подтверждением администратора; moderation — при отдельном запросе.
+Статус: ✅ (минимальный безопасный набор; moderation staged).
+
+- `/subject <text>` — меняет тему комнаты; доступно owner/настроенной роли.
+- `/invite <jid> [reason]` — приглашает пользователя в комнату; owner/роль.
+- Изменения темы записываются в transcript комнаты как system-событие.
+- Входящие приглашения бота в комнаты **не** принимаются автоматически:
+  они пересылаются ботадминам в DM с предложением использовать `/join`.
+- Moderation (kick/ban) намеренно не реализована в этом срезе.
+
+Права:
+
+```toml
+[rooms.permissions]
+set_subject = ["owner", "admin"]
+invite = ["owner", "admin"]
+```
 
 ## Эксплуатация
 
@@ -583,7 +597,8 @@ loop, tool-round limit, reconnect, JSONL recovery, persona isolation.
 
 ## Дорожная карта
 
-- **Phase 4**: advanced MUC.
+- **Phase 4**: завершена (scheduler, presence, deferred, webhooks, PubSub/PEP,
+  advanced MUC); moderation остаётся staged.
 - **Phase 5**: sub-agents (max depth 1), MCP, agent definitions, discovery,
   agent protocol.
 - **Phase 6**: XEP-0198/0280, SQLite/Postgres для sessions/memory,

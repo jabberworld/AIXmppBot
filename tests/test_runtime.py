@@ -403,6 +403,67 @@ async def test_room_context_keeps_the_sender(tmp_path) -> None:
     assert session.build_context()[-1].content == "[alice@example.com] just chatting"
 
 
+async def test_room_subject_and_invite_dispatch_to_controller(tmp_path) -> None:
+    class Controller:
+        def __init__(self) -> None:
+            self.subjects: list[tuple[str, str]] = []
+            self.invites: list[tuple[str, str, str]] = []
+
+        async def join_room(self, room):  # pragma: no cover
+            pass
+
+        async def leave_room(self, room_jid):  # pragma: no cover
+            pass
+
+        async def set_room_subject(self, room_jid: str, subject: str) -> None:
+            self.subjects.append((room_jid, subject))
+
+        async def invite_to_room(self, room_jid: str, jid: str, reason: str = "") -> None:
+            self.invites.append((room_jid, jid, reason))
+
+        def set_room_mode(self, room_jid, mode):  # pragma: no cover
+            pass
+
+        def list_rooms(self):
+            return []
+
+    config = make_config()
+    layout = DataLayout(tmp_path / "data")
+    store = FilesystemSessionStore(layout.memory_dir)
+    controller = Controller()
+    runtime = AgentRuntime(
+        config,
+        FakeRouter(FakeLLMClient()),  # type: ignore[arg-type]
+        SkillRegistry(),
+        store,
+        layout,
+        redactor=Redactor(),
+        rooms=controller,  # type: ignore[arg-type]
+    )
+    room = RoomConfig(jid="room@conference.example.com", nick="Bot", activation="mention")
+    reply = await runtime.handle_muc(
+        room,
+        "room@conference.example.com/Alice",
+        "/subject New topic",
+        mentioned=False,
+        anonymous=True,
+        affiliation="owner",
+    )
+    assert reply is not None
+    assert controller.subjects == [(room.jid, "New topic")]
+
+    reply = await runtime.handle_muc(
+        room,
+        "room@conference.example.com/Alice",
+        "/invite bob@example.com welcome",
+        mentioned=False,
+        anonymous=True,
+        affiliation="owner",
+    )
+    assert reply is not None
+    assert controller.invites == [(room.jid, "bob@example.com", "welcome")]
+
+
 async def test_denied_muc_command_never_reaches_the_llm(tmp_path) -> None:
     runtime, client, _, _ = _runtime(tmp_path)
     room = RoomConfig(jid="room@conference.example.com", nick="Bot", activation="all")

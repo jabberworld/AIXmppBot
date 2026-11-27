@@ -57,6 +57,24 @@ class PresenceEvent:
 
 
 @dataclass(frozen=True)
+class MUCInviteEvent:
+    """An invitation to join a MUC room."""
+
+    room_jid: str
+    inviter_jid: str
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class MUCSubjectEvent:
+    """A room subject change (or the subject announced on join)."""
+
+    room_jid: str
+    sender_jid: str
+    subject: str
+
+
+@dataclass(frozen=True)
 class PubSubEvent:
     """A PubSub or PEP publish notification."""
 
@@ -92,3 +110,7 @@ class XMPPTransport(Protocol):
     async def leave_muc(self, room_jid: str, nick: str, *, status: str = "") -> None: ...
 
     async def send_muc_message(self, room_jid: str, body: str) -> None: ...
+
+    async def set_muc_subject(self, room_jid: str, subject: str) -> None: ...
+
+    async def invite_to_muc(self, room_jid: str, jid: str, reason: str = "") -> None: ...

@@ -42,7 +42,14 @@ from agent.security.room_permissions import RoomPermissionPolicy
 from agent.skills.base import Skill
 from agent.skills.registry import ConfirmationPolicy, SkillRegistry
 from agent.xmpp.base import BaseTransport
-from agent.xmpp.events import MessageEvent, MUCMessageEvent, PresenceEvent, PubSubEvent
+from agent.xmpp.events import (
+    MessageEvent,
+    MUCInviteEvent,
+    MUCMessageEvent,
+    MUCSubjectEvent,
+    PresenceEvent,
+    PubSubEvent,
+)
 
 log = logging.getLogger(__name__)
 
@@ -264,6 +271,8 @@ class AgentApplication:
         self.transport.on_muc_message = self._handle_muc
         self.transport.on_presence = self._handle_presence
         self.transport.on_pubsub = self._handle_pubsub
+        self.transport.on_muc_invite = self._handle_muc_invite
+        self.transport.on_muc_subject = self._handle_muc_subject
         self.transport.on_connected = self._handle_connected
         self.transport.on_disconnected = self._handle_disconnected
         if self.config.security.auto_authorize_subscriptions:
@@ -395,6 +404,12 @@ class AgentApplication:
         self.transport.unregister_room(room_jid)
         self.room_store.remove(room_jid)
 
+    async def set_room_subject(self, room_jid: str, subject: str) -> None:
+        await self.transport.set_muc_subject(room_jid, subject)
+
+    async def invite_to_room(self, room_jid: str, jid: str, reason: str = "") -> None:
+        await self.transport.invite_to_muc(room_jid, jid, reason=reason)
+
     def set_room_mode(self, room_jid: str, mode: str) -> None:
         """Persist a room's activation mode (owner command from the room)."""
         room = self.transport.room_for(room_jid)
@@ -463,6 +478,20 @@ class AgentApplication:
             return
         if reply is not None:
             await self._send_muc(room.jid, reply)
+
+    async def _handle_muc_invite(self, event: MUCInviteEvent) -> None:
+        reason = f" Reason: {event.reason}" if event.reason else ""
+        text = (
+            f"Invitation to join {event.room_jid} from {event.inviter_jid}.{reason} "
+            f"Use /join {event.room_jid} to accept."
+        )
+        for admin in self.config.security.dev_command_jids:
+            await self._deliver_proactive_dm(admin, text)
+
+    async def _handle_muc_subject(self, event: MUCSubjectEvent) -> None:
+        room = self.transport.room_for(event.room_jid)
+        if room is not None:
+            self.runtime.record_room_subject(room, event.sender_jid, event.subject)
 
     async def _handle_pubsub(self, event: PubSubEvent) -> None:
         tasks = await self.pubsub.handle(event)
