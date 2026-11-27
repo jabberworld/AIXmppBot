@@ -15,8 +15,10 @@ from agent.i18n import DEFAULT_LOCALE, Translator, get_translator
 from agent.quotas.manager import QuotaSnapshot
 from agent.runtime.rooms import RoomController
 from agent.runtime.sessions import Session
+from agent.runtime.skills_state import SkillStateStore
 from agent.security.ignore_store import IgnoreStore, classify_target
 from agent.security.room_permissions import RoomAction, RoomPermissionPolicy
+from agent.skills.registry import SkillRegistration, SkillRegistry
 
 
 class PersonaCommands(Protocol):
@@ -59,6 +61,9 @@ class CommandContext:
     room_permissions: RoomPermissionPolicy | None = None
     #: Today's quota snapshot (SQLite). ``None`` when quotas are disabled.
     quota: QuotaSnapshot | None = None
+    #: Runtime skill registry and persisted enable/disable state.
+    skills_registry: SkillRegistry | None = None
+    skill_state: SkillStateStore | None = None
 
     def tr(self, key: str, /, **kwargs: object) -> str:
         translator = self.translator or get_translator()
@@ -264,9 +269,65 @@ class CommandHandler:
         return CommandResult(handled=True, reply=context.tr("skills.enabled", names=rendered))
 
     def _cmd_skill(self, args: list[str], context: CommandContext) -> CommandResult:
-        if not args:
+        registry = context.skills_registry
+        if registry is None:
+            return CommandResult(handled=True, reply=context.tr("skill.unavailable"))
+        if not args or args[0].lower() == "list":
+            return self._skill_list(context, registry)
+        sub = args[0].lower()
+        if sub not in {"info", "enable", "disable", "delete"}:
             return CommandResult(handled=True, reply=context.tr("skill.usage"))
-        return CommandResult(handled=True, reply=context.tr("skill.restricted"))
+        if len(args) < 2:
+            return CommandResult(handled=True, reply=context.tr("skill.usage"))
+        name = args[1].strip()
+        registration = registry.get(name)
+        if registration is None:
+            return CommandResult(handled=True, reply=context.tr("skill.unknown", name=name))
+        if sub == "info":
+            return self._skill_info(context, registration)
+
+        denied = self._require_dev(context, sub)
+        if denied:
+            return denied
+        if sub == "delete":
+            return CommandResult(handled=True, reply=context.tr("skill.delete_staged"))
+        enabled = sub == "enable"
+        registry.set_enabled(name, enabled)
+        if context.skill_state is not None:
+            context.skill_state.set_enabled(name, enabled)
+        key = "skill.enabled_reply" if enabled else "skill.disabled_reply"
+        return CommandResult(handled=True, reply=context.tr(key, name=name))
+
+    def _skill_list(self, context: CommandContext, registry: SkillRegistry) -> CommandResult:
+        registrations = registry.all()
+        if not registrations:
+            return CommandResult(handled=True, reply=context.tr("skills.none"))
+        lines = [context.tr("skill.list_header")]
+        for registration in registrations:
+            status = context.tr(
+                "skill.info.enabled" if registration.enabled else "skill.info.disabled"
+            )
+            lines.append(f"  {registration.name} ({status})")
+        return CommandResult(handled=True, reply="\n".join(lines))
+
+    def _skill_info(
+        self, context: CommandContext, registration: SkillRegistration
+    ) -> CommandResult:
+        capabilities = ", ".join(registration.skill.capabilities()) or context.tr("skill.info.none")
+        grants = ", ".join(
+            f"{grant.capability.value}"
+            + (f"({','.join(sorted(grant.targets))})" if grant.targets else "")
+            for grant in registration.grants
+        ) or context.tr("skill.info.none")
+        status = context.tr("skill.info.enabled" if registration.enabled else "skill.info.disabled")
+        lines = [
+            context.tr("skill.info.header", name=registration.name),
+            context.tr("skill.info.status", status=status),
+            context.tr("skill.info.description", description=registration.skill.description),
+            context.tr("skill.info.capabilities", capabilities=capabilities),
+            context.tr("skill.info.grants", grants=grants),
+        ]
+        return CommandResult(handled=True, reply="\n".join(lines))
 
     # -- rooms (administrators only) -------------------------------------
 

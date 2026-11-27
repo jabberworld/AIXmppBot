@@ -116,6 +116,10 @@ errors, so regressions should be treated as failures.
   parameters and `credential:` references in headers. No generated Python, no
   shell, no arbitrary URLs. JIRA/Front are example definitions, not separate
   code paths. Write methods must stay staged until confirmations are wired.
+- Runtime `/skill enable|disable` toggles a registered skill and persists the
+  disabled set in `data/state/skills.json`; `/skill info` shows declared
+  capabilities and effective grants. Deleting skills is staged with generated
+  skills (built-in/config definitions would return on restart).
 - Token quotas live in `data/state/usage.db` (stdlib SQLite, WAL) behind
   `agent/quotas/`. `QuotaManager` checks the estimated cost before each LLM call
   and records actual usage afterwards; compaction usage is recorded globally.

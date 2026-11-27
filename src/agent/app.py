@@ -27,6 +27,7 @@ from agent.quotas.store import SQLiteUsageStore
 from agent.runtime.commands import parse_command
 from agent.runtime.rooms import RoomStore
 from agent.runtime.runtime import AgentRuntime
+from agent.runtime.skills_state import SkillStateStore
 from agent.search import build_search_provider
 from agent.search.base import SearchProvider
 from agent.security.capabilities import CapabilityGrant
@@ -98,6 +99,10 @@ class AgentApplication:
         self._register_skills(skills)
 
         self.skills = skills
+        self.skill_state = SkillStateStore(layout.state_dir / "skills.json").load()
+        for name in self.skill_state.disabled:
+            if skills.get(name) is not None:
+                skills.set_enabled(name, False)
         self.room_store = RoomStore(layout.state_dir / "rooms.json")
         self.ignore_store = IgnoreStore(layout.state_dir / "ignored.json").load()
 
@@ -124,6 +129,7 @@ class AgentApplication:
             rooms=self,
             ignore_store=self.ignore_store,
             quota=self.quota,
+            skill_state=self.skill_state,
         )
         self._wire_transport()
         self._stop = asyncio.Event()

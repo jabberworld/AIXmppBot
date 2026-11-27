@@ -210,6 +210,8 @@ rooms automatically.
 | `/persona reset` | Revert to the default persona |
 | `/persona create\|delete` | Manage personas (user in DM, room in MUC) |
 | `/skills` | List enabled skills |
+| `/skill info <name>` | Show a skill's status, description and grants |
+| `/skill enable\|disable <name>` | Admin: toggle a skill (persisted in `data/state/skills.json`) |
 | `/usage` | Today's token usage (global + your own) |
 | `/cost` | Today's model cost (global + your own) |
 | `/ignore user@domain \| domain` | Admin (in DM): ignore a JID or domain everywhere |

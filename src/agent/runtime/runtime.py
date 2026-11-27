@@ -25,6 +25,7 @@ from agent.runtime.loop import AgentLoop, LoopOutcome
 from agent.runtime.prompts import build_system_message
 from agent.runtime.rooms import RoomController
 from agent.runtime.sessions import Session
+from agent.runtime.skills_state import SkillStateStore
 from agent.security.authorization import Authorizer, bare_jid
 from agent.security.capabilities import CapabilitySet
 from agent.security.confirmation import PendingActionStore, classify_reply
@@ -68,6 +69,7 @@ class AgentRuntime:
         rooms: RoomController | None = None,
         ignore_store: IgnoreStore | None = None,
         quota: QuotaManager | None = None,
+        skill_state: SkillStateStore | None = None,
     ) -> None:
         self.config = config
         self.router = router
@@ -79,6 +81,7 @@ class AgentRuntime:
         self.translator = translator or set_locale(config.agent.language)
         self.ignore_store = ignore_store
         self.quota = quota
+        self.skill_state = skill_state
 
         self.estimator = TokenEstimator(config.llm.model)
         self.memory = FilesystemMemoryStore(layout.memory_dir)
@@ -634,7 +637,11 @@ class AgentRuntime:
                 if room is not None and self.personas is not None
                 else (self.personas.active_persona(jid) if self.personas is not None else "")
             ),
-            available_skills=[registration.name for registration in self.skills.all()],
+            available_skills=[
+                registration.name for registration in self.skills.all() if registration.enabled
+            ],
+            skills_registry=self.skills,
+            skill_state=self.skill_state,
             rooms=self.rooms,
             current_room=room,
             affiliation=affiliation,
