@@ -29,6 +29,7 @@ from agent.security.capabilities import CapabilitySet
 from agent.security.confirmation import PendingActionStore, classify_reply
 from agent.security.credentials import CredentialStore, EnvCredentialStore, Redactor
 from agent.security.ignore_store import IgnoreStore
+from agent.security.injection import wrap_untrusted
 from agent.security.room_permissions import RoomAction, RoomPermissionPolicy
 from agent.skills.base import SkillContext
 from agent.skills.registry import SkillRegistry
@@ -298,7 +299,10 @@ class AgentRuntime:
     def _merge_attachment_text(text: str, bundle: AttachmentBundle | None) -> str:
         if bundle is None or not bundle.attachments:
             return text
-        summary = bundle.text_summary()
+        summary = wrap_untrusted(
+            bundle.text_summary(),
+            source=", ".join(attachment.url for attachment in bundle.attachments),
+        )
         return f"{text}\n\n{summary}" if text else summary
 
     # -- shared helpers --------------------------------------------------

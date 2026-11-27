@@ -80,7 +80,7 @@ class AttachmentBundle:
     def text_summary(self) -> str:
         blocks: list[str] = []
         for attachment in self.attachments:
-            name = attachment.local_path or attachment.url
+            name = attachment.url or attachment.local_path
             if attachment.error:
                 blocks.append(f"[attachment {name}: unavailable — {attachment.error}]")
             elif attachment.kind == "image":

@@ -105,6 +105,10 @@ async def test_attachment_text_extracted(tmp_path) -> None:
         bundle = await handler_obj.process(["http://example.com/notes.txt"])
         assert bundle.attachments[0].kind == "text"
         assert "hello attachment" in bundle.attachments[0].text
+        summary = bundle.text_summary()
+        assert "http://example.com/notes.txt" in summary
+        # The server-side temp path is not exposed to the model.
+        assert bundle.attachments[0].local_path not in summary
     finally:
         handler_obj.cleanup(bundle)
 
