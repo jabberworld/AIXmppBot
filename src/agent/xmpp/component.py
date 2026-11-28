@@ -37,5 +37,4 @@ class ComponentTransport(BaseTransport):
     async def _after_connected(self) -> None:
         # Components have no roster/presence session; only join configured rooms.
         await self.subscribe_pubsub()
-        for room in self._rooms.values():
-            await self.join_muc(room.jid, room.nick, password=room.password)
+        await self.join_configured_rooms()

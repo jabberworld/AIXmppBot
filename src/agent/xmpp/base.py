@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 
 import slixmpp
+from slixmpp.types import PresenceArgs
 from slixmpp.xmlstream import ET, JID
 
 from agent.agents.protocol import AGENT_NAMESPACE
@@ -489,7 +490,31 @@ class BaseTransport:
     async def join_muc(self, room_jid: str, nick: str, *, password: str = "") -> None:
         if self.xmpp is None:
             return
-        self.xmpp.plugin["xep_0045"].join_muc(JID(room_jid), nick, password=password)
+        presence_options: PresenceArgs | None = None
+        if self.config.xmpp.mode == "component":
+            presence_options = {"pfrom": str(self.xmpp.boundjid)}
+        await self.xmpp.plugin["xep_0045"].join_muc_wait(
+            JID(room_jid),
+            nick,
+            password=password or None,
+            presence_options=presence_options,
+            timeout=max(1, int(self.config.xmpp.connection_timeout)),
+        )
+
+    async def join_configured_rooms(self) -> None:
+        """Join all configured rooms concurrently; one failure must not abort startup."""
+        rooms = list(self._rooms.values())
+        if not rooms:
+            return
+        results = await asyncio.gather(
+            *(self.join_muc(room.jid, room.nick, password=room.password) for room in rooms),
+            return_exceptions=True,
+        )
+        for room, result in zip(rooms, results, strict=True):
+            if isinstance(result, asyncio.CancelledError):
+                raise result
+            if isinstance(result, Exception):
+                log.warning("Failed to join MUC %s: %s", room.jid, _short_error(result))
 
     async def leave_muc(self, room_jid: str, nick: str, *, status: str = "") -> None:
         if self.xmpp is None:
@@ -528,6 +553,13 @@ class BaseTransport:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _short_error(exc: Exception) -> str:
+    message = " ".join(str(exc).split())
+    if len(message) > 500:
+        message = message[:500] + "…"
+    return f"{type(exc).__name__}: {message}" if message else type(exc).__name__
 
 
 def _extract_oob(msg: Any) -> list[str]:

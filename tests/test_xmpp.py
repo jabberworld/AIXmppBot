@@ -283,3 +283,73 @@ def test_subscription_no_decider_does_nothing() -> None:
     # Must not raise even with no roster configured.
     transport.xmpp = None
     transport._on_subscription_request(_subscription_presence("alice@example.com"))
+
+
+# -- MUC join error handling --------------------------------------------------
+
+
+class _FakeMucPlugin:
+    def __init__(self, *, fail: set[str] | None = None) -> None:
+        self.fail = fail or set()
+        self.calls: list[dict[str, object]] = []
+
+    async def join_muc_wait(self, room, nick, **kwargs):  # noqa: ANN001
+        self.calls.append({"room": str(room), "nick": nick, **kwargs})
+        if str(room) in self.fail:
+            raise RuntimeError("remote-server-not-found")
+
+
+class _FakeXmpp:
+    def __init__(self, *, plugin: _FakeMucPlugin, jid: str = "agent@example.com") -> None:
+        from slixmpp.xmlstream import JID
+
+        self.plugin = {"xep_0045": plugin}
+        self.boundjid = JID(jid)
+
+
+async def test_join_configured_rooms_continues_after_failure(caplog) -> None:
+    config = make_config()
+    config.rooms = [
+        RoomConfig(jid="bad@conference.example.com", nick="Bot"),
+        RoomConfig(jid="good@conference.example.com", nick="Bot"),
+    ]
+    transport = C2STransport(config)
+    plugin = _FakeMucPlugin(fail={"bad@conference.example.com"})
+    transport.xmpp = _FakeXmpp(plugin=plugin)  # type: ignore[assignment]
+
+    with caplog.at_level("WARNING"):
+        await transport.join_configured_rooms()
+
+    assert {call["room"] for call in plugin.calls} == {
+        "bad@conference.example.com",
+        "good@conference.example.com",
+    }
+    assert "Failed to join MUC bad@conference.example.com" in caplog.text
+
+
+async def test_join_muc_uses_timeout_and_component_pfrom() -> None:
+    config = make_config()
+    config.xmpp.mode = "component"
+    config.xmpp.component_jid = "agent.example.com"
+    config.xmpp.connection_timeout = 12
+    transport = ComponentTransport(config)
+    plugin = _FakeMucPlugin()
+    transport.xmpp = _FakeXmpp(plugin=plugin, jid="agent.example.com")  # type: ignore[assignment]
+
+    await transport.join_muc("room@conference.example.com", "Bot")
+
+    assert plugin.calls[0]["timeout"] == 12
+    assert plugin.calls[0]["presence_options"] == {"pfrom": "agent.example.com"}
+
+
+async def test_join_muc_c2s_has_no_pfrom() -> None:
+    config = make_config()
+    config.xmpp.connection_timeout = 9
+    transport = C2STransport(config)
+    plugin = _FakeMucPlugin()
+    transport.xmpp = _FakeXmpp(plugin=plugin)  # type: ignore[assignment]
+
+    await transport.join_muc("room@conference.example.com", "Bot")
+
+    assert plugin.calls[0]["timeout"] == 9
+    assert plugin.calls[0]["presence_options"] is None

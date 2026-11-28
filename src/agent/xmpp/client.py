@@ -59,8 +59,7 @@ class C2STransport(BaseTransport):
             except Exception:  # pragma: no cover - optional server support
                 log.exception("Failed to register PEP interest %s", namespace)
         await self.subscribe_pubsub()
-        for room in self._rooms.values():
-            await self.join_muc(room.jid, room.nick, password=room.password)
+        await self.join_configured_rooms()
 
     def _connect_stream(self, xmpp: slixmpp.basexmpp.BaseXMPP) -> None:
         if self._use_custom_address():
