@@ -122,7 +122,7 @@ runtime/       авторизация → сессии → команды → ag
 | Generated skills | 🚧 | Phase 7 sandbox |
 | Sub-agents | ✅ | `[llm.agents.<id>]` |
 | MCP bridge | ✅ | `[mcp]` |
-| Agent discovery/protocol | 🚧 | Phase 5 |
+| Agent discovery/protocol | 🧪 | namespace/scaffolding only |
 | SQLite/Postgres для sessions/memory | 🚧 | Phase 6 |
 | Wasm sandbox | 🚧 | Phase 7 |
 
@@ -623,8 +623,14 @@ timeout_seconds = 30
 
 ## Agent discovery/protocol
 
-Статус: 🚧 (Phase 5). Планируется namespace `urn:fluux:agent:0`, disco-feature
-и Protocol-заготовки; federation/remote execute не реализуются на этом этапе.
+Статус: 🧪 (namespace/scaffolding only).
+
+- Namespace: `urn:fluux:agent:0`; транспорт объявляет его в `disco#info`.
+- Есть dataclasses `AgentCapabilities`, `DiscoverRequest`, `ExecuteRequest`,
+  `ConfirmRequest` и Protocol-интерфейс `AgentProtocol`.
+- Реальных обработчиков federation/remote execute/confirm **нет**.
+  Аутентификация, authorization и транспортный протокол остаются staged до
+  отдельного этапа.
 
 ## Эксплуатация
 
@@ -660,8 +666,8 @@ loop, tool-round limit, reconnect, JSONL recovery, persona isolation.
 
 - **Phase 4**: завершена (scheduler, presence, deferred, webhooks, PubSub/PEP,
   advanced MUC); moderation остаётся staged.
-- **Phase 5**: sub-agents и MCP готовы; остаются agent definitions, discovery
-  и protocol (federation staged).
+- **Phase 5**: sub-agents, MCP и namespace/discovery scaffolding готовы;
+  federation/remote execute остаются staged.
 - **Phase 6**: XEP-0198/0280, SQLite/Postgres для sessions/memory,
   distributed scheduler, systemd, health/metrics.
 - **Phase 7**: Wasm sandbox; generated skills остаются declarative до него.

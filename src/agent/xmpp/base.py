@@ -15,6 +15,7 @@ from typing import Any, Literal
 import slixmpp
 from slixmpp.xmlstream import ET, JID
 
+from agent.agents.protocol import AGENT_NAMESPACE
 from agent.config.models import AppConfig, RoomConfig
 from agent.errors import TimeoutError_, XMPPError
 from agent.pubsub import PEP_NAMESPACES
@@ -178,6 +179,11 @@ class BaseTransport:
         self._connected.set()
         self._disconnected.clear()
         await self._after_connected()
+        if self.xmpp is not None:
+            try:
+                self.xmpp.plugin["xep_0030"].add_feature(AGENT_NAMESPACE)
+            except Exception:  # pragma: no cover - optional server/plugin support
+                log.debug("Could not advertise agent namespace", exc_info=True)
         if self.on_connected is not None:
             await self.on_connected()
 

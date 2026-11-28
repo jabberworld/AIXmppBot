@@ -18,7 +18,8 @@ scheduler (cron/interval/one-shot), presence triggers, deferred delivery,
 inbound webhooks, PubSub/PEP and a minimal advanced MUC slice (subject, invites,
 invite notifications); MUC moderation is not. Phase 5 has started with bounded
 sub-agents (`[llm.agents.*]` and `spawn_agent`), plus an optional stdio MCP
-bridge; agent discovery/protocol are not started. Phases 6–7 are not started. Do not add a
+bridge and discovery/protocol scaffolding (`urn:fluux:agent:0`); federation is
+not implemented. Phases 6–7 are not started. Do not add a
 feature as if implemented unless it is genuinely working — stage unimplemented
 work explicitly (SPEC §62).
 
@@ -144,6 +145,9 @@ errors, so regressions should be treated as failures.
   `[llm.agents.<id>]`, run with ephemeral history and max depth 1, and return a
   fenced result. `SkillContext.allowed_skills` is enforced by
   `SkillRegistry.execute`, not only by the advertised tool list.
+- Agent discovery/protocol scaffolding lives in `agent/agents/protocol.py`: the
+  namespace, capability/request dataclasses and a Protocol interface only. Never
+  claim federation/remote execute until authorization and XMPP handlers exist.
 - MCP (`agent/mcp/`, `skills/mcp.py`) is an optional stdio bridge: only
   allowlisted tools are registered, results are capped/redacted/fenced, and one
   broken server never kills the agent. MCP tools are server-mediated, so they

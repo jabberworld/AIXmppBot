@@ -81,7 +81,8 @@ loop with tools, and persists per-user / per-room history and memory.
   `spawn_agent` is capped at depth 1 and returns a fenced result.
 - **MCP bridge** (optional `.[mcp]`): stdio MCP tools become allowlisted
   skills with timeout, output cap, redaction and untrusted fencing.
-- Agent discovery/protocol are staged.
+- **Discovery/protocol scaffolding**: `urn:fluux:agent:0` is advertised via
+  disco#info and request/capability shapes exist; federation is not implemented.
 
 ### Phase 4 — Proactivity
 
