@@ -357,6 +357,7 @@ async def test_join_muc_uses_timeout_and_component_pfrom() -> None:
     await transport.join_muc("room@conference.example.com", "Bot")
 
     assert plugin.calls[0]["timeout"] == 12
+    assert plugin.calls[0]["maxchars"] == 0
     assert plugin.calls[0]["presence_options"] == {"pfrom": "agent.example.com"}
 
 
@@ -370,4 +371,61 @@ async def test_join_muc_c2s_has_no_pfrom() -> None:
     await transport.join_muc("room@conference.example.com", "Bot")
 
     assert plugin.calls[0]["timeout"] == 9
+    assert plugin.calls[0]["maxchars"] == 0
     assert plugin.calls[0]["presence_options"] is None
+
+
+async def test_delayed_dm_is_ignored() -> None:
+    transport = C2STransport(make_config())
+    seen: list[MessageEvent] = []
+    transport.on_message = lambda event: _capture(seen, event)
+    xml = (
+        '<message xmlns="jabber:client" from="alice@example.com" type="chat">'
+        "<body>old message</body>"
+        '<delay xmlns="urn:xmpp:delay" from="example.com" stamp="2026-01-01T00:00:00Z"/>'
+        "</message>"
+    )
+    await transport._on_message(Message(xml=ET.fromstring(xml)))
+    assert seen == []
+
+
+async def test_delayed_muc_message_is_ignored() -> None:
+    config = make_config()
+    config.rooms = [RoomConfig(jid="room@conference.example.com", nick="AI-Agent")]
+    transport = C2STransport(config)
+    seen: list[MUCMessageEvent] = []
+
+    async def on_muc(room: RoomConfig, event: MUCMessageEvent) -> None:
+        seen.append(event)
+
+    transport.on_muc_message = on_muc
+    xml = (
+        '<message xmlns="jabber:client" from="room@conference.example.com/Alice" '
+        'type="groupchat">'
+        "<body>@AI-Agent old message</body>"
+        '<delay xmlns="urn:xmpp:delay" from="room@conference.example.com" '
+        'stamp="2026-01-01T00:00:00Z"/>'
+        "</message>"
+    )
+    await transport._on_groupchat_message(Message(xml=ET.fromstring(xml)))
+    assert seen == []
+
+
+async def test_muc_message_during_join_is_ignored() -> None:
+    config = make_config()
+    config.rooms = [RoomConfig(jid="room@conference.example.com", nick="AI-Agent")]
+    transport = C2STransport(config)
+    seen: list[MUCMessageEvent] = []
+
+    async def on_muc(room: RoomConfig, event: MUCMessageEvent) -> None:
+        seen.append(event)
+
+    transport.on_muc_message = on_muc
+    transport._joining_rooms.add("room@conference.example.com")  # noqa: SLF001
+    msg = Message()
+    msg["from"] = "room@conference.example.com/Alice"
+    msg["type"] = "groupchat"
+    msg["body"] = "@AI-Agent during join"
+    msg["mucnick"] = "Alice"
+    await transport._on_groupchat_message(msg)
+    assert seen == []

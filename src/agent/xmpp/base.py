@@ -63,6 +63,7 @@ class BaseTransport:
         self.config = config
         self.xmpp: slixmpp.basexmpp.BaseXMPP | None = None
         self._rooms: dict[str, RoomConfig] = {room.jid.lower(): room for room in config.rooms}
+        self._joining_rooms: set[str] = set()
         self._connected = asyncio.Event()
         self._disconnected = asyncio.Event()
         self._closing = False
@@ -199,6 +200,9 @@ class BaseTransport:
     async def _on_message(self, msg: Any) -> None:
         if msg["type"] not in ("chat", "normal"):
             return
+        if _is_delayed_message(msg):
+            log.debug("Ignoring delayed DM from %s", msg["from"].bare)
+            return
         body = (msg["body"] or "").strip()
         if not body:
             return
@@ -218,6 +222,9 @@ class BaseTransport:
             return
         # Only live groupchat messages; ignore errors/private MUC messages.
         if (msg["type"] or "") not in ("groupchat", ""):
+            return
+        if room_jid in self._joining_rooms or _is_delayed_message(msg):
+            log.debug("Ignoring delayed/history MUC message in %s", room_jid)
             return
         body = (msg["body"] or "").strip()
         if not body:
@@ -493,13 +500,19 @@ class BaseTransport:
         presence_options: PresenceArgs | None = None
         if self.config.xmpp.mode == "component":
             presence_options = {"pfrom": str(self.xmpp.boundjid)}
-        await self.xmpp.plugin["xep_0045"].join_muc_wait(
-            JID(room_jid),
-            nick,
-            password=password or None,
-            presence_options=presence_options,
-            timeout=max(1, int(self.config.xmpp.connection_timeout)),
-        )
+        key = room_jid.lower()
+        self._joining_rooms.add(key)
+        try:
+            await self.xmpp.plugin["xep_0045"].join_muc_wait(
+                JID(room_jid),
+                nick,
+                password=password or None,
+                maxchars=0,
+                presence_options=presence_options,
+                timeout=max(1, int(self.config.xmpp.connection_timeout)),
+            )
+        finally:
+            self._joining_rooms.discard(key)
 
     async def join_configured_rooms(self) -> None:
         """Join all configured rooms concurrently; one failure must not abort startup."""
@@ -553,6 +566,17 @@ class BaseTransport:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _is_delayed_message(msg: Any) -> bool:
+    """Whether a stanza carries XEP-0203/legacy delay (history/offline replay)."""
+    xml = getattr(msg, "xml", None)
+    if xml is None:
+        return False
+    return (
+        xml.find("{urn:xmpp:delay}delay") is not None
+        or xml.find("{jabber:x:delay}delay") is not None
+    )
 
 
 def _short_error(exc: Exception) -> str:
