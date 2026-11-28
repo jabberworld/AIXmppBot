@@ -220,6 +220,9 @@ XMPP_JID=... XMPP_PASSWORD=... LLM_API_KEY=... \
 python -m agent --config config/agent.toml
 ```
 
+Logs go to `logs/agent.log`; the previous session is kept as
+`logs/agent.log.1` (set `[logging].file = ""` to disable file logging).
+
 The agent prints a startup summary (never secrets) and connects. On disconnect,
 Slixmpp reconnects with exponential backoff and the agent rejoins configured
 rooms automatically.

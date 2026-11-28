@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -72,7 +73,18 @@ def main(argv: list[str] | None = None) -> int:
 
     redactor = Redactor()
     redactor.register(config.llm.api_key, config.xmpp.password, config.xmpp.secret)
-    configure_logging(config.logging.level, json_logs=config.logging.json_logs, redactor=redactor)
+    configure_logging(
+        config.logging.level,
+        json_logs=config.logging.json_logs,
+        redactor=redactor,
+        log_file=config.logging.file or None,
+    )
+    log.info(
+        "Starting xmpp-ai-agent %s (pid=%d, config=%s)",
+        __version__,
+        os.getpid(),
+        args.config,
+    )
 
     print(startup_report(config))
     print()
@@ -85,6 +97,8 @@ def main(argv: list[str] | None = None) -> int:
     except AgentError as exc:
         log.error("Fatal agent error: %s", exc)
         return 1
+    finally:
+        log.info("Agent stopped")
     return 0
 
 

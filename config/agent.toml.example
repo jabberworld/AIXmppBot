@@ -189,6 +189,9 @@ data_dir = "data"
 [logging]
 level = "INFO"
 json_logs = false
+# Per-session log: the previous agent.log becomes agent.log.1.
+# Set to "" to disable file logging.
+file = "logs/agent.log"
 
 # --- MUC rooms ---
 [[rooms]]

@@ -1,7 +1,12 @@
 """Structured logging setup.
 
-Supports plain or JSON output. A filter guarantees secrets registered with the
-redactor never reach log records even if a caller forgets to redact.
+Supports plain or JSON output to stderr and an optional session log file. A
+filter guarantees secrets registered with the redactor never reach log records
+even if a caller forgets to redact.
+
+File rotation is per process start: the previous ``agent.log`` becomes
+``agent.log.1`` and the old ``.1`` is overwritten, so at most two sessions are
+kept.
 """
 
 from __future__ import annotations
@@ -9,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import sys
+from pathlib import Path
 from typing import Any
 
 from agent.security.credentials import Redactor
@@ -58,31 +64,77 @@ class _JsonFormatter(logging.Formatter):
         return json.dumps(payload, ensure_ascii=False)
 
 
+def _make_formatter(json_logs: bool) -> logging.Formatter:
+    if json_logs:
+        return _JsonFormatter()
+    return logging.Formatter(
+        "%(asctime)s %(levelname)-8s %(name)s: %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
+
+
+def _session_file_handler(
+    path: Path,
+    formatter: logging.Formatter,
+    redactor: Redactor | None,
+) -> logging.Handler:
+    if path.is_dir():
+        raise IsADirectoryError(f"log path is a directory: {path}")
+    parent = path.parent
+    created = not parent.exists()
+    parent.mkdir(parents=True, exist_ok=True)
+    if created:
+        try:
+            parent.chmod(0o700)
+        except OSError:
+            pass
+    if path.exists():
+        path.replace(path.with_name(path.name + ".1"))
+    handler = logging.FileHandler(path, mode="w", encoding="utf-8")
+    handler.setFormatter(formatter)
+    if redactor is not None:
+        handler.addFilter(_RedactingFilter(redactor))
+    try:
+        path.chmod(0o600)
+    except OSError:
+        pass
+    return handler
+
+
 def configure_logging(
     level: str = "INFO",
     *,
     json_logs: bool = False,
     redactor: Redactor | None = None,
+    log_file: str | Path | None = None,
 ) -> None:
-    """Configure the root logger once at startup."""
+    """Configure the root logger once at startup.
+
+    ``log_file`` enables a per-session file; the previous file is moved to
+    ``<name>.1``. File logging failures fall back to stderr only.
+    """
     root = logging.getLogger()
     root.setLevel(level.upper())
     for handler in list(root.handlers):
         root.removeHandler(handler)
+        try:
+            handler.close()
+        except Exception:  # noqa: BLE001 - best effort during reconfiguration
+            pass
 
+    formatter = _make_formatter(json_logs)
     stream = logging.StreamHandler(sys.stderr)
-    if json_logs:
-        stream.setFormatter(_JsonFormatter())
-    else:
-        stream.setFormatter(
-            logging.Formatter(
-                "%(asctime)s %(levelname)-8s %(name)s: %(message)s",
-                datefmt="%Y-%m-%d %H:%M:%S",
-            )
-        )
+    stream.setFormatter(formatter)
     if redactor is not None:
         stream.addFilter(_RedactingFilter(redactor))
     root.addHandler(stream)
+
+    if log_file:
+        path = Path(log_file).expanduser()
+        try:
+            root.addHandler(_session_file_handler(path, formatter, redactor))
+        except Exception as exc:  # noqa: BLE001 - logging must never block startup
+            logging.getLogger(__name__).warning("File logging disabled (%s): %s", path, exc)
 
     # Slixmpp is extremely chatty at DEBUG.
     logging.getLogger("slixmpp").setLevel(max(logging.INFO, root.level))

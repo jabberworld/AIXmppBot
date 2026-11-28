@@ -73,3 +73,67 @@ def test_configure_logging_survives_percent_d() -> None:
     )
     # Clean up handlers we added.
     root.handlers.clear()
+
+
+def _clear_root() -> None:
+    root = logging.getLogger()
+    for handler in list(root.handlers):
+        root.removeHandler(handler)
+        handler.close()
+
+
+def test_file_logging_redacts_secrets(tmp_path) -> None:
+    path = tmp_path / "logs" / "agent.log"
+    redactor = Redactor()
+    redactor.register("sk-supersecret-value")
+    configure_logging("INFO", redactor=redactor, log_file=path)
+    logging.getLogger("test").info("using key %s", "sk-supersecret-value")
+    _clear_root()
+
+    text = path.read_text(encoding="utf-8")
+    assert "using key" in text
+    assert "sk-supersecret-value" not in text
+    assert "***" in text
+
+
+def test_log_rotates_previous_session_to_dot_one(tmp_path) -> None:
+    path = tmp_path / "agent.log"
+    path.write_text("old session\n", encoding="utf-8")
+
+    configure_logging("INFO", log_file=path)
+    logging.getLogger("test").info("new session")
+    _clear_root()
+
+    assert (tmp_path / "agent.log.1").read_text(encoding="utf-8") == "old session\n"
+    assert "new session" in path.read_text(encoding="utf-8")
+
+
+def test_second_rotation_overwrites_dot_one(tmp_path) -> None:
+    path = tmp_path / "agent.log"
+    path.write_text("session one\n", encoding="utf-8")
+    configure_logging("INFO", log_file=path)
+    logging.getLogger("test").info("session two")
+    _clear_root()
+
+    configure_logging("INFO", log_file=path)
+    logging.getLogger("test").info("session three")
+    _clear_root()
+
+    assert (tmp_path / "agent.log.1").read_text(encoding="utf-8").strip().endswith("session two")
+    assert "session three" in path.read_text(encoding="utf-8")
+
+
+def test_file_logging_can_be_disabled(tmp_path) -> None:
+    path = tmp_path / "agent.log"
+    configure_logging("INFO", log_file=None)
+    logging.getLogger("test").info("stderr only")
+    _clear_root()
+    assert not path.exists()
+
+
+def test_file_logging_failure_does_not_raise(tmp_path) -> None:
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory", encoding="utf-8")
+    configure_logging("INFO", log_file=blocker / "agent.log")
+    assert logging.getLogger().handlers
+    _clear_root()

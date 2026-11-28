@@ -363,6 +363,8 @@ class StorageConfig(BaseModel):
 class LoggingConfig(BaseModel):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     json_logs: bool = False
+    #: Session log path; empty disables file logging. Relative to the working dir.
+    file: str = "logs/agent.log"
 
 
 class AppConfig(BaseModel):
