@@ -192,6 +192,9 @@ nickname = "AI-Agent"
 - STARTTLS, SASL PLAIN/SCRAM, binding.
 - Reconnect и повторный вход в комнаты выполняет Slixmpp/транспорт.
 - `host`/`port` можно задать явно, иначе используется DNS SRV.
+- `resource`: если в `jid` нет `/resource`, берётся `xmpp.resource`; если JID
+  уже содержит ресурс, он имеет приоритет. Пустой `resource` — сервер сгенерирует
+  ресурс сам. В component-режиме `resource` не применяется.
 
 ### Component (XEP-0114)
 
@@ -869,7 +872,7 @@ timeout_seconds = 30
 | `host` / `port` | `""` / `0` | Явный адрес сервера; оба должны быть заданы | ✅ |
 | `starttls` | `true` | Включить STARTTLS | ✅ |
 | `verify_tls` | `true` | Проверять TLS-сертификат | ✅ |
-| `resource` | `"ai-agent"` | Ресурс JID | 🚧 не передаётся в Slixmpp |
+| `resource` | `"ai-agent"` | Ресурс JID (если не задан в `jid`) | ✅ |
 | `nickname` | `"AI-Agent"` | Ник по умолчанию для `/join` | ✅ |
 | `reconnect` | `true` | Заявка на авто-reconnect | 🚧 Slixmpp использует свои настройки |
 | `reconnect_max_seconds` | `300.0` | Максимальная задержка reconnect | 🚧 не подключено |
@@ -1113,7 +1116,7 @@ description.
 
 ### Объявлено, но не подключено
 
-- `xmpp.resource`, `xmpp.reconnect`, `xmpp.reconnect_max_seconds`,
+- `xmpp.reconnect`, `xmpp.reconnect_max_seconds`,
   `xmpp.reconnect_base_seconds`;
 - `security.require_tls`;
 - `security.allow_raw_xml` — гейт `/raw`, но команда пока unavailable;

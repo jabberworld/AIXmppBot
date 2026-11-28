@@ -121,7 +121,25 @@ async def test_c2s_transport_builds() -> None:
     transport = C2STransport(config)
     xmpp = transport._build_stream()
     assert xmpp.boundjid.bare == "agent@example.com"
+    assert xmpp.requested_jid.resource == "ai-agent"
     assert xmpp.enable_starttls is True
+
+
+async def test_c2s_resource_can_be_overridden_by_full_jid() -> None:
+    config = make_config()
+    config.xmpp.jid = "agent@example.com/custom-resource"
+    config.xmpp.resource = "ignored-resource"
+    transport = C2STransport(config)
+    xmpp = transport._build_stream()
+    assert xmpp.requested_jid.full == "agent@example.com/custom-resource"
+
+
+async def test_c2s_empty_resource_lets_server_generate() -> None:
+    config = make_config()
+    config.xmpp.resource = ""
+    transport = C2STransport(config)
+    xmpp = transport._build_stream()
+    assert xmpp.requested_jid.resource == ""
 
 
 def _make_presence(item_jid: str | None = None):

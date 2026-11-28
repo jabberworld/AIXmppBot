@@ -22,7 +22,7 @@ class C2STransport(BaseTransport):
 
     def _build_stream(self) -> slixmpp.ClientXMPP:
         xmpp = slixmpp.ClientXMPP(
-            self.config.xmpp.jid,
+            self._auth_jid(),
             self.config.xmpp.password,
             sasl_mech=None,
         )
@@ -37,6 +37,14 @@ class C2STransport(BaseTransport):
             context.verify_mode = ssl.CERT_NONE
             xmpp.ssl_context = context
         return xmpp
+
+    def _auth_jid(self) -> str:
+        """Return the JID to bind, applying ``xmpp.resource`` when needed."""
+        jid = self.config.xmpp.jid.strip()
+        resource = self.config.xmpp.resource.strip()
+        if resource and "/" not in jid:
+            return f"{jid}/{resource}"
+        return jid
 
     def _use_custom_address(self) -> bool:
         return bool(self.config.xmpp.host and self.config.xmpp.port)
