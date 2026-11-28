@@ -16,6 +16,11 @@ venv/
 # Test dependencies installed with `pip --target .testdeps`
 /.testdeps/
 
+# Runtime logs and editor swap files
+/logs/
+*.swp
+*.swo
+
 # Secrets and local config
 .env
 config/agent.toml
