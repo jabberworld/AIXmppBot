@@ -136,6 +136,10 @@ def configure_logging(
         except Exception as exc:  # noqa: BLE001 - logging must never block startup
             logging.getLogger(__name__).warning("File logging disabled (%s): %s", path, exc)
 
-    # Slixmpp is extremely chatty at DEBUG.
+    # Third-party libraries are very chatty at DEBUG. Keep request lines at
+    # INFO, but suppress low-level connection pools and SASL fallback noise.
     logging.getLogger("slixmpp").setLevel(max(logging.INFO, root.level))
+    logging.getLogger("slixmpp.features.feature_mechanisms.mechanisms").setLevel(logging.WARNING)
     logging.getLogger("asyncio").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
+    logging.getLogger("httpx").setLevel(logging.INFO)

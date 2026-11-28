@@ -137,3 +137,15 @@ def test_file_logging_failure_does_not_raise(tmp_path) -> None:
     configure_logging("INFO", log_file=blocker / "agent.log")
     assert logging.getLogger().handlers
     _clear_root()
+
+
+def test_third_party_debug_noise_is_suppressed(tmp_path) -> None:
+    path = tmp_path / "agent.log"
+    configure_logging("DEBUG", log_file=path)
+    logging.getLogger("httpcore").debug("httpcore noise")
+    logging.getLogger("httpx").info("httpx request line")
+    _clear_root()
+
+    text = path.read_text(encoding="utf-8")
+    assert "httpcore noise" not in text
+    assert "httpx request line" in text
