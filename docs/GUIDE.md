@@ -9,30 +9,32 @@
 - 🚧 — запланировано/начато, но ещё не работает;
 - 🧪 — экспериментально, может измениться.
 
-> Последнее обновление: 2026-11-27.
+> Последнее обновление: 2026-11-28.
 
 ## Содержание
 
 1. [Быстрый старт](#быстрый-старт)
-2. [Архитектура](#архитектура)
-3. [Матрица возможностей](#матрица-возможностей)
-4. [XMPP-транспорт](#xmpp-транспорт)
-5. [Сообщения и форматирование](#сообщения-и-форматирование)
-6. [Команды и права](#команды-и-права)
-7. [Personas](#personas)
-8. [Сессии и память](#сессии-и-память)
-9. [LLM и модели](#llm-и-модели)
-10. [Skills](#skills)
-11. [Безопасность](#безопасность)
-12. [Квоты и стоимость](#квоты-и-стоимость)
-13. [Планировщик и presence](#планировщик-и-presence)
-14. [Отложенные задачи](#отложенные-задачи)
-15. [Webhooks](#webhooks)
-16. [PubSub/PEP](#pubsubpep)
-17. [Advanced MUC](#advanced-muc)
-18. [Эксплуатация](#эксплуатация)
-19. [Тесты](#тесты)
-20. [Дорожная карта](#дорожная-карта)
+2. [Конфигурация: основы](#конфигурация-основы)
+3. [Архитектура](#архитектура)
+4. [Матрица возможностей](#матрица-возможностей)
+5. [XMPP-транспорт](#xmpp-транспорт)
+6. [Сообщения и форматирование](#сообщения-и-форматирование)
+7. [Команды и права](#команды-и-права)
+8. [Personas](#personas)
+9. [Сессии и память](#сессии-и-память)
+10. [LLM, tiers и провайдеры](#llm-tiers-и-провайдеры)
+11. [Skills](#skills)
+12. [Безопасность](#безопасность)
+13. [Квоты и стоимость](#квоты-и-стоимость)
+14. [Планировщик и presence](#планировщик-и-presence)
+15. [Отложенные задачи](#отложенные-задачи)
+16. [Webhooks](#webhooks)
+17. [PubSub/PEP](#pubsubpep)
+18. [Advanced MUC](#advanced-muc)
+19. [Справочник параметров](#справочник-параметров)
+20. [Эксплуатация](#эксплуатация)
+21. [Тесты](#тесты)
+22. [Дорожная карта](#дорожная-карта)
 
 ## Быстрый старт
 
@@ -62,6 +64,51 @@ api_key = "${LLM_API_KEY}"
 
 Опциональные extras: `.[ollama]`, `.[mcp]`, `.[rag]`, `.[postgres]`,
 `.[webhooks]`.
+
+## Конфигурация: основы
+
+Конфиг — TOML-файл; пример лежит в `config/agent.toml.example`, рабочий файл —
+`config/agent.toml` (он в `.gitignore`). Секреты лучше держать в `.env`, а не в
+самом TOML.
+
+### Источники и приоритет
+
+1. Переменные окружения процесса.
+2. `.env` рядом с конфигом.
+3. `.env` в текущем рабочем каталоге.
+4. Литеральные значения в TOML.
+
+`${VAR}` подставляет env-переменную; `${VAR:-default}` — переменную или default.
+Если переменная не задана и default нет, загрузка конфига падает с `ConfigError`.
+Секреты, попавшие в конфиг, регистрируются в redactor и вычищаются из логов,
+истории и tool-результатов.
+
+### Списки
+
+Поля-списки (`allowed_jids`, `allowed_domains`, `dev_command_jids`, ...)
+принимают TOML-массив или comma-separated строку:
+
+```toml
+allowed_domains = ["example.com", "example.org"]
+# или
+allowed_domains = "${ALLOWED_DOMAINS:-example.com}"
+```
+
+### Проверка
+
+```bash
+./run.sh --check-config
+```
+
+Проверяются TOML, env-expansion, cross-field правила, cron, REST-определения,
+room permissions, webhooks/PubSub/MCP-конфиги. `--check-config` не подключается
+к XMPP и не ротирует лог-файлы.
+
+### Статусы в справочнике
+
+- ✅ — параметр работает;
+- 🚧 — параметр объявлен, но пока не подключён/зарезервирован;
+- 🧪 — экспериментально.
 
 ## Архитектура
 
@@ -285,16 +332,21 @@ default_persona = "general-assistant"
   общая память комнаты, личная DM-память в комнату не попадает.
 - Секреты в память не сохраняются (эвристики + redaction).
 
-## LLM и модели
+## LLM, tiers и провайдеры
 
 ```toml
 [llm]
-provider = "openai"
+provider = "openai"          # openai | anthropic | ollama
 base_url = "${LLM_BASE_URL:-https://api.openai.com/v1}"
-api_key = "${LLM_API_KEY}"
+api_key = "${LLM_API_KEY}"   # для Ollama можно оставить пустым
 model = "gpt-4o-mini"
+
 max_tokens = 8192
 temperature = 0.7
+request_timeout = 120.0
+
+dm_history_token_budget = 50000
+muc_history_token_budget = 80000
 
 [llm.tiers]
 light = "openai:gpt-4o-mini"
@@ -303,10 +355,174 @@ heavy = "openai:gpt-4o"
 vision = "openai:gpt-4o"
 ```
 
-- Поддержаны OpenAI-compatible, Anthropic, Ollama.
-- Persona может выбирать tier.
-- Vision-tier включается при наличии изображений.
-- Agentic loop ограничен `agent.max_tool_rounds`.
+### Что такое tier
+
+`tier` — это **именованный профиль модели**, а не отдельный сервис и не
+обязательно другая модель. На старте/во время turn'а runtime решает, какой
+tier нужен, и router превращает его в пару `(провайдер, модель)`.
+
+Поддержаны четыре tier:
+
+| Tier | Когда используется |
+| --- | --- |
+| `light` | compaction контекста; quota fallback `fallback_light` |
+| `standard` | обычный диалог, если persona не выбрала другой tier |
+| `heavy` | persona, которой явно назначен `tier = "heavy"` |
+| `vision` | запрос с изображениями, **если** tier `vision` задан |
+
+Автоматической классификации задач («перевод → light», «сложный research →
+heavy») нет: tier выбирается persona/подсистемой/конфигом.
+
+### Откуда берётся модель
+
+| Ситуация | Порядок выбора |
+| --- | --- |
+| Обычный DM/MUC | persona.tier → `standard` → `llm.model` |
+| Persona без tier | `standard` → `llm.model` |
+| Компакция | `light` → `llm.model` |
+| Картинки | `vision`, если задан; иначе текущий tier (persona/standard) |
+| Sub-agent | `[llm.agents.<id>].model` → persona.tier → `standard` → `llm.model` |
+| Quota `fallback_light` | `light`; если tier не задан, quota отклоняет запрос |
+
+Важно: **даже без persona обычный turn использует `standard`**. Если `standard`
+пуст, происходит fallback на `llm.model`.
+
+### Как парсится строка `provider:model`
+
+- `openai:gpt-4o-mini` → провайдер `openai`, модель `gpt-4o-mini`.
+- `ollama:qwen3` → провайдер `ollama`, модель `qwen3`.
+- `ollama:deepseek-v4.1-flash:cloud` → провайдер `ollama`, модель
+  `deepseek-v4.1-flash:cloud` (делим по первому `:`).
+- Строка без известного префикса (`qwen3`, `gpt-4o`) → модель для
+  `[llm].provider`.
+- Неизвестный префикс не переключает провайдера: вся строка становится моделью
+  основного провайдера.
+
+### Провайдеры и ключи
+
+| Провайдер | base_url по умолчанию | API key |
+| --- | --- | --- |
+| `openai` | `https://api.openai.com/v1` | `llm.api_key` для основного; иначе `OPENAI_API_KEY` |
+| `anthropic` | `https://api.anthropic.com` | `llm.api_key` для основного; иначе `ANTHROPIC_API_KEY` |
+| `ollama` | `http://127.0.0.1:11434` | не нужен |
+
+`[llm].base_url` и `[llm].api_key` применяются **только к основному
+провайдеру** (`llm.provider`). Если tier указывает на другого провайдера, для
+него используются default base_url и его env-key.
+
+Именно поэтому конфиг:
+
+```toml
+[llm]
+provider = "ollama"
+base_url = "http://microllama:11434"
+api_key = ""
+model = "deepseek-v4.1-flash:cloud"
+
+[llm.tiers]
+standard = "openai:gpt-4o-mini"
+```
+
+отправляет обычный запрос в `api.openai.com`, а не в Ollama. В логе это видно
+как `POST https://api.openai.com/...` и, при пустом ключе, `401 Unauthorized`.
+Ollama-клиент ключ не требует; запрос до него просто не доходит.
+
+### Примеры
+
+OpenAI:
+
+```toml
+[llm]
+provider = "openai"
+api_key = "${LLM_API_KEY}"
+model = "gpt-4o-mini"
+
+[llm.tiers]
+light = "openai:gpt-4o-mini"
+standard = "openai:gpt-4o-mini"
+heavy = "openai:gpt-4o"
+vision = "openai:gpt-4o"
+```
+
+Ollama (локальный или cloud-тег):
+
+```toml
+[llm]
+provider = "ollama"
+base_url = "http://127.0.0.1:11434"
+api_key = ""
+model = "qwen3"
+
+# При смене провайдера tiers нужно убрать или переписать под Ollama:
+[llm.tiers]
+light = "ollama:qwen3"
+standard = "ollama:qwen3"
+heavy = "ollama:qwen3"
+# vision = ""  # оставить пустым, если vision-модели нет
+```
+
+Ollama cloud-модель:
+
+```toml
+[llm]
+provider = "ollama"
+base_url = "http://microllama:11434"
+model = "deepseek-v4.1-flash:cloud"
+
+[llm.tiers]
+standard = "ollama:deepseek-v4.1-flash:cloud"
+light = "ollama:deepseek-v4.1-flash:cloud"
+```
+
+Anthropic:
+
+```toml
+[llm]
+provider = "anthropic"
+api_key = "${ANTHROPIC_API_KEY}"
+model = "claude-3-5-sonnet-latest"
+
+[llm.tiers]
+standard = "anthropic:claude-3-5-sonnet-latest"
+light = "anthropic:claude-3-5-haiku-latest"
+```
+
+Смешанный вариант (основной Ollama, тяжёлые задачи — OpenAI):
+
+```toml
+[llm]
+provider = "ollama"
+base_url = "http://127.0.0.1:11434"
+model = "qwen3"
+
+[llm.tiers]
+standard = "ollama:qwen3"
+heavy = "openai:gpt-4o"   # нужен OPENAI_API_KEY
+```
+
+### Остальные параметры `[llm]`
+
+- `model` — модель по умолчанию; используется, если tier пуст.
+- `max_tokens` — лимит выходных токенов на один вызов; также участвует в оценке
+  квоты перед вызовом.
+- `temperature` — температура генерации.
+- `request_timeout` — таймаут HTTP-запроса к провайдеру.
+- `dm_history_token_budget` / `muc_history_token_budget` — бюджет контекста для
+  сборки истории (не лимит ответа модели).
+- `system_prompt` — дополнительный текст к базовому system prompt.
+- `[llm.agents.<id>]` — sub-agents: `model`, `persona`, `skills`,
+  `max_tokens`, `max_tool_rounds`, `description`.
+
+### Диагностика
+
+- Смотрите `logs/agent.log`: там видно фактический URL провайдера
+  (`api.openai.com`, `api.anthropic.com`, `.../api/chat` для Ollama).
+- `PROVIDER 401` при `provider = "ollama"` почти всегда означает, что tier
+  указывает на OpenAI/Anthropic.
+- `--check-config` проверяет структуру, но не показывает эффективный tier;
+  сверяйте `[llm.tiers]` вручную.
+- Пустой `vision` — изображения уйдут в текущий tier; это может быть
+  нежелательно для моделей без vision.
 
 ## Skills
 
@@ -633,6 +849,279 @@ timeout_seconds = 30
 - Реальных обработчиков federation/remote execute/confirm **нет**.
   Аутентификация, authorization и транспортный протокол остаются staged до
   отдельного этапа.
+
+## Справочник параметров
+
+Формат таблиц: **параметр** — тип/default — что делает — статус/ограничения.
+Статусы: ✅ работает, 🚧 объявлено, но пока не подключено/зарезервировано,
+🧪 экспериментально.
+
+### `[xmpp]`
+
+| Параметр | Default | Что делает | Статус |
+| --- | --- | --- | --- |
+| `mode` | `"c2s"` | `c2s` или `component` (XEP-0114) | ✅ |
+| `jid` | `""` | JID аккаунта для C2S | ✅ |
+| `password` | `""` | Пароль C2S | ✅ |
+| `component_jid` | `""` | JID компонента | ✅ |
+| `secret` | `""` | Секрет компонента | ✅ |
+| `host` / `port` | `""` / `0` | Явный адрес сервера; оба должны быть заданы | ✅ |
+| `starttls` | `true` | Включить STARTTLS | ✅ |
+| `verify_tls` | `true` | Проверять TLS-сертификат | ✅ |
+| `resource` | `"ai-agent"` | Ресурс JID | 🚧 не передаётся в Slixmpp |
+| `nickname` | `"AI-Agent"` | Ник по умолчанию для `/join` | ✅ |
+| `reconnect` | `true` | Заявка на авто-reconnect | 🚧 Slixmpp использует свои настройки |
+| `reconnect_max_seconds` | `300.0` | Максимальная задержка reconnect | 🚧 не подключено |
+| `reconnect_base_seconds` | `1.0` | Базовая задержка reconnect | 🚧 не подключено |
+| `connection_timeout` | `30.0` | Таймаут подключения и MUC join | ✅ |
+
+### `[security]`
+
+| Параметр | Default | Что делает | Статус |
+| --- | --- | --- | --- |
+| `allowed_jids` | `[]` | Точный allowlist JID | ✅ |
+| `allowed_domains` | `[]` | Allowlist доменов | ✅ |
+| `allow_wildcard` | `false` | Разрешить `"*"` в доменах | ✅ |
+| `dev_command_jids` | `[]` | Ботадмины (dev-команды) | ✅ |
+| `allow_raw_xml` | `false` | Гейт для `/raw` | 🚧 команда пока unavailable |
+| `auto_authorize_subscriptions` | `true` | Авто-approve roster subscribe | ✅ |
+| `require_tls` | `true` | Требовать TLS | 🚧 не подключено; работает `starttls` |
+| `[security.confirmations]` | `{}` | Skill → нужен confirm | ✅ |
+
+Пустой allowlist при загрузке отклоняется: бот не должен стартовать «для всех».
+
+### `[agent]`
+
+| Параметр | Default | Что делает | Статус |
+| --- | --- | --- | --- |
+| `name` | `"AI Agent"` | Имя в system prompt | ✅ |
+| `max_tool_rounds` | `10` | Лимит tool-раундов | ✅ |
+| `identity_file` | `""` | Файл с identity-текстом в prompt | ✅ |
+| `language` | `"en"` | Язык команд/сообщений (`en`, `ru`) | ✅ |
+
+### `[llm]`, `[llm.tiers]`, `[llm.agents.*]`
+
+Подробно разобраны в разделе [LLM, tiers и провайдеры](#llm-tiers-и-провайдеры).
+Кратко: `provider`, `base_url`, `api_key`, `model`, `max_tokens`,
+`temperature`, `request_timeout`, `dm_history_token_budget`,
+`muc_history_token_budget`, `system_prompt`, `tiers.{light,standard,heavy,vision}`,
+`agents.<id>.{model,persona,skills,max_tokens,max_tool_rounds,description}`.
+
+`[llm.agents.<id>].description` сейчас 🚧: хранится, но не выводится в tool
+description.
+
+### `[quotas]`
+
+| Параметр | Default | Что делает |
+| --- | --- | --- |
+| `enabled` | `false` | Включить квоты |
+| `daily_tokens` | `100000` | Глобальный дневной лимит (0 = без лимита) |
+| `per_user_daily_tokens` | `20000` | Личный дневной лимит |
+| `on_exceed` | `"reject"` | `reject` или `fallback_light` |
+
+Учёт в `data/state/usage.db`; `fallback_light` использует tier `light` и
+отклоняет запрос, если tier не задан.
+
+### `[costs]`
+
+| Параметр | Default | Что делает |
+| --- | --- | --- |
+| `enabled` | `false` | Включить учёт USD |
+| `models.<model>.input_per_million` | `0.0` | Цена за 1M входных токенов |
+| `models.<model>.output_per_million` | `0.0` | Цена за 1M выходных токенов |
+
+Неизвестная модель → стоимость 0; токены всё равно учитываются.
+
+### `[deferred]`
+
+| Параметр | Default | Что делает |
+| --- | --- | --- |
+| `enabled` | `true` | Включить очередь отложенной доставки |
+| `max_attempts` | `5` | Попыток до отбрасывания |
+| `base_delay_seconds` | `30.0` | Базовая задержка backoff |
+| `max_delay_seconds` | `3600.0` | Максимальная задержка |
+| `retention_days` | `7` | Хранение старых задач |
+| `tick_seconds` | `15.0` | Период worker’а |
+
+### `[personas]`
+
+| Параметр | Default | Что делает | Статус |
+| --- | --- | --- | --- |
+| `allow_user_personas` | `true` | Разрешить создание personas | ✅ |
+| `max_user_personas` | `5` | Лимит локальных personas | ✅ |
+| `allow_sharing` | `true` | Заявка на sharing personas | 🚧 не подключено |
+| `default_persona` | `"general-assistant"` | Persona по умолчанию | ✅ |
+
+`persona.toml` → `[persona.defaults].max_tokens_per_message` сейчас 🚧: файл
+создаётся/читается, но runtime использует `[llm].max_tokens`.
+
+### `[attachments]`
+
+| Параметр | Default | Что делает |
+| --- | --- | --- |
+| `enabled` | `true` | Обрабатывать OOB-вложения |
+| `max_size_mb` | `25` | Лимит размера |
+| `download_timeout` | `30.0` | Таймаут скачивания |
+| `temp_dir` | `""` | Каталог временных файлов; пусто = system temp |
+
+### `[skills]`
+
+| Параметр | Default | Что делает |
+| --- | --- | --- |
+| `enabled` | `[]` | Список разрешённых skills; пусто = все зарегистрированные |
+| `web_search` | `{}` | Настройки web_search |
+| `github` | `{}` | Настройки GitHub |
+| `url_fetch` | `{}` | 🚧 таблица не потребляется; используйте `[skills.capabilities.url_fetch]` |
+| `rest` | `{}` | Declarative REST-скиллы |
+| `capabilities` | `{}` | Per-skill capability policy |
+
+#### `[skills.web_search]`
+
+| Параметр | Default | Что делает |
+| --- | --- | --- |
+| `enabled` | `false` | Включить skill |
+| `provider` | `"tavily"` | `tavily` или `perplexity` |
+| `api_key` | `""` | Ключ провайдера (или env) |
+| `max_results` | `5` | Лимит результатов |
+| `model` | `"sonar"` | Модель Perplexity |
+
+#### `[skills.github]`
+
+| Параметр | Default | Что делает |
+| --- | --- | --- |
+| `enabled` | `false` | Включить read-only GitHub |
+| `token` | `""` | Токен (или `GITHUB_TOKEN`) |
+| `default_owner` | `""` | Owner по умолчанию |
+
+#### `[skills.rest.<id>]`
+
+| Параметр | Default | Что делает |
+| --- | --- | --- |
+| `name` / `description` | id | Отображение и tool description |
+| `method` | `"GET"` | Только GET; write staged |
+| `url` | — | Фиксированный абсолютный URL |
+| `network` | — | Обязательный список `host:port`, должен включать host из `url` |
+| `credential` | `[]` | Имена credentials |
+| `query` | `{}` | Query-параметры с `${param:...}` |
+| `headers` | `{}` | Заголовки с `${param:...}` / `${credential:...}` |
+| `response_format` | `"json"` | `json` или `text` |
+| `extract` | `""` | Dot-path к нужному полю JSON |
+| `max_chars` | `12000` | Лимит вывода (500–60000) |
+| `parameters.<name>` | — | `type` (`string`/`integer`/`boolean`), `required`, `default`, `max_length` |
+
+`${credential:...}` разрешён только в headers. URL не может содержать
+плейсхолдеры или credentials.
+
+#### `[skills.capabilities.<skill>]`
+
+Возможные capability: `network` (targets `host:port`), `credential` (имена),
+`filesystem`, `schedule`, `state`, `xmpp`. Если секция задана, она заменяет
+объявленные skill’ом capabilities и должна их покрывать, иначе конфиг падает.
+
+### `[storage]`
+
+| Параметр | Default | Что делает | Статус |
+| --- | --- | --- | --- |
+| `backend` | `"filesystem"` | Backend хранения | 🚧 `postgres` не реализован |
+| `data_dir` | `"data"` | Корень runtime-данных | ✅ |
+
+### `[logging]`
+
+| Параметр | Default | Что делает |
+| --- | --- | --- |
+| `level` | `"INFO"` | Уровень логов |
+| `json_logs` | `false` | JSON-формат |
+| `file` | `"logs/agent.log"` | Файл текущей сессии; `""` отключает |
+
+Старый лог при старте становится `logs/agent.log.1`.
+
+### `[[rooms]]`
+
+| Параметр | Default | Что делает |
+| --- | --- | --- |
+| `jid` | — | JID комнаты |
+| `nick` | `"AI-Agent"` | Ник бота |
+| `activation` | `"mention"` | `mention` или `all` |
+| `aliases` | `[]` | Дополнительные имена для mention |
+| `history_token_budget` | `80000` | Бюджет контекста комнаты |
+| `allowed_jids` | `[]` | Per-room allowlist реальных JID |
+| `restrict_to_allowed_jids` | `false` | Строгий allowlist; анонимные denied |
+| `password` | `""` | Пароль комнаты |
+| `permissions` | `{}` | Per-room role overrides |
+
+`[rooms.permissions]`: `reset_session`, `clear_memory`, `manage_persona`,
+`change_mode`, `ignore_nicks`, `set_subject`, `invite`. Значения — роли
+`owner`, `admin`, `member`; по умолчанию только `owner`; ботадмины всегда.
+
+### `[[tasks]]`, `[[presence_triggers]]`
+
+`[[tasks]]`: `id`, `prompt`, `jid` или `room_jid`, ровно один из `schedule`
+(cron), `interval_seconds`, `run_at`, плюс `enabled`.
+
+`[[presence_triggers]]`: `id`, `jid`, `event` (`online`/`offline`), `prompt`,
+`enabled`.
+
+### `[webhooks]`, `[[webhooks.routes]]`
+
+`[webhooks]`: `enabled`, `host`, `port`, `max_body_bytes`,
+`rate_limit_per_minute`.
+`[[webhooks.routes]]`: `id`, `secret`, `jid` или `room_jid`, `prompt`,
+`enabled`. Требуется `deferred.enabled = true` для обработки.
+
+### `[mcp]`, `[[mcp.servers]]`
+
+`[mcp]`: `enabled`.
+`[[mcp.servers]]`: `id`, `command`, `args`, `env`, `allowed_tools` (обязателен),
+`max_output_chars`, `timeout_seconds`. Только stdio; tools из allowlist
+регистрируются как `mcp_<server>_<tool>`.
+
+### `[pubsub]`, `[pubsub.pep]`
+
+`[[pubsub.subscriptions]]`: `id`, `service`, `node`, `jid` или `room_jid`,
+`prompt`, `enabled`.
+`[pubsub.pep]`: `enabled`, `allowed_jids`, `event_types`
+(`mood`/`activity`/`tune`/`location`), `jid` или `room_jid`, `prompt`.
+Требуется `deferred.enabled = true`.
+
+### Переменные окружения
+
+| Переменная | Назначение |
+| --- | --- |
+| `XMPP_JID`, `XMPP_PASSWORD` | C2S |
+| `XMPP_COMPONENT_SECRET` | Component |
+| `ALLOWED_JIDS`, `ALLOWED_DOMAINS` | Allowlists |
+| `ADMIN_JIDS` | Ботадмины |
+| `LLM_API_KEY`, `LLM_BASE_URL` | Основной LLM-провайдер |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | Tier другого провайдера |
+| `TAVILY_API_KEY`, `GITHUB_TOKEN` | Skills |
+| `FRONT_API_KEY`, `JIRA_AUTHORIZATION` | Примеры REST credentials |
+| `WEBHOOK_*` | Секреты webhook-роутов |
+
+### State-файлы
+
+| Путь | Что |
+| --- | --- |
+| `data/state/rooms.json` | runtime-комнаты |
+| `data/state/skills.json` | выключенные skills |
+| `data/state/usage.db` | токены/стоимость |
+| `data/state/scheduler.json` | next/last run |
+| `data/state/presence.json` | последнее presence |
+| `data/state/deferred.json` | очередь отложенной доставки |
+| `data/state/ignored.json` | ignore-list |
+| `logs/agent.log`, `.1` | текущая/предыдущая сессия лога |
+
+### Объявлено, но не подключено
+
+- `xmpp.resource`, `xmpp.reconnect`, `xmpp.reconnect_max_seconds`,
+  `xmpp.reconnect_base_seconds`;
+- `security.require_tls`;
+- `security.allow_raw_xml` — гейт `/raw`, но команда пока unavailable;
+- `personas.allow_sharing`;
+- `persona.defaults.max_tokens_per_message`;
+- `skills.url_fetch` (таблица; ограничения задавайте через
+  `[skills.capabilities.url_fetch]`);
+- `storage.backend = "postgres"`;
+- `[llm.agents.<id>].description`.
 
 ## Эксплуатация
 
