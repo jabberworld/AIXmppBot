@@ -13,13 +13,14 @@ are live, plus cost tracking, a read-only GitHub skill and a declarative
 read-only REST skill engine (JIRA/Front are configuration examples, not
 hardcoded integrations).
 Still missing from Phase 3 (do not claim or scaffold them as working): GitHub
-write operations and generated skills. Phase 4 is just starting: the persistent
-scheduler (cron/interval/one-shot), presence triggers, deferred delivery and
-inbound webhooks, PubSub subscriptions, opt-in PEP and a minimal advanced MUC
-slice (subject, invites, invite notifications) are implemented; MUC moderation
-is not. Phases 5–7 are not started. Phases 5–7 are not started.
-Do not add a feature as if implemented unless it is genuinely working — stage
-unimplemented work explicitly (SPEC §62).
+write operations and generated skills. Phase 4 is implemented: persistent
+scheduler (cron/interval/one-shot), presence triggers, deferred delivery,
+inbound webhooks, PubSub/PEP and a minimal advanced MUC slice (subject, invites,
+invite notifications); MUC moderation is not. Phase 5 has started with bounded
+sub-agents (`[llm.agents.*]` and `spawn_agent`); MCP and agent
+discovery/protocol are not started. Phases 6–7 are not started. Do not add a
+feature as if implemented unless it is genuinely working — stage unimplemented
+work explicitly (SPEC §62).
 
 Goal: a production-oriented XMPP AI agent in Python 3.12–3.13 (Slixmpp 1.10.0,
 asyncio, Pydantic, TOML config): C2S + XEP-0114 component modes, MUC, agentic
@@ -139,6 +140,10 @@ errors, so regressions should be treated as failures.
   untrusted and enqueue an `agent_turn` in the deferred queue.
 - PubSub/PEP events (`runtime/pubsub_triggers.py`, XEP-0060/0163) become deferred
   agent turns; PEP is opt-in, only allowed JIDs, and payloads are fenced.
+- Sub-agents (`runtime/subagents.py`, `skills/subagent.py`) are configured under
+  `[llm.agents.<id>]`, run with ephemeral history and max depth 1, and return a
+  fenced result. `SkillContext.allowed_skills` is enforced by
+  `SkillRegistry.execute`, not only by the advertised tool list.
 - Advanced MUC surface: `/subject` and `/invite` are room-permission-gated;
   incoming invites notify bot admins instead of auto-joining, and subject
   changes are recorded in the room transcript. Moderation is staged.

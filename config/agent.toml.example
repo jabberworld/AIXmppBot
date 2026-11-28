@@ -75,6 +75,15 @@ standard = "openai:gpt-4o-mini"
 heavy = "openai:gpt-4o"
 vision = "openai:gpt-4o"
 
+# Bounded sub-agents (max depth 1). Each has its own prompt/model/skills/budget.
+# [llm.agents.researcher]
+# model = "openai:gpt-4o"
+# persona = "researcher"
+# skills = ["web_search", "url_fetch"]
+# max_tokens = 8192
+# max_tool_rounds = 6
+# description = "Research assistant for deep lookups."
+
 [quotas]
 enabled = false
 daily_tokens = 100000

@@ -26,6 +26,7 @@ from agent.runtime.prompts import build_system_message
 from agent.runtime.rooms import RoomController
 from agent.runtime.sessions import Session
 from agent.runtime.skills_state import SkillStateStore
+from agent.runtime.subagents import SubAgentService
 from agent.security.authorization import Authorizer, bare_jid
 from agent.security.capabilities import CapabilitySet
 from agent.security.confirmation import PendingActionStore, classify_reply
@@ -89,6 +90,21 @@ class AgentRuntime:
         self.commands = CommandHandler(config, translator=self.translator)
 
         self.personas = personas
+        self.subagents = (
+            SubAgentService(
+                config,
+                router,
+                skills,
+                personas,
+                self.estimator,
+                self.redactor,
+                self.credentials,
+            )
+            if config.llm.agents
+            else None
+        )
+        if self.subagents is not None:
+            self.subagents.validate()
         self.compactor = compactor
         self.attachments = attachments
         self.rooms = rooms
@@ -124,9 +140,16 @@ class AgentRuntime:
         *,
         room_jid: str | None = None,
         room_actions: frozenset[RoomAction] = frozenset(),
+        agent_depth: int = 0,
+        allowed_skills: set[str] | None = None,
+        agent_data: dict[str, object] | None = None,
     ) -> SkillContext:
         # Capabilities are resolved per skill at execution time by the registry;
         # the context intentionally starts with an empty grant set.
+        data: dict[str, object] = {
+            "available_skills": [r.name for r in self.skills.all()],
+            **(agent_data or {}),
+        }
         return SkillContext(
             jid=jid,
             capabilities=CapabilitySet(),
@@ -136,7 +159,10 @@ class AgentRuntime:
             session_id=scope,
             credential_store=self.credentials,
             personas=self.personas,
-            data={"available_skills": [r.name for r in self.skills.all()]},
+            subagents=self.subagents,
+            agent_depth=agent_depth,
+            allowed_skills=allowed_skills,
+            data=data,
         )
 
     # -- DM handling -----------------------------------------------------
@@ -448,13 +474,15 @@ class AgentRuntime:
             if room is not None
             else frozenset()
         )
+        allowed = self._allowed_skills(room, persona_skills, room_actions=room_actions)
         skill_context = self._skill_context(
             jid,
             scope,
             room_jid=room.jid if room else None,
             room_actions=room_actions,
+            allowed_skills=allowed,
+            agent_data={"quota_guard": quota_guard},
         )
-        allowed = self._allowed_skills(room, persona_skills, room_actions=room_actions)
         try:
             return await loop.run(
                 messages,

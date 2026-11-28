@@ -250,6 +250,11 @@ class PersonaManager:
     def resolve(self, jid: str, active: str | None = None) -> Persona:
         return self._resolve(self._user_scope(jid), active)
 
+    def resolve_global(self, name: str) -> Persona:
+        """Resolve a named global persona for config-defined sub-agents."""
+        scope = _Scope(root=self.layout.data_dir / "subagents", label=f"agent {name}")
+        return self._resolve(scope, active=name)
+
     def create_user_persona(
         self,
         jid: str,

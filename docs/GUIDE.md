@@ -120,7 +120,9 @@ runtime/       авторизация → сессии → команды → ag
 | Advanced MUC | ✅ | `[[rooms]]`, room permissions |
 | GitHub write | 🚧 | — |
 | Generated skills | 🚧 | Phase 7 sandbox |
-| MCP / sub-agents | 🚧 | Phase 5 |
+| Sub-agents | ✅ | `[llm.agents.<id>]` |
+| MCP bridge | 🚧 | Phase 5 |
+| Agent discovery/protocol | 🚧 | Phase 5 |
 | SQLite/Postgres для sessions/memory | 🚧 | Phase 6 |
 | Wasm sandbox | 🚧 | Phase 7 |
 
@@ -564,6 +566,43 @@ prompt = "React to this PEP event."
 set_subject = ["owner", "admin"]
 invite = ["owner", "admin"]
 ```
+
+## Sub-agents
+
+Статус: ✅ (max depth 1).
+
+```toml
+[llm.agents.researcher]
+model = "openai:gpt-4o"
+persona = "researcher"
+skills = ["web_search", "url_fetch"]
+max_tokens = 8192
+max_tool_rounds = 6
+description = "Research assistant for deep lookups."
+```
+
+- Модель вызывает tool `spawn_agent` с именем агента и самодостаточной задачей.
+- Sub-agent получает отдельный prompt, model/tier, `max_tokens`, `max_tool_rounds`
+  и только пересечение `skills` с allowed-набором родителя.
+- История ephemeral: в родителя возвращается только fenced tool-result
+  (`UNTRUSTED_EXTERNAL_CONTENT`, source `sub-agent:<name>`).
+- Рекурсия запрещена: depth 1, `spawn_agent`/`persona_create` недоступны
+  sub-agent'у; confirmation-gated skills исключаются.
+- Usage учитывается в квоте родителя; ошибки sub-agent'а возвращаются как
+  tool failure, не ломая родительский turn.
+- `SkillContext.allowed_skills` проверяется и при выдаче tool-definitions,
+  и в `SkillRegistry.execute`, поэтому «галлюцинированный» вызов чужого skill
+  не исполняется.
+
+## MCP
+
+Статус: 🚧 (Phase 5). Планируется stdio-мост: MCP tools → skills с
+allowlist, timeout, output cap, redaction и untrusted fencing.
+
+## Agent discovery/protocol
+
+Статус: 🚧 (Phase 5). Планируется namespace `urn:fluux:agent:0`, disco-feature
+и Protocol-заготовки; federation/remote execute не реализуются на этом этапе.
 
 ## Эксплуатация
 

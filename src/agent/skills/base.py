@@ -82,6 +82,12 @@ class SkillContext:
     #: Room-wide actions the sender may perform in this room (resolved by the
     #: runtime from the room permission policy). Empty outside a room.
     room_actions: frozenset[RoomAction] = field(default_factory=frozenset)
+    #: Sub-agent service, injected only for the ``spawn_agent`` skill.
+    subagents: Any | None = None
+    #: 0 for the main agent, 1 inside a sub-agent (max depth is 1).
+    agent_depth: int = 0
+    #: Skills the current agent may execute. ``None`` means all enabled skills.
+    allowed_skills: set[str] | None = None
 
     def can_room(self, action: RoomAction) -> bool:
         """Whether the current sender may perform *action* in this room."""

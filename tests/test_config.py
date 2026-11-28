@@ -350,3 +350,30 @@ jid = "alice@example.com"
     )
     with pytest.raises(ConfigError, match="service"):
         validate_config(_write(tmp_path, body))
+
+
+def test_subagent_config(tmp_path: Path) -> None:
+    body = (
+        VALID
+        + """
+[llm.agents.researcher]
+model = "openai:gpt-4o"
+skills = ["web_search"]
+max_tokens = 1024
+max_tool_rounds = 3
+"""
+    )
+    config = validate_config(_write(tmp_path, body))
+    assert config.llm.agents["researcher"].max_tokens == 1024
+
+
+def test_subagent_rejects_invalid_limits(tmp_path: Path) -> None:
+    body = (
+        VALID
+        + """
+[llm.agents.bad]
+max_tokens = 0
+"""
+    )
+    with pytest.raises(ConfigError):
+        validate_config(_write(tmp_path, body))

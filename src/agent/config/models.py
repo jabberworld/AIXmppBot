@@ -114,6 +114,29 @@ class RoomConfig(BaseModel):
     permissions: dict[str, list[str]] = Field(default_factory=dict)
 
 
+class SubAgentConfig(BaseModel):
+    model: str = ""
+    persona: str = ""
+    skills: list[str] = Field(default_factory=list)
+    max_tokens: int = 4096
+    max_tool_rounds: int = 6
+    description: str = ""
+
+    @field_validator("max_tokens")
+    @classmethod
+    def _positive_tokens(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("max_tokens must be positive")
+        return value
+
+    @field_validator("max_tool_rounds")
+    @classmethod
+    def _non_negative_rounds(cls, value: int) -> int:
+        if value < 0:
+            raise ValueError("max_tool_rounds must be non-negative")
+        return value
+
+
 class LLMTierConfig(BaseModel):
     """Model identifiers per capability tier (``provider:model``)."""
 
@@ -133,6 +156,7 @@ class LLMConfig(BaseModel):
     request_timeout: float = 120.0
 
     tiers: LLMTierConfig = Field(default_factory=LLMTierConfig)
+    agents: dict[str, SubAgentConfig] = Field(default_factory=dict)
 
     dm_history_token_budget: int = 50000
     muc_history_token_budget: int = 80000

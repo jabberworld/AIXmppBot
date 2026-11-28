@@ -240,6 +240,11 @@ class AgentApplication:
             )
             self._register_with_defaults(registry, RestSkill(definition, self.fetcher), grants)
 
+        if self.config.llm.agents:
+            from agent.skills.subagent import SpawnAgentSkill
+
+            registry.register(SpawnAgentSkill(list(self.config.llm.agents)))
+
         search_config = self.config.skills.web_search
         if search_config.get("enabled"):
             provider = _build_search_provider(search_config)

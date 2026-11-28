@@ -9,7 +9,7 @@ loop with tools, and persists per-user / per-room history and memory.
 
 > **Status: Phases 1–2 implemented, Phase 3 nearly complete** (capabilities,
 > confirmations, prompt-injection hardening, quotas, cost tracking, read-only
-> GitHub/REST) and the first Phase 4 slice (scheduled tasks). The specification
+> GitHub/REST), Phase 4 (proactivity) and Phase 5 sub-agents. The specification
 > this project is built against lives in [`SPEC.md`](SPEC.md). A detailed,
 > continuously updated feature guide is in [`docs/GUIDE.md`](docs/GUIDE.md).
 
@@ -74,6 +74,12 @@ loop with tools, and persists per-user / per-room history and memory.
 - **Cost tracking**: optional `[costs]` prices per model (USD per 1M tokens)
   recorded alongside token usage in the SQLite ledger; `/cost` shows today's
   spend.
+
+### Phase 5 — Agent architecture
+
+- **Sub-agents**: `[llm.agents.<id>]` with their own model/persona/skills/budget;
+  `spawn_agent` is capped at depth 1 and returns a fenced result.
+- MCP bridge and agent discovery/protocol are staged.
 
 ### Phase 4 — Proactivity
 

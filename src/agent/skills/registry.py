@@ -147,6 +147,8 @@ class SkillRegistry:
             return SkillResult.failure(f"Unknown skill: {name}")
         if not registration.enabled:
             return SkillResult.failure(f"Skill is disabled: {name}")
+        if context.allowed_skills is not None and name not in context.allowed_skills:
+            return SkillResult.failure(f"Skill is not allowed for this agent: {name}")
 
         try:
             validate_arguments(registration.skill.parameters_schema(), arguments)
