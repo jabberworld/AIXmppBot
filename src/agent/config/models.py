@@ -355,9 +355,25 @@ class SkillsConfig(BaseModel):
     capabilities: dict[str, dict[str, list[str]]] = Field(default_factory=dict)
 
 
+class MemoryConfig(BaseModel):
+    #: Maximum memory entries injected into the system prompt.
+    prompt_entries: int = 50
+    #: Maximum entries returned by memory_recall / search.
+    recall_limit: int = 200
+
+    @field_validator("prompt_entries", "recall_limit")
+    @classmethod
+    def _positive(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("must be positive")
+        return value
+
+
 class StorageConfig(BaseModel):
-    backend: Literal["filesystem", "postgres"] = "filesystem"
+    backend: Literal["filesystem", "sqlite"] = "filesystem"
     data_dir: str = "data"
+    #: SQLite database path relative to data_dir (used when backend="sqlite").
+    database: str = "state/agent.db"
 
 
 class LoggingConfig(BaseModel):
@@ -384,6 +400,7 @@ class AppConfig(BaseModel):
     attachments: AttachmentsConfig = Field(default_factory=AttachmentsConfig)
     skills: SkillsConfig = Field(default_factory=SkillsConfig)
     storage: StorageConfig = Field(default_factory=StorageConfig)
+    memory: MemoryConfig = Field(default_factory=MemoryConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
 
     rooms: list[RoomConfig] = Field(default_factory=list)

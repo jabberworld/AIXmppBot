@@ -377,3 +377,23 @@ max_tokens = 0
     )
     with pytest.raises(ConfigError):
         validate_config(_write(tmp_path, body))
+
+
+def test_sqlite_storage_and_memory_config(tmp_path: Path) -> None:
+    body = (
+        VALID
+        + """
+[storage]
+backend = "sqlite"
+data_dir = "data"
+database = "state/agent.db"
+
+[memory]
+prompt_entries = 25
+recall_limit = 100
+"""
+    )
+    config = validate_config(_write(tmp_path, body))
+    assert config.storage.backend == "sqlite"
+    assert config.storage.database == "state/agent.db"
+    assert config.memory.prompt_entries == 25

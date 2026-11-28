@@ -1,0 +1,97 @@
+"""Versioned SQLite schema.
+
+The SQL is deliberately portable: TEXT UUIDs, ISO timestamps and TEXT JSON keep
+a later MariaDB adapter straightforward.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Callable
+
+SCHEMA_VERSION = 1
+
+
+def _v1(connection: sqlite3.Connection) -> None:
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS session_events (
+            id TEXT PRIMARY KEY,
+            scope TEXT NOT NULL,
+            seq INTEGER NOT NULL,
+            timestamp TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            UNIQUE(scope, seq)
+        )
+        """
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_session_scope_seq ON session_events(scope, seq)"
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_session_scope_time ON session_events(scope, timestamp)"
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS memory_entries (
+            id TEXT PRIMARY KEY,
+            scope TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT '',
+            content TEXT NOT NULL,
+            source TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            deleted_at TEXT,
+            pinned INTEGER NOT NULL DEFAULT 0
+        )
+        """
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_memory_scope_updated ON memory_entries(scope, updated_at)"
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_memory_scope_category ON memory_entries(scope, category)"
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS usage (
+            day TEXT NOT NULL,
+            scope TEXT NOT NULL,
+            input_tokens INTEGER NOT NULL DEFAULT 0,
+            output_tokens INTEGER NOT NULL DEFAULT 0,
+            cost_usd REAL NOT NULL DEFAULT 0,
+            PRIMARY KEY (day, scope)
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS scheduler_tasks (
+            id TEXT PRIMARY KEY,
+            next_run TEXT,
+            last_run TEXT,
+            done INTEGER NOT NULL DEFAULT 0
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS deferred_tasks (
+            id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            target_jid TEXT NOT NULL DEFAULT '',
+            room_jid TEXT NOT NULL DEFAULT '',
+            attempts INTEGER NOT NULL DEFAULT 0,
+            next_attempt_at TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            last_error TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_deferred_due ON deferred_tasks(next_attempt_at)"
+    )
+
+
+MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {1: _v1}

@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import hashlib
 import re
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
@@ -54,14 +56,69 @@ def jid_to_dirname(jid: str) -> str:
     return f"~{digest}_{prefix}"
 
 
+@dataclass(frozen=True)
+class MemoryEntry:
+    content: str
+    category: str = ""
+    source: str = ""
+    created_at: str = ""
+    updated_at: str = ""
+    pinned: bool = False
+
+    def to_markdown(self) -> str:
+        suffix = f"  _(category: {self.category})_" if self.category else ""
+        return f"- {self.content}{suffix}"
+
+
+_CATEGORY = re.compile(r"\s*_\(category:\s*(.*?)\)_\s*$")
+
+
+def parse_memory_text(content: str) -> list[MemoryEntry]:
+    entries: list[MemoryEntry] = []
+    for line in content.splitlines():
+        line = line.strip()
+        if not line.startswith("- "):
+            continue
+        text = line[2:].strip()
+        category = ""
+        match = _CATEGORY.search(text)
+        if match:
+            category = match.group(1).strip()
+            text = text[: match.start()].rstrip()
+        if text:
+            entries.append(MemoryEntry(content=text, category=category))
+    return entries
+
+
+def now_iso() -> str:
+    return datetime.now(UTC).isoformat()
+
+
 class MemoryStore(Protocol):
-    """Long-term human-readable memory (``memory.md`` / ``user.md``)."""
+    """Long-term memory (Markdown files or a structured database)."""
 
     def read(self, key: str) -> str: ...
 
     def write(self, key: str, content: str) -> None: ...
 
     def append(self, key: str, content: str) -> None: ...
+
+    def add_entry(
+        self,
+        key: str,
+        content: str,
+        *,
+        category: str = "",
+        source: str = "",
+    ) -> None: ...
+
+    def recent(self, key: str, limit: int = 50) -> list[MemoryEntry]: ...
+
+    def search(self, key: str, query: str, limit: int = 50) -> list[MemoryEntry]: ...
+
+    def clear(self, key: str) -> None: ...
+
+    def export_markdown(self, key: str) -> str: ...
 
 
 class FilesystemMemoryStore:
@@ -98,6 +155,34 @@ class FilesystemMemoryStore:
             if not content.endswith("\n"):
                 handle.write("\n")
 
+    def add_entry(
+        self,
+        key: str,
+        content: str,
+        *,
+        category: str = "",
+        source: str = "",
+    ) -> None:
+        self.append(key, MemoryEntry(content=content, category=category).to_markdown())
+
+    def recent(self, key: str, limit: int = 50) -> list[MemoryEntry]:
+        return parse_memory_text(self.read(key))[-limit:]
+
+    def search(self, key: str, query: str, limit: int = 50) -> list[MemoryEntry]:
+        query_lower = query.lower()
+        matches = [
+            entry
+            for entry in parse_memory_text(self.read(key))
+            if query_lower in entry.content.lower() or query_lower in entry.category.lower()
+        ]
+        return matches[-limit:]
+
+    def clear(self, key: str) -> None:
+        self.write(key, "")
+
+    def export_markdown(self, key: str) -> str:
+        return self.read(key)
+
 
 class SessionStore(Protocol):
     """Numbered per-conversation JSONL transcripts."""
@@ -105,6 +190,8 @@ class SessionStore(Protocol):
     def append(self, scope: str, event: SessionEvent) -> None: ...
 
     def load(self, scope: str) -> list[SessionEvent]: ...
+
+    def load_lenient(self, scope: str) -> tuple[list[SessionEvent], int]: ...
 
     def clear(self, scope: str) -> None: ...
 

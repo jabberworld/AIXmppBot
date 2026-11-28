@@ -13,9 +13,11 @@ from agent.memory.store import (
     DataLayout,
     FilesystemMemoryStore,
     FilesystemSessionStore,
+    MemoryEntry,
     MemoryStore,
     SessionStore,
     jid_to_dirname,
+    parse_memory_text,
 )
 
 __all__ = [
@@ -23,11 +25,13 @@ __all__ = [
     "DataLayout",
     "FilesystemMemoryStore",
     "FilesystemSessionStore",
+    "MemoryEntry",
     "MemoryStore",
     "SessionEvent",
     "SessionStore",
     "append_jsonl",
     "jid_to_dirname",
+    "parse_memory_text",
     "read_jsonl",
     "read_jsonl_lenient",
     "utc_now_iso",

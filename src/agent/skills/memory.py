@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from agent.memory.store import FilesystemMemoryStore, jid_to_dirname
+from agent.memory.store import MemoryStore, jid_to_dirname
 from agent.skills.base import BaseSkill, SkillContext, SkillResult
 
 _SECRET_PATTERNS = [
@@ -75,7 +75,7 @@ class MemoryStoreSkill(BaseSkill):
         "additionalProperties": False,
     }
 
-    def __init__(self, memory: FilesystemMemoryStore) -> None:
+    def __init__(self, memory: MemoryStore) -> None:
         self.memory = memory
 
     async def execute(self, arguments: dict[str, Any], context: SkillContext) -> SkillResult:
@@ -88,31 +88,55 @@ class MemoryStoreSkill(BaseSkill):
         if looks_like_secret(content):
             return SkillResult.failure(tr.t("memory.secret_refused"))
         category = str(arguments.get("category", "")).strip()
-        line = f"- {content}" + (f"  _(category: {category})_" if category else "")
-        self.memory.append(memory_key(context.jid, context.room_jid), line)
+        self.memory.add_entry(
+            memory_key(context.jid, context.room_jid),
+            content,
+            category=category,
+            source="tool",
+        )
         return SkillResult.success(tr.t("memory.stored"), stored=content, category=category or None)
 
 
 class MemoryRecallSkill(BaseSkill):
     skill_name = "memory_recall"
     skill_description = (
-        "Recall everything previously stored in the current scope's long-term "
-        "memory (the user's own memory in a DM, the shared room memory in a "
-        "group chat). Use when the user asks what you remember."
+        "Recall recent entries or search the current scope's long-term memory "
+        "(the user's own memory in a DM, the shared room memory in a group chat). "
+        "Use when the user asks what you remember."
     )
     schema = {
         "type": "object",
-        "properties": {},
+        "properties": {
+            "query": {
+                "type": "string",
+                "description": "Optional substring to filter memory entries.",
+            },
+            "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 200,
+                "description": "Maximum number of entries to return.",
+            },
+        },
         "additionalProperties": False,
     }
 
-    def __init__(self, memory: FilesystemMemoryStore) -> None:
+    def __init__(self, memory: MemoryStore, *, default_limit: int = 100) -> None:
         self.memory = memory
+        self.default_limit = max(1, min(200, default_limit))
 
     async def execute(self, arguments: dict[str, Any], context: SkillContext) -> SkillResult:
         from agent.i18n import get_translator
 
-        stored = self.memory.read(memory_key(context.jid, context.room_jid)).strip()
-        if not stored:
+        key = memory_key(context.jid, context.room_jid)
+        limit = int(arguments.get("limit", self.default_limit))
+        limit = max(1, min(200, limit))
+        query = str(arguments.get("query", "") or "").strip()
+        if query:
+            entries = self.memory.search(key, query, limit=limit)
+        else:
+            entries = self.memory.recent(key, limit=limit)
+        if not entries:
             return SkillResult.success(get_translator().t("memory.empty"))
-        return SkillResult.success(stored, memory=stored)
+        stored = "\n".join(entry.to_markdown() for entry in entries)
+        return SkillResult.success(stored, memory=stored, entries=len(entries))

@@ -14,7 +14,7 @@ from agent.llm.base import ChatMessage
 from agent.llm.tokenizer import TokenEstimator
 from agent.memory.compaction import ContextBuilder
 from agent.memory.session import SessionEvent, utc_now_iso
-from agent.memory.store import FilesystemSessionStore
+from agent.memory.store import SessionStore
 
 log = logging.getLogger(__name__)
 
@@ -24,7 +24,7 @@ class Session:
     """In-memory view of one scope's transcript, persisted after each event."""
 
     scope: str
-    store: FilesystemSessionStore
+    store: SessionStore
     estimator: TokenEstimator
     budget: int
     events: list[SessionEvent] = field(default_factory=list)
@@ -33,7 +33,7 @@ class Session:
     def load(
         cls,
         scope: str,
-        store: FilesystemSessionStore,
+        store: SessionStore,
         estimator: TokenEstimator,
         *,
         budget: int,

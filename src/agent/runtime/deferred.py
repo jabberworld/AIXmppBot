@@ -8,7 +8,6 @@ backoff. The queue is deliberately small and at-least-once.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
@@ -18,6 +17,7 @@ from pathlib import Path
 from typing import Literal
 
 from agent.config.models import DeferredConfig
+from agent.storage.state import DeferredStateStore, FilesystemDeferredStore
 
 log = logging.getLogger(__name__)
 
@@ -40,31 +40,43 @@ class DeferredTask:
 
 @dataclass
 class DeferredQueue:
-    path: Path
+    path: Path | None
     config: DeferredConfig
+    store: DeferredStateStore | None = None
     tasks: dict[str, DeferredTask] = field(default_factory=dict)
     _loaded: bool = False
+
+    def __post_init__(self) -> None:
+        if self.store is None:
+            if self.path is None:
+                raise ValueError("DeferredQueue requires a path or a store")
+            self.store = FilesystemDeferredStore(self.path)
 
     def load(self) -> DeferredQueue:
         if self._loaded:
             return self
         self._loaded = True
-        if not self.path.is_file():
-            return self
-        try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            log.warning("Ignoring corrupt deferred queue at %s", self.path)
-            return self
+        assert self.store is not None
+        raw = self.store.load()
         if not isinstance(raw, list):
             return self
         for entry in raw:
             if not isinstance(entry, dict):
                 continue
-            try:
-                task = DeferredTask(**entry)
-            except TypeError:
+            kind = str(entry.get("kind", ""))
+            if kind not in ("message", "agent_turn"):
                 continue
+            task = DeferredTask(
+                id=str(entry.get("id", "")),
+                kind=kind,  # type: ignore[arg-type]
+                payload=str(entry.get("payload", "")),
+                target_jid=str(entry.get("target_jid", "")),
+                room_jid=str(entry.get("room_jid", "")),
+                attempts=int(str(entry.get("attempts", 0) or 0)),
+                next_attempt_at=str(entry.get("next_attempt_at", "")),
+                created_at=str(entry.get("created_at", "")),
+                last_error=str(entry.get("last_error", "")),
+            )
             if task.id:
                 self.tasks[task.id] = task
         return self
@@ -142,11 +154,8 @@ class DeferredQueue:
         return len(expired)
 
     def _save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        payload = [asdict(task) for task in self.tasks.values()]
-        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(self.path)
+        assert self.store is not None
+        self.store.save([asdict(task) for task in self.tasks.values()])
 
 
 @dataclass

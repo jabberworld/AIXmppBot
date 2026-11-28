@@ -17,7 +17,7 @@ from agent.errors import AgentError, ConfigError
 from agent.errors_presenter import present_error
 from agent.llm.router import LLMRouter
 from agent.llm.tokenizer import TokenEstimator
-from agent.memory.store import DataLayout, FilesystemMemoryStore, FilesystemSessionStore
+from agent.memory.store import DataLayout, MemoryStore
 from agent.memory.summarize import Compactor
 from agent.net.attachments import AttachmentHandler
 from agent.net.fetch import SafeFetcher
@@ -42,6 +42,8 @@ from agent.security.policy import CapabilityPolicy
 from agent.security.room_permissions import RoomPermissionPolicy
 from agent.skills.base import Skill
 from agent.skills.registry import ConfirmationPolicy, SkillRegistry
+from agent.storage.factory import build_storage
+from agent.storage.state import SchedulerStateStore
 from agent.xmpp.base import BaseTransport
 from agent.xmpp.events import (
     MessageEvent,
@@ -71,7 +73,8 @@ class AgentApplication:
         self._register_secrets()
 
         layout = DataLayout(_resolve_data_dir(config, data_dir))
-        store = FilesystemSessionStore(layout.memory_dir)
+        self.storage = build_storage(config, layout)
+        store = self.storage.sessions
         router = LLMRouter(config.llm)
         policy = CapabilityPolicy.from_config(config.skills.capabilities)
         confirmations = ConfirmationPolicy(
@@ -99,7 +102,7 @@ class AgentApplication:
         )
         self.quota = QuotaManager(
             config.quotas,
-            SQLiteUsageStore(layout.state_dir / "usage.db"),
+            SQLiteUsageStore(self.storage.usage_path),
             self._estimator_for(router),
             cost_calculator=CostCalculator(config.costs),
         )
@@ -142,10 +145,22 @@ class AgentApplication:
             ignore_store=self.ignore_store,
             quota=self.quota,
             skill_state=self.skill_state,
+            memory_store=self.storage.memory,
         )
+        scheduler_state: SchedulerStateStore | Path
+        if self.storage.database is not None:
+            from agent.storage.state import SQLiteDeferredStore, SQLiteSchedulerStore
+
+            scheduler_state = SQLiteSchedulerStore(self.storage.database)
+            deferred_store = SQLiteDeferredStore(self.storage.database)
+            deferred_path = None
+        else:
+            scheduler_state = layout.state_dir / "scheduler.json"
+            deferred_store = None
+            deferred_path = layout.state_dir / "deferred.json"
         self.scheduler = Scheduler(
             config.tasks,
-            layout.state_dir / "scheduler.json",
+            scheduler_state,
             self._run_scheduled_task,
         )
         self.presence = PresenceTriggerManager(
@@ -155,8 +170,9 @@ class AgentApplication:
             is_allowed=self.runtime.authorizer.is_authorized,
         )
         self.deferred_queue = DeferredQueue(
-            layout.state_dir / "deferred.json",
+            deferred_path,
             config.deferred,
+            store=deferred_store,
         )
         self.deferred_worker = DeferredWorker(
             self.deferred_queue,
@@ -202,9 +218,9 @@ class AgentApplication:
         from agent.skills.url_fetch import UrlFetchSkill
         from agent.skills.web_search import WebSearchSkill
 
-        memory = self.runtime_memory()
+        memory = self.storage.memory
         registry.register(MemoryStoreSkill(memory))
-        registry.register(MemoryRecallSkill(memory))
+        registry.register(MemoryRecallSkill(memory, default_limit=self.config.memory.recall_limit))
         # Lets the model create personas from a natural-language role.
         self._register_with_defaults(
             registry,
@@ -270,8 +286,8 @@ class AgentApplication:
         else:
             registry.register(skill, grants=defaults)
 
-    def runtime_memory(self) -> FilesystemMemoryStore:
-        return FilesystemMemoryStore(self.layout.memory_dir)
+    def runtime_memory(self) -> MemoryStore:
+        return self.storage.memory
 
     def _wire_transport(self) -> None:
         self.transport.on_message = self._handle_dm

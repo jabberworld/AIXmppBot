@@ -47,6 +47,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="version",
         version=f"xmpp-ai-agent {__version__}",
     )
+    parser.add_argument(
+        "--migrate-storage",
+        action="store_true",
+        help="Import filesystem sessions/memory/state into the configured SQLite database",
+    )
     return parser
 
 
@@ -69,6 +74,19 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
+
+    if args.migrate_storage:
+        from agent.storage.migrate import migrate_to_sqlite
+
+        data_dir = Path(args.data_dir or config.storage.data_dir)
+        database_path = Path(config.storage.database)
+        if not database_path.is_absolute():
+            database_path = data_dir / database_path
+        report = migrate_to_sqlite(data_dir, database_path)
+        print(report.render())
+        print()
+        print('Set [storage] backend = "sqlite" and restart the agent.')
+        return 0
 
     # Deferred import so `--check-config` never requires Slixmpp installed.
     from agent.security.credentials import Redactor

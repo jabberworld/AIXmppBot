@@ -8,7 +8,6 @@ restarts do not duplicate runs.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -17,6 +16,7 @@ from pathlib import Path
 
 from agent.config.models import TaskConfig
 from agent.scheduler.cron import CronExpression, parse_cron
+from agent.storage.state import FilesystemSchedulerStore, SchedulerStateStore
 
 log = logging.getLogger(__name__)
 
@@ -34,14 +34,14 @@ class Scheduler:
     def __init__(
         self,
         tasks: list[TaskConfig],
-        state_path: Path,
+        state: SchedulerStateStore | Path,
         runner: Runner,
         *,
         tick_seconds: float = 30.0,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self.tasks = list(tasks)
-        self.state_path = state_path
+        self.state = state if not isinstance(state, Path) else FilesystemSchedulerStore(state)
         self.runner = runner
         self.tick_seconds = max(1.0, tick_seconds)
         self.clock = clock or (lambda: datetime.now(UTC))
@@ -144,13 +144,7 @@ class Scheduler:
         if self._loaded:
             return
         self._loaded = True
-        if not self.state_path.is_file():
-            return
-        try:
-            raw = json.loads(self.state_path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            log.warning("Ignoring corrupt scheduler state at %s", self.state_path)
-            return
+        raw = self.state.load()
         if not isinstance(raw, dict):
             return
         for task_id, entry in raw.items():
@@ -163,8 +157,7 @@ class Scheduler:
             )
 
     def _save(self) -> None:
-        self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
+        payload: dict[str, dict[str, object]] = {
             task_id: {
                 "next_run": _iso(state.next_run),
                 "last_run": _iso(state.last_run),
@@ -172,9 +165,7 @@ class Scheduler:
             }
             for task_id, state in self._states.items()
         }
-        tmp = self.state_path.with_suffix(self.state_path.suffix + ".tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(self.state_path)
+        self.state.save(payload)
 
 
 def _is_one_shot(task: TaskConfig) -> bool:

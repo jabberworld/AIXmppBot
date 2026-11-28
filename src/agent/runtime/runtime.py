@@ -17,7 +17,12 @@ from agent.i18n import Translator, set_locale
 from agent.llm.base import ChatMessage
 from agent.llm.router import LLMRouter
 from agent.llm.tokenizer import TokenEstimator
-from agent.memory.store import DataLayout, FilesystemMemoryStore, FilesystemSessionStore
+from agent.memory.store import (
+    DataLayout,
+    FilesystemMemoryStore,
+    MemoryStore,
+    SessionStore,
+)
 from agent.memory.summarize import Compactor
 from agent.net.attachments import AttachmentBundle, AttachmentHandler
 from agent.personas.manager import PersonaManager
@@ -60,7 +65,7 @@ class AgentRuntime:
         config: AppConfig,
         router: LLMRouter,
         skills: SkillRegistry,
-        store: FilesystemSessionStore,
+        store: SessionStore,
         layout: DataLayout,
         *,
         redactor: Redactor | None = None,
@@ -73,6 +78,7 @@ class AgentRuntime:
         ignore_store: IgnoreStore | None = None,
         quota: QuotaManager | None = None,
         skill_state: SkillStateStore | None = None,
+        memory_store: MemoryStore | None = None,
     ) -> None:
         self.config = config
         self.router = router
@@ -87,7 +93,7 @@ class AgentRuntime:
         self.skill_state = skill_state
 
         self.estimator = TokenEstimator(config.llm.model)
-        self.memory = FilesystemMemoryStore(layout.memory_dir)
+        self.memory = memory_store or FilesystemMemoryStore(layout.memory_dir)
         self.authorizer = Authorizer(config.security, ignore_store=ignore_store)
         self.commands = CommandHandler(config, translator=self.translator)
 
@@ -659,7 +665,8 @@ class AgentRuntime:
         else:
             key = f"users/{self.layout.user_dir(jid).name}/memory.md"
         try:
-            return self.memory.read(key).strip()
+            entries = self.memory.recent(key, limit=self.config.memory.prompt_entries)
+            return "\n".join(entry.to_markdown() for entry in entries).strip()
         except Exception:  # noqa: BLE001 - memory must never break a turn
             log.exception("Failed to read long-term memory %s", key)
             return ""
@@ -834,7 +841,7 @@ class AgentRuntime:
         else:
             key = f"users/{self.layout.user_dir(jid).name}/memory.md"
         try:
-            self.memory.write(key, "")
+            self.memory.clear(key)
         except Exception:  # noqa: BLE001 - forget must not fail the command
             log.exception("Failed to clear memory for %s", key)
 
