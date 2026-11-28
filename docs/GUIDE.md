@@ -32,9 +32,10 @@
 17. [PubSub/PEP](#pubsubpep)
 18. [Advanced MUC](#advanced-muc)
 19. [Справочник параметров](#справочник-параметров)
-20. [Эксплуатация](#эксплуатация)
-21. [Тесты](#тесты)
-22. [Дорожная карта](#дорожная-карта)
+20. [Диагностика ошибок](#диагностика-ошибок)
+21. [Эксплуатация](#эксплуатация)
+22. [Тесты](#тесты)
+23. [Дорожная карта](#дорожная-карта)
 
 ## Быстрый старт
 
@@ -1122,6 +1123,48 @@ description.
   `[skills.capabilities.url_fetch]`);
 - `storage.backend = "postgres"`;
 - `[llm.agents.<id>].description`.
+
+## Диагностика ошибок
+
+Пользователю в XMPP уходит короткое локализованное сообщение без внутренних
+hostname/IP, HTTP-тел и traceback. Технические детали остаются в
+`logs/agent.log`; полный traceback — только при `[logging] level = "DEBUG"`.
+
+| Сообщение/категория | Что проверить |
+| --- | --- |
+| LLM provider is unreachable | `[llm].base_url`, DNS (`getent hosts`), `curl http://host:11434/api/tags`, firewall |
+| LLM provider did not respond in time | сеть/провайдер, `[llm].request_timeout` |
+| LLM provider rejected credentials | API key/токен провайдера, выбранный tier |
+| LLM provider rate limit | лимиты провайдера; подождать/снизить частоту |
+| LLM provider returned an error | статус/доступность провайдера |
+| LLM provider returned an invalid response | совместимость API, формат ответа |
+| XMPP transport error | соединение с XMPP-сервером |
+| Token quota exceeded | `[quotas]`, `/usage`, `/cost` |
+| Internal/unexpected error | `logs/agent.log`, DEBUG-уровень |
+
+### Что писать в лог
+
+- Ожидаемые LLM-ошибки (DNS, timeout, 401, 429, 5xx, bad response) — одна
+  строка `WARNING` с категорией и безопасным endpoint; traceback только при
+  DEBUG.
+- Неожиданные исключения — `ERROR` + traceback.
+- `httpcore` приглушён до WARNING, `httpx` — до INFO, чтобы DEBUG-уровень
+  приложения не тонул в сетевом шуме.
+- `Authentication failed: not-authorized` от Slixmpp — это внутренний SASL
+  fallback; если сессия после этого поднялась, это не фатальная ошибка.
+
+Пример для Ollama с неверным hostname:
+
+```text
+WARNING agent.runtime.runtime: LLM connection failed for alice@example.com:
+ollama request to http://microllama:11434/api/chat failed: ...
+```
+
+В чат при этом уйдёт:
+
+```text
+The LLM provider is unreachable. Check the network and the configured base URL.
+```
 
 ## Эксплуатация
 
