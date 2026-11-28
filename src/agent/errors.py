@@ -20,7 +20,62 @@ class XMPPError(AgentError):
 
 
 class LLMError(AgentError):
-    """LLM provider failure."""
+    """LLM provider failure with safe diagnostic metadata."""
+
+    category = "llm"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        provider: str = "",
+        endpoint: str = "",
+        status: int | None = None,
+        retryable: bool = False,
+        safe_detail: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.provider = provider
+        self.endpoint = endpoint
+        self.status = status
+        self.retryable = retryable
+        self.safe_detail = safe_detail or message
+
+
+class LLMConnectionError(LLMError):
+    category = "connection"
+
+    def __init__(self, message: str, **kwargs: object) -> None:
+        kwargs.setdefault("retryable", True)
+        super().__init__(message, **kwargs)  # type: ignore[arg-type]
+
+
+class LLMTimeoutError(LLMError):
+    category = "timeout"
+
+    def __init__(self, message: str, **kwargs: object) -> None:
+        kwargs.setdefault("retryable", True)
+        super().__init__(message, **kwargs)  # type: ignore[arg-type]
+
+
+class LLMAuthError(LLMError):
+    category = "auth"
+
+
+class LLMRateLimitError(LLMError):
+    category = "rate_limit"
+
+    def __init__(self, message: str, **kwargs: object) -> None:
+        kwargs.setdefault("retryable", True)
+        super().__init__(message, **kwargs)  # type: ignore[arg-type]
+
+
+class LLMProviderError(LLMError):
+    category = "provider"
+
+
+class LLMResponseError(LLMError):
+    category = "response"
 
 
 class SkillError(AgentError):

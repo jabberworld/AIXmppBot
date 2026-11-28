@@ -122,5 +122,20 @@
   "room.subject_failed": "Could not set room subject for {room}: {error}",
   "room.invite.usage": "Usage: /invite user@example.com [reason]",
   "room.invite.sent": "Invitation sent to {jid} for {room}.",
-  "room.invite_failed": "Could not invite {jid} to {room}: {error}"
+  "room.invite_failed": "Could not invite {jid} to {room}: {error}",
+  "error.llm.connection": "The LLM provider is unreachable. Check the network and the configured base URL.",
+  "error.llm.timeout": "The LLM provider did not respond in time. Please try again.",
+  "error.llm.auth": "The LLM provider rejected the configured credentials.",
+  "error.llm.rate_limit": "The LLM provider rate limit was reached. Please try again later.",
+  "error.llm.provider": "The LLM provider returned an error. Please try again later.",
+  "error.llm.response": "The LLM provider returned an invalid response.",
+  "error.xmpp": "XMPP transport error. Check the server connection.",
+  "error.auth": "Authentication failed. Check the configured credentials.",
+  "error.authorization": "You are not allowed to perform this action.",
+  "error.storage": "A storage error occurred. Check the data directory and permissions.",
+  "error.security": "The request was blocked by the security policy.",
+  "error.quota": "The token quota has been exceeded. Try again later.",
+  "error.config": "The agent configuration is invalid. Check config/agent.toml.",
+  "error.generic": "The agent hit an internal error. Check the logs for details.",
+  "error.unexpected": "An unexpected error occurred. Check the logs for details."
 }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from agent.app import AgentApplication, startup_report
 from agent.config.models import RoomConfig
+from agent.errors import LLMConnectionError
 from agent.xmpp.events import MessageEvent, MUCMessageEvent, PresenceEvent
 from tests.conftest import make_config
 
@@ -131,6 +132,28 @@ async def test_muc_invite_notifies_bot_admin(tmp_path, monkeypatch) -> None:
     assert sent[0][0] == "admin@example.com"
     assert "room@conference.example.com" in sent[0][1]
     assert "/join" in sent[0][1]
+
+
+async def test_llm_error_is_presented_safely(tmp_path, monkeypatch) -> None:
+    app = _app(tmp_path)
+    fake = FakeTransport()
+    app.transport = fake
+
+    async def fail(*args, **kwargs):
+        raise LLMConnectionError(
+            "Ollama request to http://microllama:11434/api/chat failed",
+            provider="ollama",
+            endpoint="http://microllama:11434/api/chat",
+        )
+
+    monkeypatch.setattr(app.runtime, "handle_dm", fail)
+    await app._handle_dm(MessageEvent(sender_jid="alice@example.com", text="hi"))
+
+    body = fake.sent[-1][2]
+    assert body == (
+        "The LLM provider is unreachable. Check the network and the configured base URL."
+    )
+    assert "microllama" not in body
 
 
 async def test_room_presence_does_not_trigger_dm_proactivity(tmp_path) -> None:

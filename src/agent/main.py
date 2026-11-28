@@ -13,6 +13,8 @@ from agent import __version__
 from agent.app import AgentApplication, startup_report
 from agent.config.loader import validate_config
 from agent.errors import AgentError, ConfigError
+from agent.errors_presenter import present_error
+from agent.i18n import Translator
 from agent.logging_setup import configure_logging
 
 log = logging.getLogger(__name__)
@@ -95,7 +97,12 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         log.info("Interrupted; shutting down")
     except AgentError as exc:
-        log.error("Fatal agent error: %s", exc)
+        log.error(
+            "Fatal agent error: %s",
+            exc,
+            exc_info=log.isEnabledFor(logging.DEBUG),
+        )
+        print(present_error(exc, Translator(config.agent.language)), file=sys.stderr)
         return 1
     finally:
         log.info("Agent stopped")

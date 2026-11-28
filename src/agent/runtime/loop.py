@@ -11,7 +11,6 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
-from agent.errors import LLMError
 from agent.llm.base import ChatMessage, ToolCall, Usage
 from agent.llm.router import LLMRouter
 from agent.quotas.manager import QuotaAction, QuotaGuard
@@ -197,20 +196,14 @@ class AgentLoop:
                 return outcome
             if decision.action is QuotaAction.FALLBACK:
                 call_tier = decision.tier
-        try:
-            response = await self.router.chat(
-                working,
-                tools=None,
-                tier=call_tier,
-                model=self.model,
-                max_tokens=self.max_tokens,
-                temperature=self.temperature,
-            )
-        except LLMError as exc:
-            outcome.content = (
-                f"I reached the tool-call limit and could not produce a final answer: {exc}"
-            )
-            return outcome
+        response = await self.router.chat(
+            working,
+            tools=None,
+            tier=call_tier,
+            model=self.model,
+            max_tokens=self.max_tokens,
+            temperature=self.temperature,
+        )
         if self.quota is not None:
             await self.quota.after_call(response.usage, response.model)
         outcome.usage.input_tokens += response.usage.input_tokens

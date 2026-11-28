@@ -14,6 +14,7 @@ from typing import Any
 
 from agent.config.models import AppConfig, PresenceTriggerConfig, RoomConfig, TaskConfig
 from agent.errors import AgentError, ConfigError
+from agent.errors_presenter import present_error
 from agent.llm.router import LLMRouter
 from agent.llm.tokenizer import TokenEstimator
 from agent.memory.store import DataLayout, FilesystemMemoryStore, FilesystemSessionStore
@@ -458,12 +459,16 @@ class AgentApplication:
         except AgentError as exc:
             log.warning("Agent error handling DM from %s: %s", jid, exc)
             await self._safe_chat_state(jid, "paused")
-            await self._send_dm(jid, self.redactor.redact(f"Error: {exc}"))
+            await self._send_dm(
+                jid, self.redactor.redact(present_error(exc, self.runtime.translator))
+            )
             return
         except Exception as exc:  # noqa: BLE001 - one bad message must not kill us
             log.exception("Unexpected error handling DM from %s", jid)
             await self._safe_chat_state(jid, "paused")
-            await self._send_dm(jid, self.redactor.redact(f"Unexpected error: {exc}"))
+            await self._send_dm(
+                jid, self.redactor.redact(present_error(exc, self.runtime.translator))
+            )
             return
 
         if reply is None:
@@ -487,11 +492,17 @@ class AgentApplication:
             )
         except AgentError as exc:
             log.warning("Agent error handling MUC message in %s: %s", room.jid, exc)
-            await self._send_muc(room.jid, self.redactor.redact(f"Error: {exc}"))
+            await self._send_muc(
+                room.jid,
+                self.redactor.redact(present_error(exc, self.runtime.translator, public_room=True)),
+            )
             return
         except Exception as exc:  # noqa: BLE001
             log.exception("Unexpected error handling MUC message in %s", room.jid)
-            await self._send_muc(room.jid, self.redactor.redact(f"Unexpected error: {exc}"))
+            await self._send_muc(
+                room.jid,
+                self.redactor.redact(present_error(exc, self.runtime.translator, public_room=True)),
+            )
             return
         if reply is not None:
             await self._send_muc(room.jid, reply)

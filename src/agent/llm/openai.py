@@ -11,8 +11,9 @@ from typing import Any
 
 import httpx
 
-from agent.errors import LLMError
+from agent.errors import LLMResponseError
 from agent.llm.base import ChatMessage, LLMResponse, ToolCall, ToolSpec, Usage
+from agent.llm.errors import classify_http_status, classify_transport_error
 
 
 class OpenAIClient:
@@ -78,21 +79,35 @@ class OpenAIClient:
                 json=payload,
             )
         except httpx.HTTPError as exc:
-            raise LLMError(f"LLM request failed: {exc}") from exc
+            raise classify_transport_error(
+                exc, provider="openai", endpoint=f"{self.base_url}/chat/completions"
+            ) from exc
 
         if response.status_code >= 400:
-            raise LLMError(f"LLM provider returned {response.status_code}: {response.text[:500]}")
+            raise classify_http_status(
+                response.status_code,
+                provider="openai",
+                endpoint=f"{self.base_url}/chat/completions",
+            )
 
         try:
             data = response.json()
         except json.JSONDecodeError as exc:
-            raise LLMError("LLM provider returned a non-JSON response") from exc
+            raise LLMResponseError(
+                "OpenAI returned a non-JSON response",
+                provider="openai",
+                endpoint=self.base_url,
+            ) from exc
         return self._parse(data)
 
     def _parse(self, data: dict[str, Any]) -> LLMResponse:
         choices = data.get("choices") or []
         if not choices:
-            raise LLMError("LLM response contained no choices")
+            raise LLMResponseError(
+                "OpenAI response contained no choices",
+                provider="openai",
+                endpoint=self.base_url,
+            )
         choice = choices[0]
         message = choice.get("message") or {}
 

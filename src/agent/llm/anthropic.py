@@ -7,8 +7,9 @@ from typing import Any
 
 import httpx
 
-from agent.errors import LLMError
+from agent.errors import LLMResponseError
 from agent.llm.base import ChatMessage, LLMResponse, ToolCall, ToolSpec, Usage
+from agent.llm.errors import classify_http_status, classify_transport_error
 
 _ANTHROPIC_VERSION = "2023-06-01"
 
@@ -75,14 +76,22 @@ class AnthropicClient:
                 f"{self.base_url}/v1/messages", headers=headers, json=payload
             )
         except httpx.HTTPError as exc:
-            raise LLMError(f"Anthropic request failed: {exc}") from exc
+            raise classify_transport_error(
+                exc, provider="anthropic", endpoint=f"{self.base_url}/v1/messages"
+            ) from exc
 
         if response.status_code >= 400:
-            raise LLMError(f"Anthropic returned {response.status_code}: {response.text[:500]}")
+            raise classify_http_status(
+                response.status_code, provider="anthropic", endpoint=f"{self.base_url}/v1/messages"
+            )
         try:
             data = response.json()
         except json.JSONDecodeError as exc:
-            raise LLMError("Anthropic returned a non-JSON response") from exc
+            raise LLMResponseError(
+                "Anthropic returned a non-JSON response",
+                provider="anthropic",
+                endpoint=self.base_url,
+            ) from exc
         return self._parse(data)
 
     def _parse(self, data: dict[str, Any]) -> LLMResponse:

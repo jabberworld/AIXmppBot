@@ -11,6 +11,8 @@ import logging
 from dataclasses import dataclass
 
 from agent.config.models import AppConfig, RoomConfig
+from agent.errors import AgentError, LLMError
+from agent.errors_presenter import present_error
 from agent.i18n import Translator, set_locale
 from agent.llm.base import ChatMessage
 from agent.llm.router import LLMRouter
@@ -490,11 +492,26 @@ class AgentRuntime:
                 allowed_skills=allowed,
                 confirmations_required=confirmations_required,
             )
+        except LLMError as exc:
+            log.warning(
+                "LLM %s failed for %s: %s",
+                exc.category,
+                jid,
+                exc.safe_detail,
+                exc_info=log.isEnabledFor(logging.DEBUG),
+            )
+            return LoopOutcome(content=self.redactor.redact(present_error(exc, self.translator)))
+        except AgentError as exc:
+            log.warning(
+                "Agent error for %s: %s",
+                jid,
+                exc,
+                exc_info=log.isEnabledFor(logging.DEBUG),
+            )
+            return LoopOutcome(content=self.redactor.redact(present_error(exc, self.translator)))
         except Exception as exc:  # noqa: BLE001 - never crash the transport
             log.exception("Agent loop failed for %s", jid)
-            return LoopOutcome(
-                content=self.redactor.redact(self.translator.t("runtime.error", error=exc))
-            )
+            return LoopOutcome(content=self.redactor.redact(present_error(exc, self.translator)))
 
     def _persist_transcript(self, session: Session, transcript: list[ChatMessage]) -> None:
         """Persist completed assistant tool-call groups.

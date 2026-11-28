@@ -11,8 +11,9 @@ from typing import Any
 
 import httpx
 
-from agent.errors import LLMError
+from agent.errors import LLMResponseError
 from agent.llm.base import ChatMessage, LLMResponse, ToolCall, ToolSpec, Usage
+from agent.llm.errors import classify_http_status, classify_transport_error
 
 
 class OllamaClient:
@@ -85,14 +86,22 @@ class OllamaClient:
         try:
             response = await self._client.post(f"{self.base_url}/api/chat", json=payload)
         except httpx.HTTPError as exc:
-            raise LLMError(f"Ollama request failed: {exc}") from exc
+            raise classify_transport_error(
+                exc, provider="ollama", endpoint=f"{self.base_url}/api/chat"
+            ) from exc
 
         if response.status_code >= 400:
-            raise LLMError(f"Ollama returned {response.status_code}: {response.text[:500]}")
+            raise classify_http_status(
+                response.status_code, provider="ollama", endpoint=f"{self.base_url}/api/chat"
+            )
         try:
             data = response.json()
         except json.JSONDecodeError as exc:
-            raise LLMError("Ollama returned a non-JSON response") from exc
+            raise LLMResponseError(
+                "Ollama returned a non-JSON response",
+                provider="ollama",
+                endpoint=self.base_url,
+            ) from exc
         return self._parse(data)
 
     def _parse(self, data: dict[str, Any]) -> LLMResponse:
