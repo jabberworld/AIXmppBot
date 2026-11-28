@@ -110,8 +110,7 @@ def _import_usage(source: Path, database: Database) -> int:
     source_connection = sqlite3.connect(str(source))
     try:
         columns = {
-            str(row[1])
-            for row in source_connection.execute("PRAGMA table_info(usage)").fetchall()
+            str(row[1]) for row in source_connection.execute("PRAGMA table_info(usage)").fetchall()
         }
         cost_column = "cost_usd" if "cost_usd" in columns else "0 AS cost_usd"
         rows = source_connection.execute(
