@@ -271,3 +271,16 @@ rate_limit_per_minute = 30
 # event_types = ["mood", "tune"]
 # jid = "alice@example.com"
 # prompt = "React to this PEP event."
+
+# --- MCP (Phase 5, optional) ---
+# Requires the optional 'mcp' extra. Only allowlisted tools are registered.
+# [mcp]
+# enabled = true
+#
+# [[mcp.servers]]
+# id = "filesystem"
+# command = "npx"
+# args = ["-y", "@modelcontextprotocol/server-filesystem", "/data"]
+# allowed_tools = ["read_file", "list_directory"]
+# max_output_chars = 12000
+# timeout_seconds = 30

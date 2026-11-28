@@ -17,8 +17,8 @@ write operations and generated skills. Phase 4 is implemented: persistent
 scheduler (cron/interval/one-shot), presence triggers, deferred delivery,
 inbound webhooks, PubSub/PEP and a minimal advanced MUC slice (subject, invites,
 invite notifications); MUC moderation is not. Phase 5 has started with bounded
-sub-agents (`[llm.agents.*]` and `spawn_agent`); MCP and agent
-discovery/protocol are not started. Phases 6–7 are not started. Do not add a
+sub-agents (`[llm.agents.*]` and `spawn_agent`), plus an optional stdio MCP
+bridge; agent discovery/protocol are not started. Phases 6–7 are not started. Do not add a
 feature as if implemented unless it is genuinely working — stage unimplemented
 work explicitly (SPEC §62).
 
@@ -144,6 +144,11 @@ errors, so regressions should be treated as failures.
   `[llm.agents.<id>]`, run with ephemeral history and max depth 1, and return a
   fenced result. `SkillContext.allowed_skills` is enforced by
   `SkillRegistry.execute`, not only by the advertised tool list.
+- MCP (`agent/mcp/`, `skills/mcp.py`) is an optional stdio bridge: only
+  allowlisted tools are registered, results are capped/redacted/fenced, and one
+  broken server never kills the agent. MCP tools are server-mediated, so they
+  are not mapped to network/credential capabilities; enabling a server is an
+  explicit admin decision.
 - Advanced MUC surface: `/subject` and `/invite` are room-permission-gated;
   incoming invites notify bot admins instead of auto-joining, and subject
   changes are recorded in the room transcript. Moderation is staged.

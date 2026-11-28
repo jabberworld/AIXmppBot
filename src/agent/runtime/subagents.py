@@ -157,7 +157,11 @@ class SubAgentService:
         for name, definition in self.agents.items():
             if not name.replace("-", "_").replace("_", "").isalnum():
                 raise ConfigError(f"Invalid sub-agent name: {name!r}")
-            unknown = set(definition.skills) - known
+            unknown = {
+                skill
+                for skill in definition.skills
+                if skill not in known and not skill.startswith("mcp_")
+            }
             if unknown:
                 raise ConfigError(
                     f"Sub-agent {name!r} references unknown skills: {', '.join(sorted(unknown))}"

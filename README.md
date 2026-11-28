@@ -79,7 +79,9 @@ loop with tools, and persists per-user / per-room history and memory.
 
 - **Sub-agents**: `[llm.agents.<id>]` with their own model/persona/skills/budget;
   `spawn_agent` is capped at depth 1 and returns a fenced result.
-- MCP bridge and agent discovery/protocol are staged.
+- **MCP bridge** (optional `.[mcp]`): stdio MCP tools become allowlisted
+  skills with timeout, output cap, redaction and untrusted fencing.
+- Agent discovery/protocol are staged.
 
 ### Phase 4 — Proactivity
 

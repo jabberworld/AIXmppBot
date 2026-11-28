@@ -167,6 +167,7 @@ class AgentApplication:
             is_allowed=self.runtime.authorizer.is_authorized,
         )
         self.webhook_server: Any = None
+        self.mcp: Any = None
         self._wire_transport()
         self._stop = asyncio.Event()
 
@@ -293,6 +294,15 @@ class AgentApplication:
         await self.quota.initialize()
         log.info("Connecting to XMPP as %s", self.config.xmpp.effective_jid())
         await self.transport.connect()
+        if self.config.mcp.enabled:
+            from agent.mcp.bridge import McpBridge
+
+            self.mcp = McpBridge(self.config.mcp)
+            for skill in await self.mcp.start():
+                try:
+                    self.skills.register(skill)
+                except Exception:  # noqa: BLE001 - duplicate MCP tool name
+                    log.exception("Failed to register MCP skill %s", skill.name)
         await self.scheduler.start()
         await self.deferred_worker.start()
         if self.config.webhooks.enabled:
@@ -312,6 +322,8 @@ class AgentApplication:
 
     async def stop(self) -> None:
         self._stop.set()
+        if self.mcp is not None:
+            await self.mcp.aclose()
         if self.webhook_server is not None:
             await self.webhook_server.stop()
         await self.scheduler.stop()

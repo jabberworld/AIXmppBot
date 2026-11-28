@@ -121,7 +121,7 @@ runtime/       авторизация → сессии → команды → ag
 | GitHub write | 🚧 | — |
 | Generated skills | 🚧 | Phase 7 sandbox |
 | Sub-agents | ✅ | `[llm.agents.<id>]` |
-| MCP bridge | 🚧 | Phase 5 |
+| MCP bridge | ✅ | `[mcp]` |
 | Agent discovery/protocol | 🚧 | Phase 5 |
 | SQLite/Postgres для sessions/memory | 🚧 | Phase 6 |
 | Wasm sandbox | 🚧 | Phase 7 |
@@ -596,8 +596,30 @@ description = "Research assistant for deep lookups."
 
 ## MCP
 
-Статус: 🚧 (Phase 5). Планируется stdio-мост: MCP tools → skills с
-allowlist, timeout, output cap, redaction и untrusted fencing.
+Статус: ✅ (stdio; optional extra `.[mcp]`).
+
+```toml
+[mcp]
+enabled = true
+
+[[mcp.servers]]
+id = "filesystem"
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-filesystem", "/data"]
+allowed_tools = ["read_file", "list_directory"]
+max_output_chars = 12000
+timeout_seconds = 30
+```
+
+- На старте подключается stdio MCP-сервер и регистрирует только tools из
+  `allowed_tools` как `mcp_<server>_<tool>`.
+- Схема аргументов берётся у MCP tool; вызовы идут через MCP client, не через
+  shell runtime.
+- Ошибки сервера/таймауты возвращаются как tool failure; один сломанный сервер
+  не валит агента.
+- Результат ограничивается по длине, редактируется и фенсится как untrusted.
+- MCP-серверы — admin-конфиг; LLM не может их запускать или менять.
+- Пока только tools; resources/prompts и SSE/HTTP transport — staged.
 
 ## Agent discovery/protocol
 
@@ -638,8 +660,8 @@ loop, tool-round limit, reconnect, JSONL recovery, persona isolation.
 
 - **Phase 4**: завершена (scheduler, presence, deferred, webhooks, PubSub/PEP,
   advanced MUC); moderation остаётся staged.
-- **Phase 5**: sub-agents (max depth 1), MCP, agent definitions, discovery,
-  agent protocol.
+- **Phase 5**: sub-agents и MCP готовы; остаются agent definitions, discovery
+  и protocol (federation staged).
 - **Phase 6**: XEP-0198/0280, SQLite/Postgres для sessions/memory,
   distributed scheduler, systemd, health/metrics.
 - **Phase 7**: Wasm sandbox; generated skills остаются declarative до него.

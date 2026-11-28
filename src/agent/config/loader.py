@@ -139,6 +139,24 @@ def _cross_validate(config: AppConfig) -> None:
     _cross_validate_presence_triggers(config)
     _cross_validate_webhooks(config)
     _cross_validate_pubsub(config)
+    _cross_validate_mcp(config)
+
+
+def _cross_validate_mcp(config: AppConfig) -> None:
+    mcp = config.mcp
+    if not mcp.enabled:
+        return
+    if not mcp.servers:
+        raise ConfigError("mcp.enabled requires at least one [[mcp.servers]] entry")
+    seen: set[str] = set()
+    for server in mcp.servers:
+        if server.id in seen:
+            raise ConfigError(f"Duplicate MCP server id: {server.id}")
+        seen.add(server.id)
+        if not server.allowed_tools:
+            raise ConfigError(f"MCP server {server.id!r} requires an allowed_tools list")
+        if server.max_output_chars <= 0 or server.timeout_seconds <= 0:
+            raise ConfigError(f"MCP server {server.id!r} has invalid limits")
 
 
 def _cross_validate_pubsub(config: AppConfig) -> None:

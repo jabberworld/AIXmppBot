@@ -258,6 +258,29 @@ class WebhooksConfig(BaseModel):
     routes: list[WebhookRouteConfig] = Field(default_factory=list)
 
 
+class McpServerConfig(BaseModel):
+    id: str
+    command: str
+    args: list[str] = Field(default_factory=list)
+    env: dict[str, str] = Field(default_factory=dict)
+    allowed_tools: list[str] = Field(default_factory=list)
+    max_output_chars: int = 12000
+    timeout_seconds: float = 30.0
+
+    @field_validator("id", "command")
+    @classmethod
+    def _non_empty(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be empty")
+        return value
+
+
+class McpConfig(BaseModel):
+    enabled: bool = False
+    servers: list[McpServerConfig] = Field(default_factory=list)
+
+
 class PubSubSubscriptionConfig(BaseModel):
     id: str
     node: str
@@ -353,6 +376,7 @@ class AppConfig(BaseModel):
     deferred: DeferredConfig = Field(default_factory=DeferredConfig)
     webhooks: WebhooksConfig = Field(default_factory=WebhooksConfig)
     pubsub: PubSubConfig = Field(default_factory=PubSubConfig)
+    mcp: McpConfig = Field(default_factory=McpConfig)
     costs: CostConfig = Field(default_factory=CostConfig)
     personas: PersonaConfig = Field(default_factory=PersonaConfig)
     attachments: AttachmentsConfig = Field(default_factory=AttachmentsConfig)
