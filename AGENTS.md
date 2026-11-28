@@ -71,7 +71,7 @@ LLM loop, skills, memory, personas, MCP, sub-agents, scheduler.
   target is `mypy` without critical errors.
 - Minimal dependencies (SPEC §64): `slixmpp==1.10.0`, `httpx`, `pydantic`,
   `pydantic-settings`, `tomli-w`, `jinja2`, tokenizer abstraction. Optional
-  functionality via extras: `[ollama]`, `[mcp]`, `[rag]`, `[postgres]`.
+  functionality via extras: `[ollama]`, `[mcp]`, `[rag]`, `[webhooks]`.
 
 ## Documentation
 
@@ -116,8 +116,13 @@ errors, so regressions should be treated as failures.
 - Data isolation is per-JID and per-room: `data/memory/users/<jid>/` vs
   `data/memory/rooms/<room>/`. `jid_to_dirname` sanitises every path segment and
   refuses traversal; Alice can never read Bob's memory (SPEC §15, §57).
-- Sessions are JSONL, long-term memory is Markdown, and the future SQLite/Postgres
-  backends sit behind `SessionStore` / `MemoryStore` protocols (SPEC §46).
+- Sessions and long-term memory support a SQLite backend (`storage/` package,
+  `data/state/agent.db`) behind `SessionStore` / `MemoryStore`; the filesystem
+  JSONL/Markdown backend remains the default/fallback. Usage, scheduler and
+  deferred state also move into SQLite when `[storage] backend = "sqlite"`.
+  `python -m agent --migrate-storage` imports the filesystem data.
+  Personas and tiny mutable state (rooms/skills/ignored/presence) stay files.
+  MariaDB remains a future backend; no PostgreSQL support is planned.
 - The `github` skill is read-only by construction (GET only, fixed
   `api.github.com` base, token via `context.credential("github-token")`,
   responses fenced as untrusted). Never add write methods without confirmation
@@ -164,8 +169,9 @@ errors, so regressions should be treated as failures.
   disabled set in `data/state/skills.json`; `/skill info` shows declared
   capabilities and effective grants. Deleting skills is staged with generated
   skills (built-in/config definitions would return on restart).
-- Token quotas live in `data/state/usage.db` (stdlib SQLite, WAL) behind
-  `agent/quotas/`. `QuotaManager` checks the estimated cost before each LLM call
+- Token quotas live in `data/state/usage.db` for the filesystem backend and in
+  the same `agent.db` when `[storage] backend = "sqlite"` (stdlib SQLite, WAL)
+  behind `agent/quotas/`. `QuotaManager` checks the estimated cost before each LLM call
   and records actual usage afterwards; compaction usage is recorded globally.
   Per-user keys are the bare JID in DMs, the real bare JID in MUC, and the
   synthetic ``room@conference/nick`` for anonymous occupants. Optional

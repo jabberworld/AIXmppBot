@@ -22,20 +22,21 @@
 7. [Команды и права](#команды-и-права)
 8. [Personas](#personas)
 9. [Сессии и память](#сессии-и-память)
-10. [LLM, tiers и провайдеры](#llm-tiers-и-провайдеры)
-11. [Skills](#skills)
-12. [Безопасность](#безопасность)
-13. [Квоты и стоимость](#квоты-и-стоимость)
-14. [Планировщик и presence](#планировщик-и-presence)
-15. [Отложенные задачи](#отложенные-задачи)
-16. [Webhooks](#webhooks)
-17. [PubSub/PEP](#pubsubpep)
-18. [Advanced MUC](#advanced-muc)
-19. [Справочник параметров](#справочник-параметров)
-20. [Диагностика ошибок](#диагностика-ошибок)
-21. [Эксплуатация](#эксплуатация)
-22. [Тесты](#тесты)
-23. [Дорожная карта](#дорожная-карта)
+10. [Хранение данных и миграция](#хранение-данных-и-миграция)
+11. [LLM, tiers и провайдеры](#llm-tiers-и-провайдеры)
+12. [Skills](#skills)
+13. [Безопасность](#безопасность)
+14. [Квоты и стоимость](#квоты-и-стоимость)
+15. [Планировщик и presence](#планировщик-и-presence)
+16. [Отложенные задачи](#отложенные-задачи)
+17. [Webhooks](#webhooks)
+18. [PubSub/PEP](#pubsubpep)
+19. [Advanced MUC](#advanced-muc)
+20. [Справочник параметров](#справочник-параметров)
+21. [Диагностика ошибок](#диагностика-ошибок)
+22. [Эксплуатация](#эксплуатация)
+23. [Тесты](#тесты)
+24. [Дорожная карта](#дорожная-карта)
 
 ## Быстрый старт
 
@@ -63,8 +64,7 @@ password = "${XMPP_PASSWORD}"
 api_key = "${LLM_API_KEY}"
 ```
 
-Опциональные extras: `.[ollama]`, `.[mcp]`, `.[rag]`, `.[postgres]`,
-`.[webhooks]`.
+Опциональные extras: `.[ollama]`, `.[mcp]`, `.[rag]`, `.[webhooks]`.
 
 ## Конфигурация: основы
 
@@ -126,7 +126,7 @@ runtime/       авторизация → сессии → команды → ag
    ├─ security/  allowlist, capabilities, confirmations, SSRF, injection
    ├─ llm/       router + OpenAI/Anthropic/Ollama
    ├─ skills/    registry + JSON Schema + built-ins + REST
-   ├─ memory/    JSONL sessions, Markdown memory, compaction
+   ├─ memory/    sessions, structured memory, compaction
    ├─ quotas/    SQLite usage ledger, лимиты, стоимость
    └─ scheduler/ cron/interval/one-shot + persisted state
 ```
@@ -147,8 +147,11 @@ runtime/       авторизация → сессии → команды → ag
 | Авторизация JID/домен/комната | ✅ | `[security]`, `[[rooms]]` |
 | Команды до LLM | ✅ | — |
 | Personas (DM и комнаты) | ✅ | `[personas]`, `data/personas` |
-| Сессии JSONL + компакция | ✅ | `[llm]` бюджеты |
-| Память (user/room) | ✅ | `data/memory` |
+| Sessions + компакция | ✅ | `[storage]`, `[llm]` бюджеты |
+| Structured memory | ✅ | `[storage]`, `[memory]` |
+| SQLite storage + migration | ✅ | `[storage]` |
+| MariaDB backend | 🚧 | future |
+| Memory FTS/embeddings | 🚧 | future |
 | OpenAI/Anthropic/Ollama | ✅ | `[llm]` |
 | Tiers / vision | ✅ | `[llm.tiers]` |
 | web_search, url_fetch | ✅ | `[skills.web_search]` |
@@ -171,7 +174,6 @@ runtime/       авторизация → сессии → команды → ag
 | Sub-agents | ✅ | `[llm.agents.<id>]` |
 | MCP bridge | ✅ | `[mcp]` |
 | Agent discovery/protocol | 🧪 | namespace/scaffolding only |
-| SQLite/Postgres для sessions/memory | 🚧 | Phase 6 |
 | Wasm sandbox | 🚧 | Phase 7 |
 
 ## XMPP-транспорт
@@ -326,18 +328,80 @@ default_persona = "general-assistant"
 
 ## Сессии и память
 
-- Сессии: JSONL в `data/memory/.../history.jsonl`, один scope на JID/комнату.
+- Сессии привязаны к scope (`users/<jid>` или `rooms/<room>`) и сохраняются
+  через выбранный backend: JSONL (`filesystem`) или `session_events` в SQLite.
 - Контекст ограничивается токенным бюджетом; старые события сворачиваются в
   summary (`Compactor`).
 - Tool-call/tool-result пары сохраняются, чтобы модель видела историю
   инструментов.
 - В MUC user-сообщения в контексте помечаются автором `[sender]`.
-- Долговременная память — Markdown:
-  - DM: `data/memory/users/<jid>/memory.md`;
-  - комната: `data/memory/rooms/<room>/memory.md`.
-- Skills `memory_store`/`memory_recall` работают с текущим scope; в комнате это
-  общая память комнаты, личная DM-память в комнату не попадает.
+- Долговременная память — структурированные записи (`memory_entries`):
+  `content`, `category`, `source`, `created_at`, `updated_at`, `pinned`.
+- В system prompt попадают только `pinned + последние prompt_entries` записей,
+  а не весь объём памяти.
+- `memory_store` добавляет запись в текущий scope; `memory_recall` возвращает
+  recent/search с лимитом. В комнате это общая память комнаты, личная DM-память
+  в комнату не попадает.
+- Markdown (`memory.md`) — экспорт для человека, а не источник истины в SQLite.
 - Секреты в память не сохраняются (эвристики + redaction).
+
+## Хранение данных и миграция
+
+```toml
+[storage]
+backend = "sqlite"          # filesystem | sqlite
+data_dir = "data"
+database = "state/agent.db"  # относительно data_dir
+
+[memory]
+prompt_entries = 50
+recall_limit = 200
+```
+
+`filesystem` остаётся fallback для обратной совместимости. `sqlite` — рекомендуемый
+режим для новых установок.
+
+### Что где хранится
+
+| Хранилище | Данные |
+| --- | --- |
+| `data/state/agent.db` | `session_events`, `memory_entries`, `usage`, `scheduler_tasks`, `deferred_tasks`, `schema_migrations` |
+| `data/personas/`, user/room personas | файлы (persona.toml + Markdown) |
+| `data/state/rooms.json` | runtime-комнаты |
+| `data/state/skills.json` | выключенные skills |
+| `data/state/ignored.json` | ignore-list |
+| `data/state/presence.json` | последнее presence |
+| `logs/agent.log`, `.1` | лог текущей/предыдущей сессии |
+
+`rooms/skills/ignored/presence` остаются JSON: они маленькие и конфигоподобные.
+Сессии, память, usage, scheduler и deferred переносятся в SQLite.
+
+### Миграция
+
+```bash
+# остановите бота
+python -m agent --migrate-storage
+```
+
+- создаёт backup каталога `data/` рядом с исходным;
+- импортирует JSONL-сессии, `memory.md`, `usage.db`, `scheduler.json`,
+  `deferred.json`;
+- идемпотентен: повторный запуск не дублирует записи;
+- исходные файлы не удаляет;
+- после проверки выставьте `[storage] backend = "sqlite"`.
+
+Старый `usage.db` остаётся для filesystem-режима; в SQLite-режиме usage живёт в
+`agent.db`.
+
+### MariaDB на будущее
+
+- SQL-схема использует TEXT UUID, ISO-время и TEXT JSON без SQLite-only
+  `AUTOINCREMENT`;
+- версии схемы — в `schema_migrations`;
+- репозитории за Protocols (`SessionStore`, `MemoryStore`, state stores);
+- поиск памяти будет за интерфейсом (SQLite FTS/LIKE сегодня, MariaDB FULLTEXT
+  позже);
+- PostgreSQL не планируется.
 
 ## LLM, tiers и провайдеры
 
@@ -641,7 +705,8 @@ input_per_million = 0.15
 output_per_million = 0.60
 ```
 
-- Учёт в `data/state/usage.db` (SQLite, WAL), UTC-день.
+- Учёт в `data/state/agent.db` при `backend="sqlite"` или `data/state/usage.db`
+  для filesystem-режима (SQLite, WAL), UTC-день.
 - Scope: `global`, `user:<jid>`, `room:<jid>`.
 - Per-user: bare JID в DM/неанонимном MUC, synthetic `room/nick` для анонимных.
 - Проверка до LLM-вызова (контекст + max output), запись фактического usage после.
@@ -926,7 +991,8 @@ description.
 | `per_user_daily_tokens` | `20000` | Личный дневной лимит |
 | `on_exceed` | `"reject"` | `reject` или `fallback_light` |
 
-Учёт в `data/state/usage.db`; `fallback_light` использует tier `light` и
+Учёт в `data/state/agent.db` (SQLite backend) или `data/state/usage.db`
+(filesystem backend); `fallback_light` использует tier `light` и
 отклоняет запрос, если tier не задан.
 
 ### `[costs]`
@@ -1027,10 +1093,18 @@ description.
 
 ### `[storage]`
 
-| Параметр | Default | Что делает | Статус |
-| --- | --- | --- | --- |
-| `backend` | `"filesystem"` | Backend хранения | 🚧 `postgres` не реализован |
-| `data_dir` | `"data"` | Корень runtime-данных | ✅ |
+| Параметр | Default | Что делает |
+| --- | --- | --- |
+| `backend` | `"filesystem"` | `filesystem` или `sqlite` |
+| `data_dir` | `"data"` | Корень runtime-данных |
+| `database` | `"state/agent.db"` | Путь SQLite-БД относительно `data_dir` |
+
+### `[memory]`
+
+| Параметр | Default | Что делает |
+| --- | --- | --- |
+| `prompt_entries` | `50` | Сколько последних/pinned записей попадает в system prompt |
+| `recall_limit` | `200` | Лимит по умолчанию для `memory_recall` |
 
 ### `[logging]`
 
@@ -1110,10 +1184,11 @@ description.
 | --- | --- |
 | `data/state/rooms.json` | runtime-комнаты |
 | `data/state/skills.json` | выключенные skills |
-| `data/state/usage.db` | токены/стоимость |
-| `data/state/scheduler.json` | next/last run |
+| `data/state/agent.db` | sessions, memory, usage, scheduler и deferred при `backend="sqlite"` |
+| `data/state/usage.db` | токены/стоимость только для filesystem-режима |
+| `data/state/scheduler.json` | next/last run только для filesystem-режима |
 | `data/state/presence.json` | последнее presence |
-| `data/state/deferred.json` | очередь отложенной доставки |
+| `data/state/deferred.json` | очередь отложенной доставки только для filesystem-режима |
 | `data/state/ignored.json` | ignore-list |
 | `logs/agent.log`, `.1` | текущая/предыдущая сессия лога |
 
@@ -1127,7 +1202,6 @@ description.
 - `persona.defaults.max_tokens_per_message`;
 - `skills.url_fetch` (таблица; ограничения задавайте через
   `[skills.capabilities.url_fetch]`);
-- `storage.backend = "postgres"`;
 - `[llm.agents.<id>].description`.
 
 ## Диагностика ошибок
@@ -1180,10 +1254,11 @@ State-файлы:
 | --- | --- |
 | `data/state/rooms.json` | runtime-комнаты |
 | `data/state/skills.json` | выключенные skills |
-| `data/state/usage.db` | токены/стоимость |
-| `data/state/scheduler.json` | next/last run задач |
+| `data/state/agent.db` | sessions, memory, usage, scheduler и deferred при `backend="sqlite"` |
+| `data/state/usage.db` | токены/стоимость только для filesystem-режима |
+| `data/state/scheduler.json` | next/last run задач только для filesystem-режима |
 | `data/state/presence.json` | последнее presence |
-| `data/state/deferred.json` | очередь отложенной доставки |
+| `data/state/deferred.json` | очередь отложенной доставки только для filesystem-режима |
 | `data/state/ignored.json` | ignore-list |
 
 Логи: plain или JSON (`[logging]`), секреты редактируются. По умолчанию бот
@@ -1216,8 +1291,8 @@ loop, tool-round limit, reconnect, JSONL recovery, persona isolation.
   advanced MUC); moderation остаётся staged.
 - **Phase 5**: sub-agents, MCP и namespace/discovery scaffolding готовы;
   federation/remote execute остаются staged.
-- **Phase 6**: XEP-0198/0280, SQLite/Postgres для sessions/memory,
-  distributed scheduler, systemd, health/metrics.
+- **Phase 6**: XEP-0198/0280, MariaDB backend (optional future), distributed
+  scheduler, systemd, health/metrics.
 - **Phase 7**: Wasm sandbox; generated skills остаются declarative до него.
 
 ## Как обновлять этот документ

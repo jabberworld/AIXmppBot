@@ -106,6 +106,11 @@ enabled = false
 # input_per_million = 0.15
 # output_per_million = 0.60
 
+[memory]
+# Entries injected into the system prompt / returned by memory_recall.
+prompt_entries = 50
+recall_limit = 200
+
 [personas]
 allow_user_personas = true
 max_user_personas = 5
@@ -183,8 +188,11 @@ default_owner = ""
 # default = 20
 
 [storage]
-backend = "filesystem"
+# Recommended for new deployments. Run `python -m agent --migrate-storage`
+# before switching an existing filesystem installation.
+backend = "sqlite"
 data_dir = "data"
+database = "state/agent.db"   # relative to data_dir
 
 [logging]
 level = "INFO"

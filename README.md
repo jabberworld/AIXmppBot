@@ -154,7 +154,7 @@ python3.13 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 ```
 
-Optional extras: `.[ollama]`, `.[mcp]`, `.[rag]`, `.[postgres]`.
+Optional extras: `.[ollama]`, `.[mcp]`, `.[rag]`, `.[webhooks]`.
 
 ## Configuration
 
@@ -222,6 +222,10 @@ python -m agent --config config/agent.toml
 
 Logs go to `logs/agent.log`; the previous session is kept as
 `logs/agent.log.1` (set `[logging].file = ""` to disable file logging).
+
+Storage defaults to `filesystem` for backward compatibility. For new
+deployments set `[storage] backend = "sqlite"` and run
+`python -m agent --migrate-storage` once before switching an existing install.
 
 The agent prints a startup summary (never secrets) and connects. On disconnect,
 Slixmpp reconnects with exponential backoff and the agent rejoins configured
