@@ -1,0 +1,142 @@
+"""Dynamic scheduled-task service and tool."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from agent.config.models import AgentConfig
+from agent.memory.store import DataLayout
+from agent.runtime.scheduling import MAX_TASKS_PER_SCOPE, ScheduleService
+from agent.scheduler.scheduler import Scheduler
+from agent.security.room_permissions import RoomAction
+from agent.skills.base import SkillContext
+from agent.skills.schedule import ScheduleTaskSkill
+from agent.storage.tasks import FilesystemTaskDefinitionStore
+from tests.conftest import make_config
+
+
+class Runner:
+    async def __call__(self, task: object) -> None:
+        return None
+
+
+def _service(tmp_path: Path, *, now: datetime, timezone: str = "Europe/Moscow"):
+    config = make_config(agent=AgentConfig(name="Test Agent", timezone=timezone))
+    layout = DataLayout(tmp_path / "data")
+    store = FilesystemTaskDefinitionStore(tmp_path / "state" / "tasks.json")
+    scheduler = Scheduler(
+        [],
+        tmp_path / "state" / "scheduler.json",
+        Runner(),
+        clock=lambda: now,
+        default_timezone=ZoneInfo(timezone),
+    )
+    service = ScheduleService(
+        config,
+        scheduler,
+        store,
+        layout,
+        timezone=ZoneInfo(timezone),
+        clock=lambda: now,
+    )
+    return service, scheduler, store
+
+
+async def test_naive_at_uses_task_timezone(tmp_path: Path) -> None:
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    service, scheduler, store = _service(tmp_path, now=now)
+    stored, error = service.create(
+        jid="alice@example.com",
+        room_jid=None,
+        prompt="wake up",
+        at="2026-12-01T09:00:00",
+    )
+    assert error == ""
+    assert stored is not None
+    assert stored.task.run_at == "2026-12-01T06:00:00+00:00"
+    assert stored.task.timezone == "Europe/Moscow"
+    assert [task.id for task in scheduler.list_tasks()] == [stored.task.id]
+    assert [item.task.id for item in store.load()] == [stored.task.id]
+
+
+async def test_create_delay_and_delete(tmp_path: Path) -> None:
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    service, scheduler, store = _service(tmp_path, now=now)
+    stored, error = service.create(
+        jid="alice@example.com",
+        room_jid=None,
+        prompt="remind me",
+        delay_seconds=60,
+    )
+    assert error == "" and stored is not None
+    assert stored.task.run_at == "2026-01-01T12:01:00+00:00"
+    assert service.delete(jid="alice@example.com", room_jid=None, task_id=stored.task.id)
+    assert scheduler.list_tasks() == []
+    assert store.load() == []
+    assert not service.delete(jid="alice@example.com", room_jid=None, task_id=stored.task.id)
+
+
+async def test_room_tasks_are_scoped_to_room(tmp_path: Path) -> None:
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    service, _, _ = _service(tmp_path, now=now)
+    stored, error = service.create(
+        jid="alice@example.com",
+        room_jid="room@conference.example.com",
+        prompt="room reminder",
+        interval_seconds=120,
+    )
+    assert error == "" and stored is not None
+    assert stored.owner_scope.startswith("rooms/")
+    assert service.list(jid="alice@example.com", room_jid="room@conference.example.com")
+    assert service.list(jid="alice@example.com", room_jid=None) == []
+
+
+async def test_validation_and_limits(tmp_path: Path) -> None:
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    service, _, _ = _service(tmp_path, now=now)
+    _, error = service.create(
+        jid="alice@example.com", room_jid=None, prompt="x", interval_seconds=30
+    )
+    assert "at least 60" in error
+    _, error = service.create(
+        jid="alice@example.com",
+        room_jid=None,
+        prompt="x",
+        at="2025-01-01T00:00:00+00:00",
+    )
+    assert "past" in error
+    for index in range(MAX_TASKS_PER_SCOPE):
+        _, error = service.create(
+            jid="alice@example.com",
+            room_jid=None,
+            prompt=f"task {index}",
+            interval_seconds=60,
+        )
+        assert error == ""
+    _, error = service.create(
+        jid="alice@example.com", room_jid=None, prompt="too many", interval_seconds=60
+    )
+    assert "limit" in error
+
+
+async def test_schedule_skill_requires_room_permission(tmp_path: Path) -> None:
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    service, _, _ = _service(tmp_path, now=now)
+    skill = ScheduleTaskSkill(service)
+    denied = await skill.execute(
+        {"action": "list"},
+        SkillContext(jid="alice@example.com", room_jid="room@conference.example.com"),
+    )
+    assert not denied.ok
+    allowed = await skill.execute(
+        {"action": "create", "prompt": "hello", "delay_seconds": 60},
+        SkillContext(
+            jid="alice@example.com",
+            room_jid="room@conference.example.com",
+            room_actions=frozenset({RoomAction.SCHEDULE_TASKS}),
+        ),
+    )
+    assert allowed.ok
+    assert "task_id" in allowed.data

@@ -575,3 +575,28 @@ async def test_room_owner_ignores_nick_via_command(tmp_path) -> None:
         nick="Alice",
     )
     assert reply == "hi there"
+
+
+def test_schedule_task_hidden_without_room_permission(tmp_path) -> None:
+    from agent.security.room_permissions import RoomAction
+
+    config = make_config()
+    layout = DataLayout(tmp_path / "data")
+    runtime = AgentRuntime(
+        config,
+        FakeRouter(FakeLLMClient()),  # type: ignore[arg-type]
+        SkillRegistry(),
+        FilesystemSessionStore(layout.memory_dir),
+        layout,
+        redactor=Redactor(),
+    )
+    room = RoomConfig(jid="room@conference.example.com")
+    assert "schedule_task" not in runtime._allowed_skills(  # noqa: SLF001
+        room, {"schedule_task"}
+    )
+    allowed = runtime._allowed_skills(  # noqa: SLF001
+        room,
+        {"schedule_task"},
+        room_actions=frozenset({RoomAction.SCHEDULE_TASKS}),
+    )
+    assert allowed == {"schedule_task"}

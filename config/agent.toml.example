@@ -65,6 +65,9 @@ name = "AI Agent"
 max_tool_rounds = 10
 # UI language for command replies: "en" or "ru" (catalogs in src/agent/i18n/locales).
 language = "en"
+# IANA timezone for the prompt clock and scheduler cron/at values.
+# Empty means the server's local timezone; "UTC" is the safe explicit default.
+timezone = "UTC"
 
 [llm]
 provider = "openai"
@@ -228,14 +231,20 @@ history_token_budget = 80000
 # ignore_nicks = ["owner", "admin"]
 # set_subject = ["owner", "admin"]
 # invite = ["owner", "admin"]
+# schedule_tasks = ["owner", "admin"]   # also allows /tasks and schedule_task
 
 # --- Scheduled tasks (Phase 4) ---
+# Chat users can also create tasks at runtime via the `schedule_task` tool and
+# `/tasks`; room use requires the `schedule_tasks` permission below.
 # Targets must be authorized JIDs or rooms defined above. Exactly one of
 # schedule (cron), interval_seconds or run_at is required.
+# `timezone` is optional per task (IANA name); empty uses [agent].timezone.
+# Cron/naive run_at values are interpreted in that timezone.
 #
 # [[tasks]]
 # id = "morning_news"
 # schedule = "0 9 * * *"
+# timezone = "Europe/Berlin"
 # jid = "alice@example.com"
 # prompt = "Make a short summary of the latest news."
 #

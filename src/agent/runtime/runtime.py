@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import UTC, tzinfo
 
 from agent.config.models import AppConfig, RoomConfig
 from agent.errors import AgentError, LLMError
@@ -43,6 +44,7 @@ from agent.security.injection import wrap_untrusted
 from agent.security.room_permissions import RoomAction, RoomPermissionPolicy
 from agent.skills.base import SkillContext
 from agent.skills.registry import SkillRegistry
+from agent.timeutil import format_current_time
 
 log = logging.getLogger(__name__)
 
@@ -79,6 +81,7 @@ class AgentRuntime:
         quota: QuotaManager | None = None,
         skill_state: SkillStateStore | None = None,
         memory_store: MemoryStore | None = None,
+        timezone: tzinfo | None = None,
     ) -> None:
         self.config = config
         self.router = router
@@ -94,6 +97,8 @@ class AgentRuntime:
 
         self.estimator = TokenEstimator(config.llm.model)
         self.memory = memory_store or FilesystemMemoryStore(layout.memory_dir)
+        self.timezone = timezone or UTC
+        self.scheduling: object | None = None
         self.authorizer = Authorizer(config.security, ignore_store=ignore_store)
         self.commands = CommandHandler(config, translator=self.translator)
 
@@ -168,6 +173,7 @@ class AgentRuntime:
             credential_store=self.credentials,
             personas=self.personas,
             subagents=self.subagents,
+            scheduling=getattr(self, "scheduling", None),
             agent_depth=agent_depth,
             allowed_skills=allowed_skills,
             data=data,
@@ -452,6 +458,7 @@ class AgentRuntime:
             persona_text=persona_text,
             long_term_memory=long_term_memory,
             extra_instructions=extra_instructions,
+            current_time=format_current_time(tz=self.timezone),
         )
         context = session.build_context()
         if images:
@@ -690,11 +697,16 @@ class AgentRuntime:
         if persona_skills is not None:
             merged = set(persona_skills) | self._ALWAYS_ALLOWED_SKILLS
             allowed = merged if allowed is None else allowed & merged
+        gated: set[str] = set()
         if room is not None and RoomAction.MANAGE_PERSONA not in room_actions:
-            # Do not advertise a tool the sender's room role may not use.
+            gated |= self._ALWAYS_ALLOWED_SKILLS
+        if room is not None and RoomAction.SCHEDULE_TASKS not in room_actions:
+            gated.add("schedule_task")
+        if gated:
+            # Do not advertise tools the sender's room role may not use.
             if allowed is None:
                 allowed = {registration.name for registration in self.skills.all()}
-            allowed = allowed - self._ALWAYS_ALLOWED_SKILLS
+            allowed = allowed - gated
         return allowed
 
     def _record_usage(self, scope: str, outcome: LoopOutcome) -> None:
@@ -754,6 +766,7 @@ class AgentRuntime:
             ignore_store=self.ignore_store,
             room_permissions=room_permissions,
             quota=quota_snapshot,
+            scheduling=getattr(self, "scheduling", None),
         )
         result = self.commands.dispatch(text, context)
         if result is None or not result.handled:

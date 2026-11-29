@@ -14,7 +14,8 @@ read-only REST skill engine (JIRA/Front are configuration examples, not
 hardcoded integrations).
 Still missing from Phase 3 (do not claim or scaffold them as working): GitHub
 write operations and generated skills. Phase 4 is implemented: persistent
-scheduler (cron/interval/one-shot), presence triggers, deferred delivery,
+scheduler (cron/interval/one-shot, timezone-aware, plus user-created tasks via
+the `schedule_task` tool and `/tasks`), presence triggers, deferred delivery,
 inbound webhooks, PubSub/PEP and a minimal advanced MUC slice (subject, invites,
 invite notifications); MUC moderation is not. Phase 5 has started with bounded
 sub-agents (`[llm.agents.*]` and `spawn_agent`), plus an optional stdio MCP
@@ -133,7 +134,13 @@ errors, so regressions should be treated as failures.
   shell, no arbitrary URLs. JIRA/Front are example definitions, not separate
   code paths. Write methods must stay staged until confirmations are wired.
 - The scheduler (`agent/scheduler/`) runs config `[[tasks]]` with cron
-  expressions, fixed intervals or one-shot timestamps. `next_run`/`last_run`
+  expressions, fixed intervals or one-shot timestamps. `[agent].timezone`
+  (IANA, empty = server) and per-task `timezone` govern cron/naive `run_at`;
+  the same zone is shown to the model in the system prompt. Dynamic chat-created
+  tasks live in `scheduled_task_defs` (SQLite) or `data/state/dynamic_tasks.json`,
+  are scoped to the owner JID or room, limited to 20 per scope, and are managed
+  by `ScheduleService` / the `schedule_task` skill; room use requires the
+  `schedule_tasks` room action (default owner+admin). `next_run`/`last_run`
   persist in `data/state/scheduler.json`; a missed run is executed once on the
   next tick. Targets must be authorized JIDs or configured rooms; scheduled
   turns go through the normal loop, quota and persistence paths and never

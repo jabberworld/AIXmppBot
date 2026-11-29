@@ -84,6 +84,8 @@ class SkillContext:
     room_actions: frozenset[RoomAction] = field(default_factory=frozenset)
     #: Sub-agent service, injected only for the ``spawn_agent`` skill.
     subagents: Any | None = None
+    #: Scheduling service, injected only for the ``schedule_task`` skill.
+    scheduling: Any | None = None
     #: 0 for the main agent, 1 inside a sub-agent (max depth is 1).
     agent_depth: int = 0
     #: Skills the current agent may execute. ``None`` means all enabled skills.

@@ -31,6 +31,7 @@ from agent.runtime.presence_triggers import PresenceStateStore, PresenceTriggerM
 from agent.runtime.pubsub_triggers import PubSubTriggerManager
 from agent.runtime.rooms import RoomStore
 from agent.runtime.runtime import AgentRuntime
+from agent.runtime.scheduling import ScheduleService
 from agent.runtime.skills_state import SkillStateStore
 from agent.scheduler.scheduler import Scheduler
 from agent.search import build_search_provider
@@ -44,6 +45,8 @@ from agent.skills.base import Skill
 from agent.skills.registry import ConfirmationPolicy, SkillRegistry
 from agent.storage.factory import build_storage
 from agent.storage.state import SchedulerStateStore
+from agent.storage.tasks import FilesystemTaskDefinitionStore, SQLiteTaskDefinitionStore
+from agent.timeutil import resolve_timezone
 from agent.xmpp.base import BaseTransport
 from agent.xmpp.events import (
     MessageEvent,
@@ -73,6 +76,7 @@ class AgentApplication:
         self._register_secrets()
 
         layout = DataLayout(_resolve_data_dir(config, data_dir))
+        self.timezone = resolve_timezone(config.agent.timezone)
         self.storage = build_storage(config, layout)
         store = self.storage.sessions
         router = LLMRouter(config.llm)
@@ -146,6 +150,7 @@ class AgentApplication:
             quota=self.quota,
             skill_state=self.skill_state,
             memory_store=self.storage.memory,
+            timezone=self.timezone,
         )
         scheduler_state: SchedulerStateStore | Path
         if self.storage.database is not None:
@@ -162,7 +167,41 @@ class AgentApplication:
             config.tasks,
             scheduler_state,
             self._run_scheduled_task,
+            default_timezone=self.timezone,
         )
+        self.task_store = (
+            SQLiteTaskDefinitionStore(self.storage.database)
+            if self.storage.database is not None
+            else FilesystemTaskDefinitionStore(layout.state_dir / "dynamic_tasks.json")
+        )
+        for stored in self.task_store.load():
+            task = stored.task
+            if task.room_jid and self.transport.room_for(task.room_jid) is None:
+                log.warning("Skipping scheduled task %s: unknown room %s", task.id, task.room_jid)
+                continue
+            if task.jid and not self.runtime.authorizer.is_authorized(task.jid):
+                log.warning("Skipping scheduled task %s: unauthorized JID %s", task.id, task.jid)
+                continue
+            try:
+                self.scheduler.add_task(task)
+            except ValueError:
+                log.exception("Skipping invalid scheduled task %s", task.id)
+        self.scheduling = ScheduleService(
+            config,
+            self.scheduler,
+            self.task_store,
+            layout,
+            timezone=self.timezone,
+        )
+        self.runtime.scheduling = self.scheduling
+        from agent.skills.schedule import ScheduleTaskSkill
+
+        self.skills.register(
+            ScheduleTaskSkill(self.scheduling),
+            grants=[CapabilityGrant.parse("schedule")],
+        )
+        if "schedule_task" in self.skill_state.disabled:
+            self.skills.set_enabled("schedule_task", False)
         self.presence = PresenceTriggerManager(
             list(config.presence_triggers),
             PresenceStateStore(layout.state_dir / "presence.json").load(),

@@ -164,6 +164,7 @@ runtime/       авторизация → сессии → команды → ag
 | Квоты токенов | ✅ | `[quotas]` |
 | Учёт стоимости | ✅ | `[costs]` |
 | Scheduler | ✅ | `[[tasks]]` |
+| Dynamic tasks (`schedule_task`) | ✅ | `/tasks`, `/task delete` |
 | Presence triggers | ✅ | `[[presence_triggers]]` |
 | Deferred tasks | ✅ | `[deferred]` |
 | Webhooks | ✅ | `[webhooks]` |
@@ -365,7 +366,7 @@ recall_limit = 200
 
 | Хранилище | Данные |
 | --- | --- |
-| `data/state/agent.db` | `session_events`, `memory_entries`, `usage`, `scheduler_tasks`, `deferred_tasks`, `schema_migrations` |
+| `data/state/agent.db` | `session_events`, `memory_entries`, `usage`, `scheduler_tasks`, `scheduled_task_defs`, `deferred_tasks`, `schema_migrations` |
 | `data/personas/`, user/room personas | файлы (persona.toml + Markdown) |
 | `data/state/rooms.json` | runtime-комнаты |
 | `data/state/skills.json` | выключенные skills |
@@ -750,10 +751,32 @@ prompt = "Напомни про релиз."
 - Ровно один из `schedule`, `interval_seconds`, `run_at`.
 - Цель — авторизованный JID или настроенная комната.
 - `next_run`/`last_run` в `data/state/scheduler.json`; пропущенный запуск
-  выполняется один раз после рестарта.
+  выполняется один раз после рестарта. При `[storage] backend = "sqlite"` —
+  в `agent.db`.
 - Scheduled-запуск идёт через обычный runtime (сессии, память, квоты,
   персист) и не исполняет действия, требующие confirmation.
 - Cron: `*`, списки, диапазоны, шаги; `0`/`7` = воскресенье.
+- `[agent].timezone` задаёт IANA-зону для prompt и cron/naive `run_at`;
+  `[[tasks]].timezone` переопределяет её для конкретной задачи.
+
+#### Задачи из чата (`schedule_task`)
+
+Модель может создавать, перечислять и удалять задачи через tool
+`schedule_task`; вручную доступны `/tasks` и `/task delete <id>`.
+
+- Аргументы: `action`, `prompt`, `at` (ISO 8601), `delay_seconds`, `schedule`
+  (cron), `interval_seconds`, `timezone`, `task_id`.
+- Ровно один из `at` / `delay_seconds` / `schedule` / `interval_seconds`.
+- Лимиты: 20 задач на scope, `interval_seconds >= 60`, prompt <= 1000 символов.
+- Recurring-задачи создаются сразу, без confirmation; одноразовые — тоже.
+- Задача доставляется только в текущий DM (владелец — JID) или текущую
+  комнату; произвольную цель указать нельзя.
+- В комнате создание/просмотр/удаление требует `schedule_tasks`; по умолчанию
+  это owner и MUC admin, ботадмины всегда. `member` можно разрешить через
+  `[rooms.permissions]`.
+- Определения задач хранятся в SQLite (`scheduled_task_defs`) или
+  `data/state/dynamic_tasks.json` для filesystem-backend; состояние запусков —
+  в scheduler-хранилище.
 
 ### Presence triggers
 
@@ -1142,13 +1165,15 @@ description.
 | `permissions` | `{}` | Per-room role overrides |
 
 `[rooms.permissions]`: `reset_session`, `clear_memory`, `manage_persona`,
-`change_mode`, `ignore_nicks`, `set_subject`, `invite`. Значения — роли
-`owner`, `admin`, `member`; по умолчанию только `owner`; ботадмины всегда.
+`change_mode`, `ignore_nicks`, `set_subject`, `invite`, `schedule_tasks`.
+Значения — роли `owner`, `admin`, `member`; по умолчанию только `owner`
+(кроме `schedule_tasks` — owner + admin); ботадмины всегда.
 
 ### `[[tasks]]`, `[[presence_triggers]]`
 
 `[[tasks]]`: `id`, `prompt`, `jid` или `room_jid`, ровно один из `schedule`
-(cron), `interval_seconds`, `run_at`, плюс `enabled`.
+(cron), `interval_seconds`, `run_at`, плюс `enabled` и необязательный
+`timezone`.
 
 `[[presence_triggers]]`: `id`, `jid`, `event` (`online`/`offline`), `prompt`,
 `enabled`.
@@ -1195,9 +1220,10 @@ description.
 | --- | --- |
 | `data/state/rooms.json` | runtime-комнаты |
 | `data/state/skills.json` | выключенные skills |
-| `data/state/agent.db` | sessions, memory, usage, scheduler и deferred при `backend="sqlite"` |
+| `data/state/agent.db` | sessions, memory, usage, scheduler, dynamic tasks и deferred при `backend="sqlite"` |
 | `data/state/usage.db` | токены/стоимость только для filesystem-режима |
 | `data/state/scheduler.json` | next/last run только для filesystem-режима |
+| `data/state/dynamic_tasks.json` | задачи из чата только для filesystem-режима |
 | `data/state/presence.json` | последнее presence |
 | `data/state/deferred.json` | очередь отложенной доставки только для filesystem-режима |
 | `data/state/ignored.json` | ignore-list |
@@ -1265,7 +1291,7 @@ State-файлы:
 | --- | --- |
 | `data/state/rooms.json` | runtime-комнаты |
 | `data/state/skills.json` | выключенные skills |
-| `data/state/agent.db` | sessions, memory, usage, scheduler и deferred при `backend="sqlite"` |
+| `data/state/agent.db` | sessions, memory, usage, scheduler, dynamic tasks и deferred при `backend="sqlite"` |
 | `data/state/usage.db` | токены/стоимость только для filesystem-режима |
 | `data/state/scheduler.json` | next/last run задач только для filesystem-режима |
 | `data/state/presence.json` | последнее presence |

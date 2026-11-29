@@ -32,6 +32,7 @@ def build_system_message(
     persona_text: str = "",
     long_term_memory: str = "",
     extra_instructions: str = "",
+    current_time: str = "",
 ) -> ChatMessage:
     """Compose the system message for a turn."""
     parts = [_BASE_POLICY.format(name=display_name or config.agent.name)]
@@ -51,6 +52,8 @@ def build_system_message(
             "do not repeat them unprompted.\n"
             f"{long_term_memory}"
         )
+    if current_time:
+        parts.append(f"# Current time\n{current_time}")
     if room is not None:
         parts.append(_room_instructions(room))
     if extra_instructions:

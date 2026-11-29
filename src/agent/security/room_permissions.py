@@ -29,10 +29,16 @@ class RoomAction(StrEnum):
     IGNORE_NICKS = "ignore_nicks"
     SET_SUBJECT = "set_subject"
     INVITE = "invite"
+    SCHEDULE_TASKS = "schedule_tasks"
 
 
 ROOM_ROLES = frozenset({"owner", "admin", "member", "none"})
 _DEFAULT_ROLE = "owner"
+_DEFAULT_ROOM_ROLES: dict[RoomAction, frozenset[str]] = {
+    action: frozenset({_DEFAULT_ROLE}) for action in RoomAction
+}
+# Room tasks are shared state: room admins are trusted by default, members are not.
+_DEFAULT_ROOM_ROLES[RoomAction.SCHEDULE_TASKS] = frozenset({"owner", "admin"})
 
 
 @dataclass(frozen=True)
@@ -43,7 +49,7 @@ class RoomPermissionPolicy:
 
     @classmethod
     def defaults(cls) -> RoomPermissionPolicy:
-        return cls(roles={action: frozenset({_DEFAULT_ROLE}) for action in RoomAction})
+        return cls(roles=dict(_DEFAULT_ROOM_ROLES))
 
     @classmethod
     def from_room(cls, room: RoomConfig | None) -> RoomPermissionPolicy:
@@ -54,7 +60,7 @@ class RoomPermissionPolicy:
         """
         if room is None:
             return cls.defaults()
-        roles = {action: frozenset({_DEFAULT_ROLE}) for action in RoomAction}
+        roles: dict[RoomAction, frozenset[str]] = dict(_DEFAULT_ROOM_ROLES)
         for raw_action, raw_roles in room.permissions.items():
             try:
                 action = RoomAction(str(raw_action).strip().lower())
@@ -75,7 +81,7 @@ class RoomPermissionPolicy:
         if is_dev:
             return True
         role = (affiliation or "").strip().lower()
-        return role in self.roles.get(action, frozenset({_DEFAULT_ROLE}))
+        return role in self.roles.get(action, _DEFAULT_ROOM_ROLES[action])
 
     def allowed_actions(self, *, affiliation: str, is_dev: bool = False) -> frozenset[RoomAction]:
         return frozenset(

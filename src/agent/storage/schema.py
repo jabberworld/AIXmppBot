@@ -9,7 +9,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def _v1(connection: sqlite3.Connection) -> None:
@@ -94,4 +94,29 @@ def _v1(connection: sqlite3.Connection) -> None:
     )
 
 
-MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {1: _v1}
+def _v2(connection: sqlite3.Connection) -> None:
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS scheduled_task_defs (
+            id TEXT PRIMARY KEY,
+            owner_scope TEXT NOT NULL,
+            owner_jid TEXT NOT NULL,
+            target_jid TEXT NOT NULL DEFAULT '',
+            room_jid TEXT NOT NULL DEFAULT '',
+            prompt TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            schedule TEXT NOT NULL DEFAULT '',
+            interval_seconds INTEGER NOT NULL DEFAULT 0,
+            run_at TEXT NOT NULL DEFAULT '',
+            timezone TEXT NOT NULL DEFAULT '',
+            enabled INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_task_defs_owner ON scheduled_task_defs(owner_scope)"
+    )
+
+
+MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {1: _v1, 2: _v2}

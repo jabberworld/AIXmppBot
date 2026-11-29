@@ -34,7 +34,7 @@ class CronExpression:
         return dom_ok and dow_ok
 
     def next_after(self, when: datetime) -> datetime:
-        current = _as_utc(when).replace(second=0, microsecond=0) + timedelta(minutes=1)
+        current = _ensure_tz(when).replace(second=0, microsecond=0) + timedelta(minutes=1)
         limit = current + timedelta(days=366)
         while current <= limit:
             if self.matches(current):
@@ -91,7 +91,7 @@ def _parse_field(field: str, minimum: int, maximum: int) -> frozenset[int]:
     return frozenset(values)
 
 
-def _as_utc(when: datetime) -> datetime:
+def _ensure_tz(when: datetime) -> datetime:
     if when.tzinfo is None:
         return when.replace(tzinfo=UTC)
-    return when.astimezone(UTC)
+    return when

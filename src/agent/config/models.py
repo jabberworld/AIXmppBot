@@ -176,6 +176,8 @@ class AgentConfig(BaseModel):
     identity_file: str = ""
     #: UI language for command replies and generated prompts ("en" or "ru").
     language: str = "en"
+    #: IANA timezone for scheduling and the system prompt (empty = server TZ).
+    timezone: str = ""
 
 
 class QuotaConfig(BaseModel):
@@ -205,6 +207,7 @@ class TaskConfig(BaseModel):
     schedule: str = ""
     interval_seconds: int = 0
     run_at: str = ""
+    timezone: str = ""
     enabled: bool = True
 
     @field_validator("id", "prompt")

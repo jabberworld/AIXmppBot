@@ -11,8 +11,9 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from agent.config.models import TaskConfig
 from agent.scheduler.cron import CronExpression, parse_cron
@@ -39,12 +40,15 @@ class Scheduler:
         *,
         tick_seconds: float = 30.0,
         clock: Callable[[], datetime] | None = None,
+        default_timezone: tzinfo = UTC,
     ) -> None:
         self.tasks = list(tasks)
+        self._task_ids = {task.id for task in self.tasks}
         self.state = state if not isinstance(state, Path) else FilesystemSchedulerStore(state)
         self.runner = runner
         self.tick_seconds = max(1.0, tick_seconds)
         self.clock = clock or (lambda: datetime.now(UTC))
+        self.default_timezone = default_timezone
         self._states: dict[str, _TaskState] = {}
         self._crons: dict[str, CronExpression] = {}
         self._loaded = False
@@ -84,7 +88,7 @@ class Scheduler:
         current = _as_utc(now or self.clock())
         executed: list[str] = []
         changed = False
-        for task in self.tasks:
+        for task in list(self.tasks):
             if not task.enabled:
                 continue
             state = self._states.setdefault(task.id, _TaskState())
@@ -120,6 +124,34 @@ class Scheduler:
             except Exception:  # noqa: BLE001 - keep the scheduler alive
                 log.exception("Scheduler tick failed")
 
+    def add_task(self, task: TaskConfig) -> None:
+        """Register a dynamic task (also used when loading from storage)."""
+        self._load()
+        if task.id in self._task_ids:
+            raise ValueError(f"duplicate scheduled task id: {task.id}")
+        if task.schedule:
+            self._crons[task.id] = parse_cron(task.schedule)
+        self.tasks.append(task)
+        self._task_ids.add(task.id)
+        self._states.setdefault(task.id, _TaskState())
+        self._initialize_missing(self.clock())
+        self._save()
+
+    def remove_task(self, task_id: str) -> bool:
+        self._load()
+        before = len(self.tasks)
+        self.tasks = [task for task in self.tasks if task.id != task_id]
+        if len(self.tasks) == before:
+            return False
+        self._task_ids.discard(task_id)
+        self._crons.pop(task_id, None)
+        self._states.pop(task_id, None)
+        self._save()
+        return True
+
+    def list_tasks(self) -> list[TaskConfig]:
+        return list(self.tasks)
+
     def _initialize_missing(self, now: datetime) -> None:
         for task in self.tasks:
             if task.id in self._states:
@@ -131,14 +163,24 @@ class Scheduler:
 
     def _next_run(self, task: TaskConfig, after: datetime) -> datetime | None:
         after = _as_utc(after)
+        task_tz = self._task_timezone(task)
         if task.schedule:
-            return self._crons[task.id].next_after(after)
+            local = self._crons[task.id].next_after(after.astimezone(task_tz))
+            return local.astimezone(UTC)
         if task.interval_seconds > 0:
             return after + timedelta(seconds=task.interval_seconds)
         if task.run_at:
-            return _parse_when(task.run_at)
+            return _parse_when(task.run_at, task_tz)
         log.warning("Scheduled task %s has no schedule", task.id)
         return None
+
+    def _task_timezone(self, task: TaskConfig) -> tzinfo:
+        if task.timezone:
+            try:
+                return ZoneInfo(task.timezone)
+            except (ZoneInfoNotFoundError, ValueError):
+                log.warning("Unknown timezone %r for task %s", task.timezone, task.id)
+        return self.default_timezone
 
     def _load(self) -> None:
         if self._loaded:
@@ -178,11 +220,14 @@ def _as_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
-def _parse_when(value: str) -> datetime:
+def _parse_when(value: str, tz: tzinfo = UTC) -> datetime:
     text = value.strip()
     if text.endswith("Z"):
         text = f"{text[:-1]}+00:00"
-    return _as_utc(datetime.fromisoformat(text))
+    parsed = datetime.fromisoformat(text)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=tz)
+    return parsed.astimezone(UTC)
 
 
 def _optional_when(value: object) -> datetime | None:

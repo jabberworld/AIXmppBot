@@ -8,7 +8,7 @@ in ``security.dev_command_jids``; ``/raw`` additionally requires
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Any, Protocol
 
 from agent.config.models import AppConfig, RoomConfig
 from agent.i18n import DEFAULT_LOCALE, Translator, get_translator
@@ -64,6 +64,8 @@ class CommandContext:
     #: Runtime skill registry and persisted enable/disable state.
     skills_registry: SkillRegistry | None = None
     skill_state: SkillStateStore | None = None
+    #: Dynamic scheduling service (``/tasks``, ``/task``). ``None`` disables them.
+    scheduling: Any | None = None
 
     def tr(self, key: str, /, **kwargs: object) -> str:
         translator = self.translator or get_translator()
@@ -141,6 +143,8 @@ class CommandHandler:
             "usage": self._cmd_usage,
             "cost": self._cmd_cost,
             "raw": self._cmd_raw,
+            "tasks": self._cmd_tasks,
+            "task": self._cmd_task,
         }.get(name)
         if handler is None:
             return CommandResult(handled=True, reply=context.tr("command.unknown", name=name))
@@ -553,6 +557,41 @@ class CommandHandler:
             else:
                 lines.append("    " + context.tr("ignore.none"))
         return "\n".join(lines)
+
+    # -- scheduled tasks -------------------------------------------------
+
+    def _cmd_tasks(self, args: list[str], context: CommandContext) -> CommandResult:
+        denied = self._require_room_action(context, RoomAction.SCHEDULE_TASKS)
+        if denied:
+            return denied
+        if context.scheduling is None:
+            return CommandResult(handled=True, reply=context.tr("schedule.unavailable"))
+        room_jid = context.current_room.jid if context.current_room is not None else None
+        tasks = context.scheduling.list(jid=context.jid, room_jid=room_jid)
+        if not tasks:
+            return CommandResult(handled=True, reply=context.tr("schedule.none"))
+        lines = [context.tr("schedule.list_header")]
+        for stored in tasks:
+            task = stored.task
+            when = task.schedule or (
+                f"every {task.interval_seconds}s" if task.interval_seconds else task.run_at
+            )
+            lines.append(f"{task.id}: {when} — {task.prompt}")
+        return CommandResult(handled=True, reply="\n".join(lines))
+
+    def _cmd_task(self, args: list[str], context: CommandContext) -> CommandResult:
+        denied = self._require_room_action(context, RoomAction.SCHEDULE_TASKS)
+        if denied:
+            return denied
+        if context.scheduling is None:
+            return CommandResult(handled=True, reply=context.tr("schedule.unavailable"))
+        if not args or args[0].lower() != "delete" or len(args) != 2:
+            return CommandResult(handled=True, reply=context.tr("schedule.usage.command"))
+        room_jid = context.current_room.jid if context.current_room is not None else None
+        task_id = args[1]
+        if context.scheduling.delete(jid=context.jid, room_jid=room_jid, task_id=task_id):
+            return CommandResult(handled=True, reply=context.tr("schedule.deleted", id=task_id))
+        return CommandResult(handled=True, reply=context.tr("schedule.not_found", id=task_id))
 
     # -- room permissions -------------------------------------------------
 

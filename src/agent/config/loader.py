@@ -21,6 +21,7 @@ from pydantic import ValidationError
 
 from agent.config.models import AppConfig
 from agent.errors import ConfigError
+from agent.timeutil import resolve_timezone
 
 _ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
@@ -129,6 +130,8 @@ def _cross_validate(config: AppConfig) -> None:
             "allowed_domains contains '*' but security.allow_wildcard is false. "
             "Set allow_wildcard=true to explicitly enable this."
         )
+
+    resolve_timezone(config.agent.timezone)
 
     # Local import keeps config parsing free of security imports until validation.
     from agent.security.room_permissions import RoomPermissionPolicy
@@ -305,6 +308,8 @@ def _cross_validate_tasks(config: AppConfig) -> None:
                 raise ConfigError(
                     f"Scheduled task {task.id!r} has an invalid cron expression: {exc}"
                 ) from exc
+        if task.timezone:
+            resolve_timezone(task.timezone)
         if task.run_at:
             text = task.run_at.strip()
             if text.endswith("Z"):

@@ -100,3 +100,44 @@ async def test_runner_failure_isolated(tmp_path: Path) -> None:
     await scheduler.tick()
     now += timedelta(seconds=60)
     assert await scheduler.tick() == ["task"]
+
+
+def test_dynamic_task_add_and_remove(tmp_path: Path) -> None:
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    clock = lambda: now  # noqa: E731
+    runner = Runner()
+    scheduler = Scheduler([], tmp_path / "scheduler.json", runner, clock=clock)
+    scheduler.add_task(_task(id="dynamic"))
+    assert [task.id for task in scheduler.list_tasks()] == ["dynamic"]
+    scheduler.remove_task("dynamic")
+    assert scheduler.list_tasks() == []
+
+
+async def test_dynamic_task_runs_and_is_removed(tmp_path: Path) -> None:
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    clock = lambda: now  # noqa: E731
+    runner = Runner()
+    scheduler = Scheduler([], tmp_path / "scheduler.json", runner, clock=clock)
+    scheduler.add_task(_task(id="dynamic"))
+    await scheduler.tick()
+    now += timedelta(seconds=60)
+    assert await scheduler.tick() == ["dynamic"]
+    scheduler.remove_task("dynamic")
+    now += timedelta(seconds=60)
+    assert await scheduler.tick() == []
+
+
+async def test_cron_uses_task_timezone(tmp_path: Path) -> None:
+    now = datetime(2025, 12, 31, 20, 0, tzinfo=UTC)
+    clock = lambda: now  # noqa: E731
+    runner = Runner()
+    task = _task(
+        id="moscow",
+        interval_seconds=0,
+        schedule="0 9 * * *",
+        timezone="Europe/Moscow",
+    )
+    scheduler = Scheduler([task], tmp_path / "scheduler.json", runner, clock=clock)
+    await scheduler.tick()
+    now = datetime(2026, 1, 1, 6, 0, tzinfo=UTC)
+    assert await scheduler.tick() == ["moscow"]

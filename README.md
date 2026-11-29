@@ -88,8 +88,12 @@ loop with tools, and persists per-user / per-room history and memory.
 
 - **Scheduled tasks**: `[[tasks]]` with a cron expression, `interval_seconds`
   or one-shot `run_at`; results are delivered to a DM or a configured room.
-  `next_run`/`last_run` persist in `data/state/scheduler.json`, and a missed
-  run is executed once after a restart. Targets must be authorized.
+  `[agent].timezone`/per-task `timezone` make cron and naive times zone-aware.
+  `next_run`/`last_run` persist in `data/state/scheduler.json` (or SQLite), and
+  a missed run is executed once after a restart. Targets must be authorized.
+  Users can also create/list/delete tasks from chat via the `schedule_task`
+  tool or `/tasks`; room use requires the `schedule_tasks` role (owner/admin by
+  default), with definitions persisted in SQLite or `dynamic_tasks.json`.
 - **Presence triggers**: configurable `[[presence_triggers]]` run a prompt when
   an authorized contact goes online/offline (only real transitions; initial
   presence after startup just records state).
