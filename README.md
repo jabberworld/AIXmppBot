@@ -231,6 +231,23 @@ The agent prints a startup summary (never secrets) and connects. On disconnect,
 Slixmpp reconnects with exponential backoff and the agent rejoins configured
 rooms automatically.
 
+### systemd
+
+A ready unit file lives at [`aixmppbot.service`](aixmppbot.service). It runs as
+`aixmppbot:aixmppbot` from `/service/aixmppbot/AIXmppBot`, writes to the journal,
+and caps memory at 300 MB (`MemoryMax=300M`).
+
+```bash
+sudo install -m 0644 aixmppbot.service /etc/systemd/system/aixmppbot.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now aixmppbot
+journalctl -u aixmppbot -f
+```
+
+The application itself loads `.env` from the working directory, so no
+`EnvironmentFile` is required. Ensure `data/` and `logs/` are writable by the
+service user.
+
 ## Slash commands
 
 | Command | Effect |

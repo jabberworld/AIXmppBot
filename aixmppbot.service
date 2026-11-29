@@ -1,0 +1,47 @@
+[Unit]
+Description=AIXmppBot XMPP AI agent
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=aixmppbot
+Group=aixmppbot
+WorkingDirectory=/service/aixmppbot/AIXmppBot
+ExecStart=/service/aixmppbot/AIXmppBot/.venv/bin/python -m agent --config /service/aixmppbot/AIXmppBot/config/agent.toml
+
+Environment=PYTHONUNBUFFERED=1
+UMask=0077
+
+# Restart policy. main.py exits with 2 for invalid configuration, so do not
+# restart forever on that.
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=2
+TimeoutStopSec=30
+KillSignal=SIGTERM
+
+# Keep the bot within 300 MB of resident memory.
+MemoryAccounting=true
+MemoryHigh=270M
+MemoryMax=300M
+MemorySwapMax=0
+
+# Baseline hardening. ProtectHome is intentionally omitted so MCP servers or
+# tools that need home-directory access keep working.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictRealtime=true
+LockPersonality=true
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=aixmppbot
+
+[Install]
+WantedBy=multi-user.target

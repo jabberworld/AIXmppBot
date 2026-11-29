@@ -1272,6 +1272,29 @@ tail -f logs/agent.log   # текущая сессия
 less logs/agent.log.1    # предыдущая
 ```
 
+### systemd
+
+Готовый unit лежит в корне проекта: `aixmppbot.service`.
+
+- `User=`/`Group=` — `aixmppbot`;
+- `WorkingDirectory=/service/aixmppbot/AIXmppBot`;
+- `ExecStart` — venv-интерпретатор + `python -m agent --config ...`;
+- `MemoryMax=300M`, `MemoryHigh=270M`, `MemorySwapMax=0`;
+- `Restart=on-failure`, но код выхода 2 (ошибка конфига) не вызывает restart.
+
+```bash
+sudo install -m 0644 aixmppbot.service /etc/systemd/system/aixmppbot.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now aixmppbot
+systemctl show aixmppbot -p MemoryMax -p MemoryCurrent
+journalctl -u aixmppbot -f
+```
+
+Приложение само читает `.env` из рабочего каталога; `EnvironmentFile` не нужен.
+Каталоги `data/` и `logs/` должны быть доступны на запись пользователю
+`aixmppbot`. Если MCP-серверам нужен доступ к домашним каталогам, ослабьте
+`Protect*`-опции (сейчас `ProtectHome` намеренно не включён).
+
 ## Тесты
 
 ```bash
