@@ -6,14 +6,19 @@ from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from agent.config.models import AgentConfig
+from agent.config.models import AgentConfig, TaskConfig
 from agent.memory.store import DataLayout
 from agent.runtime.scheduling import MAX_TASKS_PER_SCOPE, ScheduleService
 from agent.scheduler.scheduler import Scheduler
 from agent.security.room_permissions import RoomAction
 from agent.skills.base import SkillContext
 from agent.skills.schedule import ScheduleTaskSkill
-from agent.storage.tasks import FilesystemTaskDefinitionStore
+from agent.storage.db import Database
+from agent.storage.tasks import (
+    FilesystemTaskDefinitionStore,
+    SQLiteTaskDefinitionStore,
+    StoredTask,
+)
 from tests.conftest import make_config
 
 
@@ -140,3 +145,27 @@ async def test_schedule_skill_requires_room_permission(tmp_path: Path) -> None:
     )
     assert allowed.ok
     assert "task_id" in allowed.data
+
+
+def test_sqlite_task_store_roundtrip(tmp_path: Path) -> None:
+    store = SQLiteTaskDefinitionStore(Database(tmp_path / "agent.db"))
+    task = TaskConfig(
+        id="dyn_test",
+        prompt="check",
+        jid="alice@example.com",
+        interval_seconds=60,
+        timezone="Europe/Moscow",
+    )
+    stored = StoredTask(
+        task=task,
+        owner_scope="users/alice",
+        owner_jid="alice@example.com",
+        created_at="2026-01-01T12:00:00+00:00",
+    )
+    store.add(stored)
+    loaded = store.load()
+    assert len(loaded) == 1
+    assert loaded[0].task.id == "dyn_test"
+    assert loaded[0].task.timezone == "Europe/Moscow"
+    assert store.delete("dyn_test")
+    assert store.load() == []
