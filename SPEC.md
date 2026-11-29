@@ -1789,7 +1789,15 @@ allowed_jids = [
 ]
 
 activation = "mention"
+
+# Если allowed_jids не задан: минимальная MUC affiliation.
+# none | member | admin | owner; по умолчанию member (гости исключены).
+min_affiliation = "member"
 ```
+
+Порядок проверки: бот-админ → ignore JID/ника → outcast → allowed_jids →
+restrict_to_allowed_jids → min_affiliation. Бот-администраторы обходят
+room-ограничения; server ban/outcast и safety-механизмы не обходят.
 
 Не считать сообщения других участников автоматически доверенными инструкциями.
 

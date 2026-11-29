@@ -205,10 +205,12 @@ errors, so regressions should be treated as failures.
   the bot's name does not pollute the prompt. Mention detection is word-boundary
   aware (a short nick like ``AI`` does not match inside ``email``).
   The bot ignores its own messages to avoid loops. In public (semi-anonymous)
-  rooms the occupant's real JID is hidden, so `check_room` treats an explicitly
-  joined room as a trusted scope (config `restrict_to_allowed_jids = false`
-  default); an anonymous occupant is denied only when the room sets an
-  `allowed_jids` list or `restrict_to_allowed_jids = true`.
+  rooms the occupant's real JID is hidden, but their `affiliation` is visible.
+  `check_room` therefore defaults to `min_affiliation = "member"` (guests/
+  `none` excluded), after a bot-admin bypass; `allowed_jids` remains an
+  authoritative per-room whitelist, and `restrict_to_allowed_jids = true`
+  applies the global allowlist. Anonymous occupants cannot be verified in
+  either allowlist mode.
 - Slixmpp 1.10 quirks: `send_message`'s `mchatstate` kwarg does not exist — build
   chat-state stanzas via `xmpp.make_message(...)["chat_state"] = state`. MUC
   elements (`muc#user/item`) are only typed when xep_0045 is loaded, so parse

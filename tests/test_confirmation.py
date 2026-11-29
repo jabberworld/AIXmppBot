@@ -158,15 +158,21 @@ async def test_muc_only_original_sender_can_confirm(tmp_path: Path) -> None:
     room = RoomConfig(jid="room@conference.example.com", nick="Agent", activation="all")
 
     client.queue_tool("delete_thing", {"id": 7})
-    await runtime.handle_muc(room, "alice@example.com", "delete it", mentioned=True)
+    await runtime.handle_muc(
+        room, "alice@example.com", "delete it", mentioned=True, affiliation="member"
+    )
 
-    reply = await runtime.handle_muc(room, "bob@example.com", "yes", mentioned=True)
+    reply = await runtime.handle_muc(
+        room, "bob@example.com", "yes", mentioned=True, affiliation="member"
+    )
     assert reply is not None and "only" in reply.lower()
     assert skill.executed == []
     # Bob's refusal must not consume Alice's pending action.
     assert runtime.pending.peek(runtime.room_scope(room.jid)) is not None
 
-    reply = await runtime.handle_muc(room, "alice@example.com", "yes", mentioned=True)
+    reply = await runtime.handle_muc(
+        room, "alice@example.com", "yes", mentioned=True, affiliation="member"
+    )
     assert reply is not None and "Deleted 7" in reply
     assert skill.executed == [{"id": 7}]
 
@@ -180,14 +186,20 @@ async def test_muc_other_occupant_chatter_does_not_clear_pending(tmp_path: Path)
     room = RoomConfig(jid="room@conference.example.com", nick="Agent", activation="all")
 
     client.queue_tool("delete_thing", {"id": 8})
-    await runtime.handle_muc(room, "alice@example.com", "delete it", mentioned=True)
+    await runtime.handle_muc(
+        room, "alice@example.com", "delete it", mentioned=True, affiliation="member"
+    )
 
     client.queue_text("hello everyone")
-    await runtime.handle_muc(room, "bob@example.com", "hello everyone", mentioned=True)
+    await runtime.handle_muc(
+        room, "bob@example.com", "hello everyone", mentioned=True, affiliation="member"
+    )
     assert runtime.pending.peek(runtime.room_scope(room.jid)) is not None
     assert skill.executed == []
 
-    reply = await runtime.handle_muc(room, "alice@example.com", "yes", mentioned=True)
+    reply = await runtime.handle_muc(
+        room, "alice@example.com", "yes", mentioned=True, affiliation="member"
+    )
     assert reply is not None and "Deleted 8" in reply
     assert skill.executed == [{"id": 8}]
 
@@ -201,14 +213,20 @@ async def test_muc_other_occupant_cannot_cancel(tmp_path: Path) -> None:
     room = RoomConfig(jid="room@conference.example.com", nick="Agent", activation="all")
 
     client.queue_tool("delete_thing", {"id": 9})
-    await runtime.handle_muc(room, "alice@example.com", "delete it", mentioned=True)
+    await runtime.handle_muc(
+        room, "alice@example.com", "delete it", mentioned=True, affiliation="member"
+    )
 
-    reply = await runtime.handle_muc(room, "bob@example.com", "no", mentioned=True)
+    reply = await runtime.handle_muc(
+        room, "bob@example.com", "no", mentioned=True, affiliation="member"
+    )
     assert reply is not None and "only" in reply.lower()
     assert runtime.pending.peek(runtime.room_scope(room.jid)) is not None
     assert skill.executed == []
 
-    reply = await runtime.handle_muc(room, "alice@example.com", "no", mentioned=True)
+    reply = await runtime.handle_muc(
+        room, "alice@example.com", "no", mentioned=True, affiliation="member"
+    )
     assert reply == "Cancelled."
     assert runtime.pending.peek(runtime.room_scope(room.jid)) is None
     assert skill.executed == []

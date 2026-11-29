@@ -92,7 +92,7 @@ def test_room_authorizer_uses_nick_scope(tmp_path: Path) -> None:
     # Denied in the room where the nick is banned...
     assert not auth.check_room(room, f"{ROOM}/Flooder", nick="Flooder").allowed
     # ...but allowed in another room.
-    assert auth.check_room(other, f"{OTHER}/Flooder", nick="Flooder").allowed
+    assert auth.check_room(other, f"{OTHER}/Flooder", nick="Flooder", affiliation="member").allowed
 
 
 def test_remove_nick(tmp_path: Path) -> None:

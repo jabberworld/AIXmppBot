@@ -98,7 +98,9 @@ async def test_muc_mention_mode_answers_when_mentioned(tmp_path) -> None:
     runtime, client, _, _ = _runtime(tmp_path)
     client.queue_text("Sure, here is the info.")
     room = RoomConfig(jid="room@conference.example.com", nick="Agent", activation="mention")
-    reply = await runtime.handle_muc(room, "alice@example.com", "@Agent help", mentioned=True)
+    reply = await runtime.handle_muc(
+        room, "alice@example.com", "@Agent help", mentioned=True, affiliation="member"
+    )
     assert reply == "Sure, here is the info."
 
 
@@ -106,7 +108,9 @@ async def test_muc_all_mode_answers_everything(tmp_path) -> None:
     runtime, client, _, _ = _runtime(tmp_path)
     client.queue_text("ack")
     room = RoomConfig(jid="room@conference.example.com", nick="Agent", activation="all")
-    reply = await runtime.handle_muc(room, "alice@example.com", "random message", mentioned=False)
+    reply = await runtime.handle_muc(
+        room, "alice@example.com", "random message", mentioned=False, affiliation="member"
+    )
     assert reply == "ack"
 
 
@@ -133,8 +137,26 @@ async def test_muc_public_room_answers_anonymous_occupant(tmp_path) -> None:
         "hi everyone",
         mentioned=False,
         anonymous=True,
+        affiliation="member",
     )
     assert reply == "hello room"
+
+
+async def test_muc_guest_denied_by_default(tmp_path) -> None:
+    runtime, client, _, _ = _runtime(tmp_path)
+    room = RoomConfig(jid="room@conference.example.com", nick="Agent", activation="all")
+
+    reply = await runtime.handle_muc(
+        room, "alice@example.com", "hi", mentioned=True, affiliation="none"
+    )
+    assert reply is None
+    assert client.calls == []
+
+    client.queue_text("member reply")
+    reply = await runtime.handle_muc(
+        room, "alice@example.com", "hi", mentioned=True, affiliation="member"
+    )
+    assert reply == "member reply"
 
 
 async def test_muc_room_allowlist_enforced(tmp_path) -> None:
@@ -395,7 +417,9 @@ async def test_tool_transcript_is_persisted(tmp_path) -> None:
 async def test_room_context_keeps_the_sender(tmp_path) -> None:
     runtime, client, _, _ = _runtime(tmp_path)
     room = RoomConfig(jid="room@conference.example.com", nick="Bot", activation="mention")
-    await runtime.handle_muc(room, "alice@example.com", "just chatting", mentioned=False)
+    await runtime.handle_muc(
+        room, "alice@example.com", "just chatting", mentioned=False, affiliation="member"
+    )
 
     session = runtime._session(  # noqa: SLF001 - test introspection
         runtime.room_scope(room.jid), budget=1000

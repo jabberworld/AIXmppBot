@@ -7,10 +7,21 @@ the domain allowlist. ``"*"`` is only honoured when explicitly enabled.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
 from agent.config.models import RoomConfig, SecurityConfig
 from agent.security.ignore_store import IgnoreStore
+
+log = logging.getLogger(__name__)
+
+_AFFILIATION_RANK = {
+    "outcast": -1,
+    "none": 0,
+    "member": 1,
+    "admin": 2,
+    "owner": 3,
+}
 
 
 def bare_jid(jid: str) -> str:
@@ -89,30 +100,38 @@ class Authorizer:
         *,
         anonymous: bool = False,
         nick: str = "",
+        affiliation: str = "",
     ) -> Decision:
         """Decide whether *jid*/*nick* may invoke the agent inside a MUC room.
 
-        Policy (SPEC §52):
+        Policy (SPEC §52), in order:
 
-        * A globally ignored JID is denied everywhere.
-        * A nick ignored in *this* room is denied (public rooms hide the real JID).
+        * Bot administrators (``security.dev_command_jids``) always bypass room
+          access controls; they are the installation operator.
+        * A globally ignored JID or a nick ignored in *this* room is denied.
+        * An ``outcast`` affiliation is denied.
         * An explicit ``room.allowed_jids`` is authoritative: the real JID must
-          match. Anonymous occupants — whose real JID the server hides — cannot
-          be verified and are therefore denied.
+          match. Anonymous occupants cannot be verified and are denied.
         * With ``room.restrict_to_allowed_jids = true`` the global policy is
           applied to the real JID; anonymous occupants are denied.
-        * Otherwise the room itself is the trusted scope (it had to be joined
-          explicitly by an administrator), so any occupant may talk to the bot.
+        * Otherwise access requires ``affiliation`` at or above
+          ``room.min_affiliation`` (default ``member``, which excludes guests).
         """
+        if self.is_dev(jid):
+            log.info("Bot administrator %s bypassed room access in %s", bare_jid(jid), room.jid)
+            return Decision(True, "bot administrator")
+
         if self.is_ignored_jid(bare_jid(jid)):
             return Decision(False, "sender is ignored")
         if nick and self.is_ignored_nick(room.jid, nick):
             return Decision(False, "nick is ignored in this room")
 
-        if not room.allowed_jids and not room.restrict_to_allowed_jids:
-            return Decision(True, "room is a trusted scope")
+        normalized = (affiliation or "").strip().lower()
+        rank = _AFFILIATION_RANK.get(normalized, _AFFILIATION_RANK["none"])
+        if rank < 0:
+            return Decision(False, "occupant is outcast")
 
-        if anonymous:
+        if anonymous and (room.allowed_jids or room.restrict_to_allowed_jids):
             return Decision(False, "anonymous occupant cannot be verified")
 
         if room.allowed_jids:
@@ -120,4 +139,11 @@ class Authorizer:
             if bare_jid(jid) in allowed:
                 return Decision(True, "room allowlist")
             return Decision(False, "not in room allowlist")
-        return self.check(jid)
+
+        if room.restrict_to_allowed_jids:
+            return self.check(jid)
+
+        minimum = _AFFILIATION_RANK.get(room.min_affiliation, _AFFILIATION_RANK["member"])
+        if rank < minimum:
+            return Decision(False, "affiliation below room minimum")
+        return Decision(True, "room affiliation")

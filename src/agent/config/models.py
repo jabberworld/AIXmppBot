@@ -100,14 +100,21 @@ class RoomConfig(BaseModel):
     aliases: list[str] = Field(default_factory=list)
     history_token_budget: int = 80000
 
-    # Optional per-room allowlist. Empty means fall back to global security.
+    #: Optional per-room allowlist. Non-empty is authoritative; empty falls
+    #: through to ``restrict_to_allowed_jids`` or the affiliation policy.
     allowed_jids: list[str] = Field(default_factory=list)
 
     #: When true, only senders whose real JID is in an allowlist may use the
     #: bot; anonymous occupants (their real JID hidden by the server) are
-    #: ignored. Default false: any occupant of an explicitly configured room may
-    #: talk to the bot, because the room itself is a trusted scope.
+    #: ignored. Default false: access follows ``min_affiliation`` unless a
+    #: per-room allowlist is set.
     restrict_to_allowed_jids: bool = False
+
+    #: Minimum MUC affiliation required when no allowlist mode is active.
+    #: ``member`` (default) excludes guests (``none``); ``none`` allows any
+    #: occupant, while ``admin``/``owner`` restrict further. Bot administrators
+    #: always bypass this check.
+    min_affiliation: Literal["none", "member", "admin", "owner"] = "member"
 
     password: str = ""
 

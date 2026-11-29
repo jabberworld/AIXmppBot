@@ -63,15 +63,67 @@ def test_room_allowlist_is_authoritative() -> None:
     assert not authorizer.check_room(room, "alice@example.com").allowed
 
 
-def test_room_without_list_is_trusted_scope() -> None:
-    # A room that was explicitly joined is itself the trust boundary, so any
-    # occupant may talk to the bot (needed for public rooms where the real JID
-    # is hidden).
+def test_room_defaults_to_members_and_above() -> None:
     authorizer = _authorizer()
     room = RoomConfig(jid="room@conference.example.com")
-    assert authorizer.check_room(room, "alice@example.com").allowed
-    assert authorizer.check_room(room, "mallory@evil.com").allowed
-    assert authorizer.check_room(room, "room@conference.example.com/Bob", anonymous=True).allowed
+
+    # No affiliation info is not proof of membership: fail closed.
+    assert not authorizer.check_room(room, "alice@example.com").allowed
+    assert not authorizer.check_room(room, "alice@example.com", affiliation="none").allowed
+    assert authorizer.check_room(room, "alice@example.com", affiliation="member").allowed
+    assert authorizer.check_room(room, "alice@example.com", affiliation="admin").allowed
+    assert authorizer.check_room(room, "alice@example.com", affiliation="owner").allowed
+
+    # Affiliation is visible in anonymous rooms, so members still work.
+    assert authorizer.check_room(
+        room, "room@conference.example.com/Bob", anonymous=True, affiliation="member"
+    ).allowed
+    assert not authorizer.check_room(
+        room, "room@conference.example.com/Bob", anonymous=True, affiliation="none"
+    ).allowed
+
+
+def test_room_min_affiliation_none_allows_guests() -> None:
+    authorizer = _authorizer()
+    room = RoomConfig(jid="room@conference.example.com", min_affiliation="none")
+    assert authorizer.check_room(room, "mallory@evil.com", affiliation="none").allowed
+    assert authorizer.check_room(
+        room, "room@conference.example.com/Bob", anonymous=True, affiliation="none"
+    ).allowed
+    assert not authorizer.check_room(room, "mallory@evil.com", affiliation="outcast").allowed
+
+
+def test_room_min_affiliation_can_be_raised() -> None:
+    authorizer = _authorizer()
+    admin_room = RoomConfig(jid="room@conference.example.com", min_affiliation="admin")
+    assert admin_room.min_affiliation == "admin"
+    assert not authorizer.check_room(admin_room, "alice@example.com", affiliation="member").allowed
+    assert authorizer.check_room(admin_room, "alice@example.com", affiliation="admin").allowed
+
+    owner_room = RoomConfig(jid="room@conference.example.com", min_affiliation="owner")
+    assert not authorizer.check_room(owner_room, "alice@example.com", affiliation="admin").allowed
+    assert authorizer.check_room(owner_room, "alice@example.com", affiliation="owner").allowed
+
+
+def test_room_allowlist_overrides_affiliation_but_not_outcast() -> None:
+    authorizer = _authorizer()
+    room = RoomConfig(
+        jid="room@conference.example.com",
+        allowed_jids=["bob@example.com"],
+    )
+    assert authorizer.check_room(room, "bob@example.com", affiliation="none").allowed
+    assert not authorizer.check_room(room, "bob@example.com", affiliation="outcast").allowed
+
+
+def test_bot_admin_bypasses_room_access() -> None:
+    authorizer = _authorizer(dev_command_jids=["admin@example.com"])
+    room = RoomConfig(
+        jid="room@conference.example.com",
+        allowed_jids=["bob@example.com"],
+        min_affiliation="owner",
+    )
+    assert authorizer.check_room(room, "admin@example.com", affiliation="none").allowed
+    assert authorizer.check_room(room, "admin@example.com", affiliation="outcast").allowed
 
 
 def test_room_restrict_to_allowed_denies_others() -> None:

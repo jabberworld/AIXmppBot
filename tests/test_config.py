@@ -418,3 +418,27 @@ def test_subscription_policy_config(tmp_path: Path) -> None:
     config = validate_config(_write(tmp_path, body))
     assert config.security.subscription_policy == "ignore"
     assert config.security.request_presence_subscription is True
+
+
+def test_room_min_affiliation_validation(tmp_path: Path) -> None:
+    body = (
+        VALID
+        + """
+[[rooms]]
+jid = "room@conference.example.com"
+min_affiliation = "member"
+"""
+    )
+    config = validate_config(_write(tmp_path, body))
+    assert config.rooms[0].min_affiliation == "member"
+
+    invalid = (
+        VALID
+        + """
+[[rooms]]
+jid = "room@conference.example.com"
+min_affiliation = "guest"
+"""
+    )
+    with pytest.raises(ConfigError):
+        validate_config(_write(tmp_path, invalid))

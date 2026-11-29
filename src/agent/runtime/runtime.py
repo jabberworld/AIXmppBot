@@ -254,7 +254,13 @@ class AgentRuntime:
         nick: str = "",
     ) -> str | None:
         """Handle a MUC message. Returns reply text or ``None`` if ignored."""
-        decision = self.authorizer.check_room(room, sender_jid, anonymous=anonymous, nick=nick)
+        decision = self.authorizer.check_room(
+            room,
+            sender_jid,
+            anonymous=anonymous,
+            nick=nick,
+            affiliation=affiliation,
+        )
         if not decision.allowed:
             log.info(
                 "Ignoring MUC message from unauthorized %s in %s (%s)",

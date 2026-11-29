@@ -221,13 +221,26 @@ nick = "AI-Agent"
 activation = "mention"          # "mention" | "all"
 history_token_budget = 80000
 restrict_to_allowed_jids = false
+min_affiliation = "member"      # none | member | admin | owner
 ```
 
 - `mention`: отвечает при упоминании ника/алиаса; неупомянутые сообщения
   записываются в контекст комнаты.
 - `all`: отвечает на все сообщения.
-- В публичных комнатах комната считается доверенной областью, если явно не
-  задан `allowed_jids` или `restrict_to_allowed_jids = true`.
+- Доступ в комнату проверяется в таком порядке: бот-админ → ignore JID/ника →
+  `outcast` → `allowed_jids` → `restrict_to_allowed_jids` → `min_affiliation`.
+- Бот-админ (`security.dev_command_jids`) обходит room-ограничения, включая
+  ignore и `outcast`; это логируется. Confirmation, capabilities, SSRF и
+  redaction для него продолжают действовать.
+- По умолчанию `min_affiliation = "member"`: работают `member`, `admin`,
+  `owner`, а гости (`none`) — нет. `"none"` разрешает всех occupant’ов
+  (прежнее поведение), `"admin"`/`"owner"` ужесточают доступ.
+- `allowed_jids` (непустой) остаётся авторитетным списком реальных JID и
+  перекрывает affiliation-порог; анонимные occupant’ы в этом режиме denied.
+- `restrict_to_allowed_jids = true` применяет глобальный allowlist к реальному
+  JID; анонимные denied.
+- `affiliation` виден и в анонимных комнатах, поэтому `member+` там работает;
+  бот-админа в анонимной комнате по JID распознать нельзя.
 - Бот игнорирует свои сообщения, чтобы не зацикливаться.
 - При входе в комнату история не запрашивается (`history maxchars="0"`);
   сообщения с XEP-0203 `<delay/>` (реплей истории/offline) игнорируются, чтобы
@@ -1160,7 +1173,8 @@ description.
 | `aliases` | `[]` | Дополнительные имена для mention |
 | `history_token_budget` | `80000` | Бюджет контекста комнаты |
 | `allowed_jids` | `[]` | Per-room allowlist реальных JID |
-| `restrict_to_allowed_jids` | `false` | Строгий allowlist; анонимные denied |
+| `restrict_to_allowed_jids` | `false` | Строгий глобальный allowlist; анонимные denied |
+| `min_affiliation` | `"member"` | Минимальная MUC affiliation без allowlist-режима: `none`, `member`, `admin`, `owner` |
 | `password` | `""` | Пароль комнаты |
 | `permissions` | `{}` | Per-room role overrides |
 

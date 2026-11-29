@@ -22,9 +22,10 @@ loop with tools, and persists per-user / per-room history and memory.
 - **XEP-0114 component transport**, exposing the same runtime interface as C2S.
 - **Direct messages** with per-JID session isolation.
 - **MUC (XEP-0045)** join/rejoin, occupant tracking, `mention` and `all`
-  activation modes, per-room isolation. A joined room is a trusted scope, so
-  the bot works in public (semi-anonymous) rooms; set
-  `restrict_to_allowed_jids = true` per room for a strict allowlist.
+  activation modes, per-room isolation. Access defaults to room
+  `min_affiliation = "member"` (guests/`none` excluded); per-room
+  `allowed_jids` or `restrict_to_allowed_jids` can override this. Bot
+  administrators always bypass room access checks.
 - **XEP-0085 chat states** (`composing` / `active` / `paused`).
 - **XEP-0394 message markup**: the assistant's Markdown (`**bold**`, `*italic*`,
   `` `code` ``, `~~deleted~~`, fenced code blocks, lists, quotes) is sent as a
