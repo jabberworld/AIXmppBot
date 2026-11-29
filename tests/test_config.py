@@ -397,3 +397,24 @@ recall_limit = 100
     assert config.storage.backend == "sqlite"
     assert config.storage.database == "state/agent.db"
     assert config.memory.prompt_entries == 25
+
+
+def test_removed_auto_authorize_subscriptions_is_rejected(tmp_path: Path) -> None:
+    body = VALID.replace(
+        'allowed_domains = ["example.com"]',
+        'allowed_domains = ["example.com"]\nauto_authorize_subscriptions = true',
+    )
+    with pytest.raises(ConfigError, match="subscription_policy"):
+        validate_config(_write(tmp_path, body))
+
+
+def test_subscription_policy_config(tmp_path: Path) -> None:
+    body = VALID.replace(
+        'allowed_domains = ["example.com"]',
+        'allowed_domains = ["example.com"]\n'
+        'subscription_policy = "ignore"\n'
+        "request_presence_subscription = true",
+    )
+    config = validate_config(_write(tmp_path, body))
+    assert config.security.subscription_policy == "ignore"
+    assert config.security.request_presence_subscription is True

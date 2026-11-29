@@ -33,7 +33,9 @@ connection_timeout = 30.0
 # environment, e.g. allowed_jids = "${ALLOWED_JIDS:-}".
 allowed_jids = "${ALLOWED_JIDS:-}"
 allowed_domains = "${ALLOWED_DOMAINS:-example.com}"
-# Only enable this together with "*" in allowed_domains.
+# "*" means "any domain" (OR with allowed_jids, not a filter on the JID list).
+# It only works when this flag is explicitly true; do not enable it for an
+# exact-JID allowlist.
 allow_wildcard = false
 
 # Bot administrators: allowed to run developer commands (/debug, /tier, ...).
@@ -41,9 +43,16 @@ allow_wildcard = false
 dev_command_jids = "${ADMIN_JIDS:-}"
 allow_raw_xml = false
 
-# Auto-approve roster subscription requests from allowlisted senders; everyone
-# else is rejected.
-auto_authorize_subscriptions = true
+# Roster subscription policy:
+#   "approve_allowed" - approve allowlisted JIDs, reject everyone else.
+#   "ignore"          - leave subscription requests unanswered.
+#   "reject_all"      - explicitly reject every request.
+subscription_policy = "approve_allowed"
+
+# After approving an incoming subscription, also request the contact's presence.
+# This enables DM presence triggers, but the contact must accept the request.
+# It is never sent proactively (only after an incoming subscribe).
+request_presence_subscription = false
 
 # Destructive skills that must be confirmed by the requesting user before they
 # run (SPEC §51). Set a skill to true to require an explicit yes/no.

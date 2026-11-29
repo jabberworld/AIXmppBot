@@ -298,16 +298,36 @@ class AgentApplication:
         self.transport.on_muc_subject = self._handle_muc_subject
         self.transport.on_connected = self._handle_connected
         self.transport.on_disconnected = self._handle_disconnected
-        if self.config.security.auto_authorize_subscriptions:
-            self.transport.subscription_decider = self._allow_subscription
+        self.transport.subscription_decider = self._subscription_decision
 
-    def _allow_subscription(self, jid: str) -> bool:
-        """Approve roster subscription only for allowlisted senders."""
+    def _subscription_decision(self, jid: str) -> bool | None:
+        """Map the configured subscription policy to approve/reject/ignore."""
+        policy = self.config.security.subscription_policy
+        if policy == "ignore":
+            return None
+        if policy == "reject_all":
+            return False
         return self.runtime.authorizer.is_authorized(jid)
+
+    def _warn_security_config(self) -> None:
+        security = self.config.security
+        if security.allow_wildcard and "*" in security.allowed_domains:
+            log.warning("Wildcard allowlist is active; any JID may talk to the bot.")
+            if security.subscription_policy == "approve_allowed":
+                log.warning(
+                    "Wildcard allowlist + approve_allowed: roster subscriptions "
+                    "will be approved for any JID."
+                )
+            if security.request_presence_subscription:
+                log.warning(
+                    "Wildcard allowlist + request_presence_subscription: the bot "
+                    "will request presence from any JID."
+                )
 
     # -- lifecycle -------------------------------------------------------
 
     async def start(self) -> None:
+        self._warn_security_config()
         await self.quota.initialize()
         log.info("Connecting to XMPP as %s", self.config.xmpp.effective_jid())
         await self.transport.connect()

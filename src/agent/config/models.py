@@ -55,10 +55,14 @@ class SecurityConfig(BaseModel):
     dev_command_jids: list[str] = Field(default_factory=list)
     allow_raw_xml: bool = False
 
-    #: Automatically approve roster subscription requests from senders that pass
-    #: the allowlist. Denied for everyone else, so the bot never silently accepts
-    #: unknown contacts.
-    auto_authorize_subscriptions: bool = True
+    #: Roster subscription policy:
+    #: ``approve_allowed`` confirms allowlisted senders and rejects others;
+    #: ``ignore`` leaves requests unanswered; ``reject_all`` rejects everyone.
+    subscription_policy: Literal["approve_allowed", "ignore", "reject_all"] = "approve_allowed"
+    #: After approving an incoming subscription, request the contact's presence
+    #: (only after an incoming request, never proactively). Needed for DM
+    #: presence triggers; the contact must accept the reciprocal request.
+    request_presence_subscription: bool = False
 
     require_tls: bool = True
 

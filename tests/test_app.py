@@ -216,3 +216,35 @@ async def test_dm_reply_is_redacted(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(app.runtime, "handle_dm", fake_handle_dm)
     await app._handle_dm(MessageEvent(sender_jid="alice@example.com", text="hi"))
     assert fake.sent[-1] == ("dm", "alice@example.com", "the password is ***")
+
+
+def test_subscription_policy_mapping(tmp_path) -> None:
+    app = _app(tmp_path)
+    assert app._subscription_decision("alice@example.com") is True
+    assert app._subscription_decision("mallory@evil.com") is False
+
+    app.config.security = app.config.security.model_copy(update={"subscription_policy": "ignore"})
+    assert app._subscription_decision("alice@example.com") is None
+
+    app.config.security = app.config.security.model_copy(
+        update={"subscription_policy": "reject_all"}
+    )
+    assert app._subscription_decision("alice@example.com") is False
+
+
+def test_wildcard_security_warning(tmp_path, caplog) -> None:
+    from agent.config.models import SecurityConfig
+
+    app = _app(tmp_path)
+    app.config.security = SecurityConfig(
+        allowed_jids=["alice@example.com"],
+        allowed_domains=["*"],
+        allow_wildcard=True,
+        subscription_policy="approve_allowed",
+        request_presence_subscription=True,
+    )
+    with caplog.at_level("WARNING"):
+        app._warn_security_config()
+    assert "Wildcard allowlist" in caplog.text
+    assert "approve_allowed" in caplog.text
+    assert "request_presence_subscription" in caplog.text

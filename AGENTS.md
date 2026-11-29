@@ -243,10 +243,12 @@ errors, so regressions should be treated as failures.
   can be driven from `.env`. An empty/unset `ADMIN_JIDS` means no admins
   (fail-closed) — never default to "everyone".
 - Roster subscriptions: `BaseTransport.subscription_decider` is wired by
-  `AgentApplication` to `authorizer.is_authorized`. Only allowed
-  senders are auto-approved; everyone else is rejected and with no decider
-  nothing is approved (fail closed). Gated by
-  `security.auto_authorize_subscriptions`.
+  `AgentApplication` to `security.subscription_policy`
+  (`approve_allowed`/`ignore`/`reject_all`). `approve_allowed` approves
+  authorized JIDs and rejects others; `ignore` leaves the request unanswered.
+  With `request_presence_subscription`, an approved incoming request also sends
+  a reciprocal `subscribe` (never proactively) so DM presence triggers can
+  work; the contact must accept it.
 - Ignore list (`security/ignore_store.py`, `data/state/ignored.json`) follows
   how XMPP exposes identity: **JIDs and domains are global** (admin-only,
   managed in a DM), **nicks are per-room** (`rooms: {<room-jid>: [nicks]}`,

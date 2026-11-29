@@ -429,3 +429,54 @@ async def test_muc_message_during_join_is_ignored() -> None:
     msg["mucnick"] = "Alice"
     await transport._on_groupchat_message(msg)
     assert seen == []
+
+
+def test_subscription_ignore_decision_does_nothing() -> None:
+    transport = C2STransport(make_config())
+    transport.subscription_decider = lambda jid: None
+    transport.xmpp = None
+    transport._on_subscription_request(_subscription_presence("alice@example.com"))
+
+
+def test_subscription_requests_reciprocal_presence_once() -> None:
+    config = make_config()
+    config.security = config.security.model_copy(update={"request_presence_subscription": True})
+    transport = C2STransport(config)
+    transport.subscription_decider = lambda jid: jid == "alice@example.com"
+
+    class Item:
+        def __init__(self, *, to: bool = False, pending_out: bool = False) -> None:
+            self.state = {"to": to, "pending_out": pending_out}
+            self.authorized = 0
+            self.subscribed = 0
+
+        def __getitem__(self, key: str) -> bool:
+            return bool(self.state[key])
+
+        def authorize(self) -> None:
+            self.authorized += 1
+
+        def unauthorize(self) -> None:
+            raise AssertionError("must not reject an allowed JID")
+
+        def subscribe(self) -> None:
+            self.subscribed += 1
+
+    item = Item()
+
+    class Roster:
+        def __getitem__(self, key):  # noqa: ANN001
+            return item
+
+    class Xmpp:
+        roster = {"agent@example.com": Roster()}
+
+    transport.xmpp = Xmpp()  # type: ignore[assignment]
+    transport._on_subscription_request(_subscription_presence("alice@example.com"))
+    assert item.authorized == 1
+    assert item.subscribed == 1
+
+    # Already subscribed/pending: no duplicate reciprocal request.
+    item.state["to"] = True
+    transport._on_subscription_request(_subscription_presence("alice@example.com"))
+    assert item.subscribed == 1

@@ -676,7 +676,17 @@ pending-action живёт TTL и привязан к scope/JID. В MUC чужо�
 
 - Авторизация до команд/skills: `allowed_jids`, `allowed_domains`,
   `dev_command_jids`, room allowlists.
-- `"*"` в доменах работает только при `allow_wildcard = true`.
+- `allowed_jids` и `allowed_domains` объединяются по **OR**. `"*"` означает
+  «любой домен», а не «только перечисленные JID»; он работает только при
+  `allow_wildcard = true`.
+- `subscription_policy`:
+  - `approve_allowed` — подтверждать allowlisted JID, остальных отклонять;
+  - `ignore` — не отвечать на запросы подписки;
+  - `reject_all` — отклонять всех.
+- `request_presence_subscription = true` — после входящего `subscribe` и
+  approve отправить встречный `subscribe`, чтобы бот получал presence контакта.
+  Контакт должен подтвердить встречный запрос; проактивно бот его не отправляет.
+  Без двусторонней подписки DM `presence_triggers` не сработают.
 - SSRF: блокируются private/loopback/link-local/metadata; редиректы
   перепроверяются, `Authorization` не пересылается на другой host.
 - Prompt injection: внешний контент фенсится (`wrap_untrusted`), control-char
@@ -956,7 +966,8 @@ timeout_seconds = 30
 | `allow_wildcard` | `false` | Разрешить `"*"` в доменах | ✅ |
 | `dev_command_jids` | `[]` | Ботадмины (dev-команды) | ✅ |
 | `allow_raw_xml` | `false` | Гейт для `/raw` | 🚧 команда пока unavailable |
-| `auto_authorize_subscriptions` | `true` | Авто-approve roster subscribe | ✅ |
+| `subscription_policy` | `"approve_allowed"` | `approve_allowed` / `ignore` / `reject_all` | ✅ |
+| `request_presence_subscription` | `false` | Встречный subscribe после входящего approve | ✅ |
 | `require_tls` | `true` | Требовать TLS | 🚧 не подключено; работает `starttls` |
 | `[security.confirmations]` | `{}` | Skill → нужен confirm | ✅ |
 

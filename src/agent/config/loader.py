@@ -88,6 +88,12 @@ def load_config(path: str | Path, *, load_env_file: bool = True) -> AppConfig:
         raise ConfigError(f"Invalid TOML in {config_path}: {exc}") from exc
 
     expanded = expand_env(raw, source=str(config_path))
+    security_raw = expanded.get("security")
+    if isinstance(security_raw, dict) and "auto_authorize_subscriptions" in security_raw:
+        raise ConfigError(
+            "security.auto_authorize_subscriptions was removed; use "
+            'subscription_policy = "approve_allowed" | "ignore" | "reject_all".'
+        )
     try:
         return AppConfig.model_validate(expanded)
     except ValidationError as exc:

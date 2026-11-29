@@ -76,8 +76,9 @@ class BaseTransport:
         self.on_muc_subject: Callable[[MUCSubjectEvent], Awaitable[None]] | None = None
         self.on_connected: Callable[[], Awaitable[None]] | None = None
         self.on_disconnected: Callable[[], Awaitable[None]] | None = None
-        #: Returns whether to approve a roster subscription from a JID.
-        self.subscription_decider: Callable[[str], bool] | None = None
+        #: Returns True (approve), False (reject) or None (ignore) for a roster
+        #: subscription request.
+        self.subscription_decider: Callable[[str], bool | None] | None = None
         self._pubsub_subscriptions = [sub for sub in config.pubsub.subscriptions if sub.enabled]
         self._pep_namespaces = [
             PEP_NAMESPACES[event_type]
@@ -135,15 +136,32 @@ class BaseTransport:
             return
         try:
             from_jid = str(presence["from"].bare)
+            decision = self.subscription_decider(from_jid)
+            if decision is None:
+                log.info("Ignoring roster subscription from %s", from_jid)
+                return
             item = self.xmpp.roster[presence["to"]][presence["from"]]  # type: ignore[union-attr]
-            if self.subscription_decider(from_jid):
+            if decision:
                 log.info("Approving roster subscription from %s", from_jid)
                 item.authorize()
+                if self.config.security.request_presence_subscription:
+                    self._request_presence_subscription(item, from_jid)
             else:
                 log.info("Rejecting roster subscription from %s", from_jid)
                 item.unauthorize()
         except Exception:  # pragma: no cover - roster internals vary
             log.exception("Failed to handle subscription request")
+
+    @staticmethod
+    def _request_presence_subscription(item: Any, jid: str) -> None:
+        """Ask for the contact's presence after approving their subscription."""
+        try:
+            if item["to"] or item["pending_out"]:
+                return
+            item.subscribe()
+            log.info("Requesting reciprocal presence subscription from %s", jid)
+        except Exception:  # pragma: no cover - roster internals vary
+            log.exception("Failed to request reciprocal presence from %s", jid)
 
     def register_muc(self, xmpp: slixmpp.basexmpp.BaseXMPP) -> None:
         """Register MUC support (C2S only)."""
