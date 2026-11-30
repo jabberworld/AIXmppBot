@@ -72,6 +72,13 @@ async def test_command_bypasses_llm(tmp_path) -> None:
     assert client.calls == []  # command never reached the model
 
 
+async def test_unknown_slash_dm_is_ignored(tmp_path) -> None:
+    runtime, client, _, _ = _runtime(tmp_path)
+    assert await runtime.handle_dm("alice@example.com", "/me waves") is None
+    assert await runtime.handle_dm("alice@example.com", "/nope") is None
+    assert client.calls == []
+
+
 async def test_forget_clears_memory(tmp_path) -> None:
     runtime, client, layout, _ = _runtime(tmp_path)
     # Store something, then forget it.
@@ -84,6 +91,16 @@ async def test_forget_clears_memory(tmp_path) -> None:
     reply = await runtime.handle_dm("alice@example.com", "/forget")
     assert reply is not None
     assert runtime.memory.read(key) == ""
+
+
+async def test_me_slash_in_muc_is_ignored(tmp_path) -> None:
+    runtime, client, _, _ = _runtime(tmp_path)
+    room = RoomConfig(jid="room@conference.example.com", nick="Agent", activation="all")
+    reply = await runtime.handle_muc(
+        room, "alice@example.com", "/me waves", mentioned=True, affiliation="member"
+    )
+    assert reply is None
+    assert client.calls == []
 
 
 async def test_muc_mention_mode_ignores_unmentioned(tmp_path) -> None:

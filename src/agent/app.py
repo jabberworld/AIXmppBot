@@ -25,7 +25,7 @@ from agent.personas.manager import PersonaManager
 from agent.quotas.cost import CostCalculator
 from agent.quotas.manager import QuotaManager
 from agent.quotas.store import SQLiteUsageStore
-from agent.runtime.commands import parse_command
+from agent.runtime.commands import is_unknown_slash_command, parse_command
 from agent.runtime.deferred import DeferredQueue, DeferredTask, DeferredWorker
 from agent.runtime.presence_triggers import PresenceStateStore, PresenceTriggerManager
 from agent.runtime.pubsub_triggers import PubSubTriggerManager
@@ -521,6 +521,9 @@ class AgentApplication:
             log.info("Dropping unauthorized DM from %s", jid)
             return
 
+        if is_unknown_slash_command(event.text):
+            log.debug("Ignoring unknown slash message from %s", jid)
+            return
         is_command = parse_command(event.text) is not None
         if not is_command:
             await self._safe_chat_state(jid, "composing")

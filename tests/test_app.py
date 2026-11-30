@@ -66,6 +66,26 @@ async def test_command_does_not_send_composing(tmp_path, monkeypatch) -> None:
     assert all(state[1] != "composing" for state in fake.chat_states)
 
 
+async def test_unknown_slash_does_not_send_chat_state(tmp_path, monkeypatch) -> None:
+    app = _app(tmp_path)
+    fake = FakeTransport()
+    app.transport = fake
+    called = False
+
+    async def fake_handle_dm(jid, text, *, message_id=None, attachment_urls=None):
+        nonlocal called
+        called = True
+        return "should not happen"
+
+    monkeypatch.setattr(app.runtime, "handle_dm", fake_handle_dm)
+
+    await app._handle_dm(MessageEvent(sender_jid="alice@example.com", text="/me waves"))
+
+    assert not called
+    assert fake.sent == []
+    assert fake.chat_states == []
+
+
 async def test_unauthorized_dm_never_reaches_runtime(tmp_path) -> None:
     app = _app(tmp_path)
     fake = FakeTransport()

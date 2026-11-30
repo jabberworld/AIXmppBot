@@ -28,7 +28,12 @@ from agent.memory.summarize import Compactor
 from agent.net.attachments import AttachmentBundle, AttachmentHandler
 from agent.personas.manager import PersonaManager
 from agent.quotas.manager import QuotaManager, QuotaSnapshot
-from agent.runtime.commands import CommandContext, CommandHandler, parse_command
+from agent.runtime.commands import (
+    CommandContext,
+    CommandHandler,
+    is_unknown_slash_command,
+    parse_command,
+)
 from agent.runtime.loop import AgentLoop, LoopOutcome
 from agent.runtime.prompts import build_system_message
 from agent.runtime.rooms import RoomController
@@ -194,6 +199,9 @@ class AgentRuntime:
         if not decision.allowed:
             log.info("Ignoring DM from unauthorized %s (%s)", jid, decision.reason)
             return None
+        if is_unknown_slash_command(text):
+            log.debug("Ignoring unknown slash message from %s", jid)
+            return None
 
         scope = self.dm_scope(jid)
         session = self._session(scope, budget=self.config.llm.dm_history_token_budget)
@@ -268,6 +276,9 @@ class AgentRuntime:
                 room.jid,
                 decision.reason,
             )
+            return None
+        if is_unknown_slash_command(text):
+            log.debug("Ignoring unknown slash message from %s in %s", sender_jid, room.jid)
             return None
 
         scope = self.room_scope(room.jid)

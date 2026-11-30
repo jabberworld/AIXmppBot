@@ -146,7 +146,7 @@ def test_status_in_russian(tmp_path: Path) -> None:
     assert "Сообщений в сессии" in result.reply
 
 
-def test_unknown_command_in_russian(tmp_path: Path) -> None:
+def test_unknown_command_is_ignored_in_russian(tmp_path: Path) -> None:
     config = make_config()
     layout = DataLayout(tmp_path / "data")
     store = FilesystemSessionStore(layout.memory_dir)
@@ -154,8 +154,7 @@ def test_unknown_command_in_russian(tmp_path: Path) -> None:
     session = _session(layout, store)
 
     result = handler.dispatch("/nope", _context(config, session, translator=Translator("ru")))
-    assert result is not None
-    assert "Неизвестная команда" in result.reply
+    assert result is None
 
 
 def test_help_in_english_default(tmp_path: Path) -> None:

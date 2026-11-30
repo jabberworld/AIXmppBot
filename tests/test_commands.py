@@ -3,7 +3,14 @@
 from __future__ import annotations
 
 from agent.llm.tokenizer import TokenEstimator
-from agent.runtime.commands import CommandContext, CommandHandler, parse_command
+from agent.runtime.commands import (
+    KNOWN_COMMANDS,
+    CommandContext,
+    CommandHandler,
+    is_known_command,
+    is_unknown_slash_command,
+    parse_command,
+)
 from agent.runtime.sessions import Session
 
 
@@ -30,6 +37,23 @@ def test_parse_command_extracts_name_and_args() -> None:
     assert parse_command("/history 50") == ("history", ["50"])
     assert parse_command("hello /new") is None
     assert parse_command("/") is None
+
+
+def test_known_and_unknown_slash_commands() -> None:
+    assert "ping" in KNOWN_COMMANDS
+    assert is_known_command("PING")
+    assert is_unknown_slash_command("/me waves")
+    assert is_unknown_slash_command("/nope")
+    assert is_unknown_slash_command("/")
+    assert not is_unknown_slash_command("/ping")
+    assert not is_unknown_slash_command("hello /ping")
+
+
+def test_unknown_command_is_not_handled(config, layout, session_store) -> None:
+    handler = CommandHandler(config)
+    session = _session(layout, session_store)
+    assert handler.dispatch("/me waves", _context(config, session)) is None
+    assert handler.dispatch("/nope", _context(config, session)) is None
 
 
 def test_user_commands(config, layout, session_store) -> None:

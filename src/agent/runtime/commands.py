@@ -7,6 +7,7 @@ in ``security.dev_command_jids``; ``/raw`` additionally requires
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -101,6 +102,52 @@ def parse_command(text: str) -> tuple[str, list[str]] | None:
     return parts[0].lower(), parts[1:]
 
 
+def is_known_command(name: str) -> bool:
+    """Whether *name* is a command this bot handles."""
+    return name.strip().lower() in _COMMAND_METHODS
+
+
+def is_unknown_slash_command(text: str) -> bool:
+    """Whether *text* is a slash-prefixed message this bot must ignore."""
+    stripped = text.strip()
+    if not stripped.startswith("/"):
+        return False
+    parsed = parse_command(stripped)
+    return parsed is None or not is_known_command(parsed[0])
+
+
+_COMMAND_METHODS: dict[str, str] = {
+    "new": "_cmd_new",
+    "reset": "_cmd_reset",
+    "forget": "_cmd_forget",
+    "status": "_cmd_status",
+    "ping": "_cmd_ping",
+    "help": "_cmd_help",
+    "start": "_cmd_help",
+    "persona": "_cmd_persona",
+    "skills": "_cmd_skills",
+    "skill": "_cmd_skill",
+    "join": "_cmd_join",
+    "leave": "_cmd_leave",
+    "rooms": "_cmd_rooms",
+    "mode": "_cmd_mode",
+    "subject": "_cmd_subject",
+    "invite": "_cmd_invite",
+    "ignore": "_cmd_ignore",
+    "unignore": "_cmd_unignore",
+    "debug": "_cmd_debug",
+    "context": "_cmd_context",
+    "history": "_cmd_history",
+    "tier": "_cmd_tier",
+    "usage": "_cmd_usage",
+    "cost": "_cmd_cost",
+    "raw": "_cmd_raw",
+    "tasks": "_cmd_tasks",
+    "task": "_cmd_task",
+}
+KNOWN_COMMANDS = frozenset(_COMMAND_METHODS)
+
+
 class CommandHandler:
     """Dispatches slash commands against a :class:`CommandContext`."""
 
@@ -113,41 +160,14 @@ class CommandHandler:
         if parsed is None:
             return None
         name, args = parsed
+        if not is_known_command(name):
+            return None
         context.translator = context.translator or self.translator
         return self._run(name, args, context)
 
     def _run(self, name: str, args: list[str], context: CommandContext) -> CommandResult:
-        handler = {
-            "new": self._cmd_new,
-            "reset": self._cmd_reset,
-            "forget": self._cmd_forget,
-            "status": self._cmd_status,
-            "ping": self._cmd_ping,
-            "help": self._cmd_help,
-            "start": self._cmd_help,
-            "persona": self._cmd_persona,
-            "skills": self._cmd_skills,
-            "skill": self._cmd_skill,
-            "join": self._cmd_join,
-            "leave": self._cmd_leave,
-            "rooms": self._cmd_rooms,
-            "mode": self._cmd_mode,
-            "subject": self._cmd_subject,
-            "invite": self._cmd_invite,
-            "ignore": self._cmd_ignore,
-            "unignore": self._cmd_unignore,
-            "debug": self._cmd_debug,
-            "context": self._cmd_context,
-            "history": self._cmd_history,
-            "tier": self._cmd_tier,
-            "usage": self._cmd_usage,
-            "cost": self._cmd_cost,
-            "raw": self._cmd_raw,
-            "tasks": self._cmd_tasks,
-            "task": self._cmd_task,
-        }.get(name)
-        if handler is None:
-            return CommandResult(handled=True, reply=context.tr("command.unknown", name=name))
+        method_name = _COMMAND_METHODS[name]
+        handler: Callable[[list[str], CommandContext], CommandResult] = getattr(self, method_name)
         return handler(args, context)
 
     # -- user commands ---------------------------------------------------

@@ -314,6 +314,9 @@ download_timeout = 30.0
 | `/ignore`, `/unignore` | JID/домен — админы; ник — owner комнаты | ignore-list |
 | `/debug`, `/context`, `/history`, `/tier`, `/raw` | админы | диагностика |
 
+Неизвестные slash-сообщения (например `/me` или опечатка `/hlep`) молча
+игнорируются: ответа нет, в LLM они не передаются и chat state не меняют.
+
 ## Personas
 
 Personas — это директории с `persona.toml` и Markdown-документами
