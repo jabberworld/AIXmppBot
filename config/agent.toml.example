@@ -217,8 +217,14 @@ file = "logs/agent.log"
 [[rooms]]
 jid = "room@conference.example.com"
 nick = "AI-Agent"
-activation = "mention"   # "mention" or "all"
+# ignore | address | mention | all. "address" (default) requires the message
+# to start with the bot nick/alias followed by ':' or ','; "mention" reacts to
+# the nick anywhere; "all" reacts to everything; "ignore" stays silent except
+# for slash commands (messages are still recorded in room context).
+activation = "address"
 history_token_budget = 80000
+# Runtime changes: /mode, /settings, /set. Only whitelisted overrides are
+# persisted in data/state/room_settings.json (never the full RoomConfig).
 # Minimum MUC affiliation when no allowed_jids/global allowlist mode is active:
 # "none" (any occupant), "member" (default; excludes guests), "admin", "owner".
 # Bot administrators always bypass this check.
@@ -232,6 +238,7 @@ min_affiliation = "member"
 # clear_memory = ["owner"]
 # manage_persona = ["owner"]
 # change_mode = ["owner", "admin"]
+# change_access = ["owner", "admin"]
 # ignore_nicks = ["owner", "admin"]
 # set_subject = ["owner", "admin"]
 # invite = ["owner", "admin"]

@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 from slixmpp.stanza import Message
 
 from agent.config.models import RoomConfig
-from agent.xmpp.base import _is_mention, _muc_nick, _presence_jid, strip_mention
+from agent.xmpp.base import _is_address, _is_mention, _muc_nick, _presence_jid, strip_mention
 from agent.xmpp.client import C2STransport
 from agent.xmpp.component import ComponentTransport
 from agent.xmpp.events import MessageEvent, MUCMessageEvent
@@ -78,6 +78,23 @@ def test_mention_is_word_bounded() -> None:
     assert _is_mention("AI: help me", room)
     assert _is_mention("@ai help me", room)
     assert _is_mention("please ai help", room)
+
+
+def test_address_detection() -> None:
+    room = RoomConfig(
+        jid="room@conference.example.com",
+        nick="AI-Agent",
+        aliases=["agent", "bot"],
+    )
+    assert _is_address("AI-Agent, help", room)
+    assert _is_address("AI-Agent: help", room)
+    assert _is_address("  agent : help", room)
+    assert _is_address("BOT, help", room)
+    assert not _is_address("@AI-Agent help", room)
+    assert not _is_address("AI-Agent help", room)
+    assert not _is_address("please agent: help", room)
+    assert not _is_address("AI-AgentX, help", room)
+    assert not _is_address("AI-Agent; help", room)
 
 
 def test_strip_mention_variants() -> None:
@@ -180,11 +197,36 @@ async def test_groupchat_message_decoded() -> None:
     assert room.jid == "room@conference.example.com"
     assert event.nick == "Alice"
     assert event.mentioned
+    assert not event.addressed
     # The leading mention is stripped before the text reaches the runtime.
     assert event.text == "help"
     # No muc#user/item -> real JID unknown -> anonymous placeholder + flag.
     assert event.anonymous is True
     assert event.sender_jid == "room@conference.example.com/Alice"
+
+
+async def test_groupchat_address_decoded() -> None:
+    config = make_config()
+    config.rooms = [RoomConfig(jid="room@conference.example.com", nick="AI-Agent")]
+    transport = C2STransport(config)
+    seen: list[MUCMessageEvent] = []
+
+    async def on_muc(room: RoomConfig, event: MUCMessageEvent) -> None:
+        seen.append(event)
+
+    transport.on_muc_message = on_muc
+    msg = Message()
+    msg["from"] = "room@conference.example.com/Alice"
+    msg["type"] = "groupchat"
+    msg["body"] = "AI-Agent, help"
+    msg["mucnick"] = "Alice"
+    msg["id"] = "gc-2"
+    await transport._on_groupchat_message(msg)
+
+    assert len(seen) == 1
+    assert seen[0].addressed
+    assert seen[0].mentioned
+    assert seen[0].text == "help"
 
 
 async def test_groupchat_real_jid_detected() -> None:

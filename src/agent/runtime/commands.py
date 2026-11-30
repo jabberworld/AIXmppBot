@@ -14,6 +14,7 @@ from typing import Any, Protocol
 from agent.config.models import AppConfig, RoomConfig
 from agent.i18n import DEFAULT_LOCALE, Translator, get_translator
 from agent.quotas.manager import QuotaSnapshot
+from agent.runtime.room_settings import ROOM_SETTINGS, parse_room_setting
 from agent.runtime.rooms import RoomController
 from agent.runtime.sessions import Session
 from agent.runtime.skills_state import SkillStateStore
@@ -83,8 +84,8 @@ class CommandResult:
     join_room: RoomConfig | None = None
     #: Room JID the runtime should leave after this command completes.
     leave_room: str | None = None
-    #: ``(room_jid, mode)`` the runtime should persist after this command.
-    set_room_mode: tuple[str, str] | None = None
+    #: ``(room_jid, overrides)`` the runtime should persist after this command.
+    set_room_settings: tuple[str, dict[str, str]] | None = None
     #: ``(room_jid, subject)`` to set after this command.
     set_room_subject: tuple[str, str] | None = None
     #: ``(room_jid, jid, reason)`` to invite after this command.
@@ -131,6 +132,8 @@ _COMMAND_METHODS: dict[str, str] = {
     "leave": "_cmd_leave",
     "rooms": "_cmd_rooms",
     "mode": "_cmd_mode",
+    "settings": "_cmd_settings",
+    "set": "_cmd_set",
     "subject": "_cmd_subject",
     "invite": "_cmd_invite",
     "ignore": "_cmd_ignore",
@@ -371,9 +374,15 @@ class CommandHandler:
         if "@" not in room_jid:
             return CommandResult(handled=True, reply=context.tr("room.invalid_jid"))
         nick = args[1].strip() if len(args) > 1 else self.config.xmpp.nickname
-        activation = "mention"
-        if len(args) > 2 and args[2].lower() in {"all", "mention"}:
-            activation = args[2].lower()
+        activation = "address"
+        if len(args) > 2:
+            parsed = parse_room_setting("activation", args[2])
+            if parsed is None:
+                return CommandResult(
+                    handled=True,
+                    reply=context.tr("room.mode.invalid", mode=args[2]),
+                )
+            activation = parsed
         room = RoomConfig(jid=room_jid, nick=nick, activation=activation)  # type: ignore[arg-type]
         return CommandResult(
             handled=True,
@@ -417,10 +426,11 @@ class CommandHandler:
         )
 
     def _cmd_mode(self, args: list[str], context: CommandContext) -> CommandResult:
-        """Change the activation mode of the current room (owner only).
+        """Change the activation mode of the current room (owner by default).
 
         Usable from inside a public room: affiliation is visible even when the
-        real JID is hidden.
+        real JID is hidden. ``/mode`` is a convenience alias for
+        ``/set activation``.
         """
         room = context.current_room
         if room is None:
@@ -433,13 +443,62 @@ class CommandHandler:
                 handled=True,
                 reply=context.tr("room.mode.current", room=room.jid, mode=room.activation),
             )
-        mode = args[0].strip().lower()
-        if mode not in {"mention", "all"}:
-            return CommandResult(handled=True, reply=context.tr("room.mode.invalid", mode=mode))
+        mode = parse_room_setting("activation", args[0])
+        if mode is None:
+            return CommandResult(
+                handled=True,
+                reply=context.tr("room.mode.invalid", mode=args[0]),
+            )
         return CommandResult(
             handled=True,
             reply=context.tr("room.mode.set", room=room.jid, mode=mode),
-            set_room_mode=(room.jid, mode),
+            set_room_settings=(room.jid, {"activation": mode}),
+        )
+
+    def _cmd_settings(self, args: list[str], context: CommandContext) -> CommandResult:
+        room = context.current_room
+        if room is None:
+            return CommandResult(handled=True, reply=context.tr("room.mode.not_in_room"))
+        policy = context.room_permissions or RoomPermissionPolicy.from_room(room)
+        actions = policy.allowed_actions(affiliation=context.affiliation, is_dev=context.is_dev)
+        allowed = [spec for spec in ROOM_SETTINGS.values() if spec.action in actions]
+        if not allowed:
+            return CommandResult(handled=True, reply=context.tr("room.settings.none"))
+        lines = [context.tr("room.settings.header", room=room.jid)]
+        lines.extend(f"  {spec.key} = {spec.current(room)}" for spec in allowed)
+        return CommandResult(handled=True, reply="\n".join(lines))
+
+    def _cmd_set(self, args: list[str], context: CommandContext) -> CommandResult:
+        room = context.current_room
+        if room is None:
+            return CommandResult(handled=True, reply=context.tr("room.mode.not_in_room"))
+        if len(args) < 2:
+            return CommandResult(handled=True, reply=context.tr("room.set.usage"))
+        key = args[0].strip().lower()
+        spec = ROOM_SETTINGS.get(key)
+        if spec is None:
+            return CommandResult(
+                handled=True,
+                reply=context.tr("room.set.unknown", key=key),
+            )
+        denied = self._require_room_action(context, spec.action)
+        if denied:
+            return denied
+        value = spec.parse(args[1])
+        if value is None:
+            return CommandResult(
+                handled=True,
+                reply=context.tr(
+                    "room.set.invalid",
+                    key=key,
+                    value=args[1],
+                    choices=" | ".join(spec.choices),
+                ),
+            )
+        return CommandResult(
+            handled=True,
+            reply=context.tr("room.set.done", room=room.jid, key=key, value=value),
+            set_room_settings=(room.jid, {key: value}),
         )
 
     def _cmd_subject(self, args: list[str], context: CommandContext) -> CommandResult:

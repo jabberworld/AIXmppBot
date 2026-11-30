@@ -280,7 +280,7 @@ PresenceEvent(
 jid = "room@conference.example.com"
 nick = "AI-Agent"
 
-activation = "mention"
+activation = "address"
 
 history_token_budget = 80000
 ```
@@ -288,21 +288,20 @@ history_token_budget = 80000
 Режимы:
 
 ```text
+ignore
+address
 mention
 all
 ```
 
-В `mention`:
+`address` — default: сообщение должно начинаться с ника/алиаса бота и `:` или
+`,`; `mention` — ник/алиас в тексте где угодно; `all` — каждое сообщение;
+`ignore` — не отвечать, но записывать сообщения в контекст и продолжать
+обрабатывать slash-команды.
 
-```text
-Alice: привет
-Bob: @agent расскажи про XMPP
-Agent: ...
-```
-
-Агент отвечает только если его упомянули.
-
-В `all` отвечает на каждое сообщение.
+Режим меняется в рантайме через `/mode` (алиас `/set activation`) с правом
+`change_mode`; настройка сохраняется как override в
+`data/state/room_settings.json`.
 
 Поддержать:
 
@@ -1790,7 +1789,7 @@ allowed_jids = [
     "bob@example.com"
 ]
 
-activation = "mention"
+activation = "address"
 
 # Если allowed_jids не задан: минимальная MUC affiliation.
 # none | member | admin | owner; по умолчанию member (гости исключены).

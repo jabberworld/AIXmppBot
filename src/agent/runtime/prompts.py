@@ -63,9 +63,16 @@ def build_system_message(
 
 def _room_instructions(room: RoomConfig) -> str:
     nick = room.nick
+    mode_hint = {
+        "ignore": "reply only to slash commands, not normal messages",
+        "address": "reply only when the message starts with your nick/alias followed by ':' or ','",
+        "mention": "reply when your nick/alias is mentioned anywhere",
+        "all": "reply to every message",
+    }.get(room.activation, "")
+    mode_text = f"{room.activation} ({mode_hint})" if mode_hint else room.activation
     return (
         f"You are participating in the group chat {room.jid} as '{nick}'.\n"
-        f"Activation mode: {room.activation}.\n"
+        f"Activation mode: {mode_text}.\n"
         "- Messages are from multiple participants; always consider who said what.\n"
         "- Do not impersonate other participants."
     )

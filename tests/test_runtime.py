@@ -111,6 +111,78 @@ async def test_muc_mention_mode_ignores_unmentioned(tmp_path) -> None:
     assert client.calls == []
 
 
+async def test_muc_address_mode_requires_leading_address(tmp_path) -> None:
+    runtime, client, _, _ = _runtime(tmp_path)
+    room = RoomConfig(jid="room@conference.example.com", nick="Agent", activation="address")
+
+    # A bare mention inside the sentence is not enough in address mode.
+    reply = await runtime.handle_muc(
+        room,
+        "alice@example.com",
+        "hello Agent",
+        mentioned=True,
+        addressed=False,
+        affiliation="member",
+    )
+    assert reply is None
+    assert client.calls == []
+    session = runtime._session(runtime.room_scope(room.jid), budget=1000)  # noqa: SLF001
+    assert session.build_context()[-1].content == "[alice@example.com] hello Agent"
+
+    # @nick is a mention, not an address.
+    assert (
+        await runtime.handle_muc(
+            room,
+            "alice@example.com",
+            "@Agent hi",
+            mentioned=True,
+            addressed=False,
+            affiliation="member",
+        )
+        is None
+    )
+
+    client.queue_text("addressed reply")
+    reply = await runtime.handle_muc(
+        room,
+        "alice@example.com",
+        "Agent: hi",
+        mentioned=True,
+        addressed=True,
+        affiliation="member",
+    )
+    assert reply == "addressed reply"
+
+
+async def test_muc_ignore_mode_records_context_but_does_not_reply(tmp_path) -> None:
+    runtime, client, _, _ = _runtime(tmp_path)
+    room = RoomConfig(jid="room@conference.example.com", nick="Agent", activation="ignore")
+
+    reply = await runtime.handle_muc(
+        room,
+        "alice@example.com",
+        "hello room",
+        mentioned=True,
+        addressed=True,
+        affiliation="member",
+    )
+    assert reply is None
+    assert client.calls == []
+    session = runtime._session(runtime.room_scope(room.jid), budget=1000)  # noqa: SLF001
+    assert session.build_context()[-1].content == "[alice@example.com] hello room"
+
+    # Slash commands still work in ignore mode, so the mode can be changed.
+    reply = await runtime.handle_muc(
+        room,
+        "alice@example.com",
+        "/ping",
+        mentioned=False,
+        affiliation="member",
+    )
+    assert reply == "pong"
+    assert client.calls == []
+
+
 async def test_muc_mention_mode_answers_when_mentioned(tmp_path) -> None:
     runtime, client, _, _ = _runtime(tmp_path)
     client.queue_text("Sure, here is the info.")
@@ -263,8 +335,11 @@ async def test_room_owner_can_change_mode(tmp_path) -> None:
         async def leave_room(self, room_jid):  # pragma: no cover
             pass
 
-        def set_room_mode(self, room_jid: str, mode: str) -> None:
-            self.modes.append((room_jid, mode))
+        def update_room_settings(self, room_jid: str, updates: dict[str, str]) -> bool:
+            mode = updates.get("activation")
+            if mode is not None:
+                self.modes.append((room_jid, mode))
+            return True
 
         def list_rooms(self):
             return []
@@ -462,8 +537,8 @@ async def test_room_subject_and_invite_dispatch_to_controller(tmp_path) -> None:
         async def invite_to_room(self, room_jid: str, jid: str, reason: str = "") -> None:
             self.invites.append((room_jid, jid, reason))
 
-        def set_room_mode(self, room_jid, mode):  # pragma: no cover
-            pass
+        def update_room_settings(self, room_jid, updates):  # pragma: no cover
+            return True
 
         def list_rooms(self):
             return []

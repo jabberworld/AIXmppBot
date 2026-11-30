@@ -198,8 +198,12 @@ errors, so regressions should be treated as failures.
   `AgentRuntime.pending` (per scope, TTL, bound to the requesting JID) and asks
   yes/no. Only `_resolve_confirmation` executes the stored action. In MUC, only
   the original sender may confirm.
-- MUC `mention` mode: reply only when the nick/alias is mentioned (unmentioned
-  messages are still recorded to room context); `all` mode replies to everything.
+- MUC activation modes: `ignore` (no replies; slash commands still work),
+  `address` (default; only a leading nick/alias followed by `:` or `,`),
+  `mention` (nick/alias anywhere) and `all`. Non-activated messages are recorded
+  to room context. `/mode` is an alias for `/set activation`; mutable room
+  settings (`activation`, `min_affiliation`) are stored as overrides in
+  `data/state/room_settings.json` (never the full `RoomConfig`).
   A leading mention is stripped from the message before it reaches the runtime
   (`strip_mention`), so ``AI: /persona list`` is recognised as the command and
   the bot's name does not pollute the prompt. Mention detection is word-boundary
@@ -271,8 +275,8 @@ errors, so regressions should be treated as failures.
   registers the room on the transport and persists it to
   `data/state/rooms.json` (`RoomStore`). Config-defined rooms and runtime rooms
   share the transport's room map; C2S rejoins them all on reconnect.
-- Room-wide actions (`/mode`, `/new`, `/reset`, `/forget`, persona changes and
-  nick ignore) are guarded by `security/room_permissions.py`. Defaults are
+- Room-wide actions (`/mode`, `/settings`, `/set`, `/new`, `/reset`, `/forget`,
+  persona changes and nick ignore) are guarded by `security/room_permissions.py`. Defaults are
   owner-only; bot admins (`dev_command_jids`) are always allowed. A room can
   grant an action to `admin`/`member` via `[rooms.permissions]`; unknown actions
   or roles fail at config validation. Slash commands are always intercepted

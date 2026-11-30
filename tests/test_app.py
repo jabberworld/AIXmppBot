@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from agent.app import AgentApplication, startup_report
 from agent.config.models import RoomConfig
 from agent.errors import LLMConnectionError
@@ -31,6 +33,47 @@ class FakeTransport:
 def _app(tmp_path, **overrides) -> AgentApplication:
     config = make_config(**overrides)
     return AgentApplication(config, data_dir=str(tmp_path))
+
+
+def test_room_settings_override_applied_on_startup(tmp_path) -> None:
+    config = make_config()
+    config.rooms = [RoomConfig(jid="room@conference.example.com", nick="AI-Agent")]
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "room_settings.json").write_text(
+        json.dumps(
+            {
+                "room@conference.example.com": {
+                    "activation": "all",
+                    "min_affiliation": "admin",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    app = AgentApplication(config, data_dir=str(tmp_path))
+    room = app.transport.room_for("room@conference.example.com")
+    assert room is not None
+    assert room.activation == "all"
+    assert room.min_affiliation == "admin"
+
+
+def test_update_room_settings_validates_and_persists(tmp_path) -> None:
+    config = make_config()
+    config.rooms = [RoomConfig(jid="room@conference.example.com", nick="AI-Agent")]
+    app = AgentApplication(config, data_dir=str(tmp_path))
+
+    assert app.update_room_settings("room@conference.example.com", {"activation": "mention"})
+    room = app.transport.room_for("room@conference.example.com")
+    assert room is not None and room.activation == "mention"
+
+    assert not app.update_room_settings("room@conference.example.com", {"activation": "nope"})
+    assert not app.update_room_settings("room@conference.example.com", {"password": "x"})
+
+    reloaded = AgentApplication(config, data_dir=str(tmp_path))
+    room = reloaded.transport.room_for("room@conference.example.com")
+    assert room is not None and room.activation == "mention"
 
 
 async def test_dm_sends_composing_then_active(tmp_path, monkeypatch) -> None:
@@ -109,6 +152,7 @@ async def test_muc_reply_sent_to_room(tmp_path, monkeypatch) -> None:
         text,
         *,
         mentioned,
+        addressed=False,
         message_id=None,
         attachment_urls=None,
         anonymous=False,

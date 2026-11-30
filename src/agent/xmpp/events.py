@@ -29,6 +29,9 @@ class MUCMessageEvent:
     nick: str
     text: str
     mentioned: bool = False
+    #: True when the message starts with the bot's nick/alias followed by
+    #: ``:`` or ``,`` (the strict ``address`` activation mode).
+    addressed: bool = False
     message_id: str | None = None
     attachments: list[str] = field(default_factory=list)
     #: True when the sender's real JID is hidden by the room (semi/anonymous),

@@ -256,12 +256,14 @@ class BaseTransport:
         anonymous = real_jid is None
         affiliation = self._occupant_affiliation(room_jid, nick, msg)
         mentioned = _is_mention(body, room)
+        addressed = _is_address(body, room)
         event = MUCMessageEvent(
             room_jid=room_jid,
             sender_jid=sender_jid,
             nick=nick,
             text=strip_mention(body, room),
             mentioned=mentioned,
+            addressed=addressed,
             message_id=msg["id"] or None,
             attachments=_extract_oob(msg),
             anonymous=anonymous,
@@ -664,6 +666,25 @@ def _is_mention(body: str, room: RoomConfig) -> bool:
         if f"@{nick}" in lowered:
             return True
         if re.search(rf"(?<![\w@]){re.escape(nick)}(?![\w])", lowered):
+            return True
+    return False
+
+
+def _is_address(body: str, room: RoomConfig) -> bool:
+    """Whether *body* starts with the bot nick/alias and ``:`` or ``,``.
+
+    This is deliberately stricter than :func:`_is_mention`: ``@nick`` and a
+    bare nick followed by whitespace are mentions, not addresses.
+    """
+    text = body.lstrip()
+    lowered = text.lower()
+    candidates = [room.nick, *room.aliases]
+    for candidate in sorted({c for c in candidates if c}, key=len, reverse=True):
+        nick = candidate.lower()
+        if not lowered.startswith(nick):
+            continue
+        remainder = text[len(nick) :].lstrip()
+        if remainder and remainder[0] in ":,":
             return True
     return False
 

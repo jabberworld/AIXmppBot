@@ -29,6 +29,7 @@ from agent.runtime.commands import is_unknown_slash_command, parse_command
 from agent.runtime.deferred import DeferredQueue, DeferredTask, DeferredWorker
 from agent.runtime.presence_triggers import PresenceStateStore, PresenceTriggerManager
 from agent.runtime.pubsub_triggers import PubSubTriggerManager
+from agent.runtime.room_settings import RoomSettingsStore, apply_room_settings
 from agent.runtime.rooms import RoomStore
 from agent.runtime.runtime import AgentRuntime
 from agent.runtime.scheduling import ScheduleService
@@ -123,6 +124,8 @@ class AgentApplication:
             if skills.get(name) is not None:
                 skills.set_enabled(name, False)
         self.room_store = RoomStore(layout.state_dir / "rooms.json")
+        self.room_settings = RoomSettingsStore(layout.state_dir / "room_settings.json")
+        self.room_settings.load()
         self.ignore_store = IgnoreStore(layout.state_dir / "ignored.json").load()
 
         # Imported lazily so the runtime core never hard-depends on Slixmpp at
@@ -133,6 +136,7 @@ class AgentApplication:
         for room in self.room_store.load():
             RoomPermissionPolicy.from_room(room)  # fail fast on a corrupt policy
             self.transport.register_room(room)
+        self._apply_room_settings()
 
         self.runtime = AgentRuntime(
             config,
@@ -486,6 +490,7 @@ class AgentApplication:
 
     async def join_room(self, room: RoomConfig) -> None:
         """Join a MUC room at runtime and persist it for rejoin after restart."""
+        room = self._room_with_overrides(room)
         self.transport.register_room(room)
         self.room_store.add(room)
         await self.transport.join_muc(room.jid, room.nick, password=room.password)
@@ -503,14 +508,34 @@ class AgentApplication:
     async def invite_to_room(self, room_jid: str, jid: str, reason: str = "") -> None:
         await self.transport.invite_to_muc(room_jid, jid, reason=reason)
 
-    def set_room_mode(self, room_jid: str, mode: str) -> None:
-        """Persist a room's activation mode (owner command from the room)."""
+    def update_room_settings(self, room_jid: str, updates: dict[str, str]) -> bool:
+        """Validate and persist whitelisted runtime settings for a room."""
         room = self.transport.room_for(room_jid)
         if room is None:
-            return
-        updated = room.model_copy(update={"activation": mode})
+            return False
+        try:
+            updated = apply_room_settings(room, updates)
+            self.room_settings.update(room_jid, updates)
+        except Exception:  # noqa: BLE001 - invalid setting/store error must not crash
+            log.exception("Failed to update room settings for %s", room_jid)
+            return False
         self.transport.register_room(updated)
-        self.room_store.add(updated)
+        log.info("Updated runtime settings for %s: %s", room_jid, updates)
+        return True
+
+    def _room_with_overrides(self, room: RoomConfig) -> RoomConfig:
+        overrides = self.room_settings.overrides_for(room.jid)
+        if not overrides:
+            return room
+        try:
+            return apply_room_settings(room, overrides)
+        except Exception:  # noqa: BLE001 - a bad override must not block joins
+            log.warning("Ignoring invalid runtime settings for %s", room.jid, exc_info=True)
+            return room
+
+    def _apply_room_settings(self) -> None:
+        for room in self.transport.rooms():
+            self.transport.register_room(self._room_with_overrides(room))
 
     def list_rooms(self) -> list[RoomConfig]:
         return self.transport.rooms()
@@ -562,6 +587,7 @@ class AgentApplication:
                 event.sender_jid,
                 event.text,
                 mentioned=event.mentioned,
+                addressed=event.addressed,
                 message_id=event.message_id,
                 attachment_urls=event.attachments,
                 anonymous=event.anonymous,

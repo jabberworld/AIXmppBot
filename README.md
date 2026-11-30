@@ -21,11 +21,13 @@ loop with tools, and persists per-user / per-room history and memory.
   automatic reconnect with exponential backoff.
 - **XEP-0114 component transport**, exposing the same runtime interface as C2S.
 - **Direct messages** with per-JID session isolation.
-- **MUC (XEP-0045)** join/rejoin, occupant tracking, `mention` and `all`
-  activation modes, per-room isolation. Access defaults to room
-  `min_affiliation = "member"` (guests/`none` excluded); per-room
+- **MUC (XEP-0045)** join/rejoin, occupant tracking, per-room isolation and
+  `ignore`/`address`/`mention`/`all` activation modes. `address` is the default:
+  the message must start with the bot nick/alias + `:` or `,`. Access defaults
+  to room `min_affiliation = "member"` (guests/`none` excluded); per-room
   `allowed_jids` or `restrict_to_allowed_jids` can override this. Bot
-  administrators always bypass room access checks.
+  administrators always bypass room access checks. Runtime room settings are
+  changed with `/settings` and `/set`.
 - **XEP-0085 chat states** (`composing` / `active` / `paused`).
 - **XEP-0394 message markup**: the assistant's Markdown (`**bold**`, `*italic*`,
   `` `code` ``, `~~deleted~~`, fenced code blocks, lists, quotes) is sent as a
@@ -276,16 +278,18 @@ service user.
 | `/ignore Nick` (or `nick:Nick` / `@Nick`) | Room owner (inside the room): ignore a nick in this room |
 | `/unignore <same>` | Remove an ignore entry |
 | `/ignore` | Show the ignore list (room + global) |
-| `/mode mention\|all` | Room owner (or configured room role): change the bot's activation mode |
-| `/join <room> [nick] [mention\|all]` | Admin: join a public MUC room at runtime |
+| `/mode <mode>` | Room owner (or configured room role): change the bot's activation mode |
+| `/settings` | Show mutable room settings available to you |
+| `/set <key> <value>` | Change a mutable room setting |
+| `/join <room> [nick] [ignore\|address\|mention\|all]` | Admin: join a public MUC room at runtime |
 | `/leave [room]` | Admin: leave a room |
 | `/rooms` | Admin: list active rooms |
 | `/debug`, `/context`, `/history`, `/tier`, `/usage` | Developer commands (JIDs in `ADMIN_JIDS`) |
 
 Commands are handled before the LLM and are never forwarded as prompts.
 `/join`, `/leave`, `/rooms` and developer commands require `ADMIN_JIDS`. In a
-room, room-wide actions (`/new`, `/reset`, `/forget`, persona changes, `/mode`
-and nick ignore) are owner-only by default; bot admins are always allowed, and
+room, room-wide actions (`/new`, `/reset`, `/forget`, persona changes, `/mode`,
+`/settings`, `/set` and nick ignore) are owner-only by default; bot admins are always allowed, and
 `[rooms.permissions]` can grant an action to `admin` or `member`. Joined rooms
 are persisted under `data/state/rooms.json` and rejoined automatically after a
 restart or reconnect.

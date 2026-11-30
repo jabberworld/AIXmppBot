@@ -140,7 +140,7 @@ runtime/       авторизация → сессии → команды → ag
 | --- | --- | --- |
 | C2S, STARTTLS, SASL, reconnect | ✅ | `[xmpp]` |
 | XEP-0114 component | ✅ | `[xmpp]` |
-| DM + MUC (mention/all) | ✅ | `[xmpp]`, `[[rooms]]` |
+| DM + MUC (ignore/address/mention/all) | ✅ | `[xmpp]`, `[[rooms]]` |
 | Chat states XEP-0085 | ✅ | автоматически |
 | Markup XEP-0394 + XHTML-IM | ✅ | автоматически |
 | OOB-вложения | ✅ | `[attachments]` |
@@ -218,15 +218,20 @@ Runtime не знает, какой транспорт используется.
 [[rooms]]
 jid = "room@conference.example.com"
 nick = "AI-Agent"
-activation = "mention"          # "mention" | "all"
+activation = "address"          # ignore | address | mention | all
 history_token_budget = 80000
 restrict_to_allowed_jids = false
 min_affiliation = "member"      # none | member | admin | owner
 ```
 
-- `mention`: отвечает при упоминании ника/алиаса; неупомянутые сообщения
-  записываются в контекст комнаты.
+- `address` (default): отвечает, только если сообщение начинается с ника/алиаса
+  и `:` или `,` — например `Бот, как дела?` или `Бот: как дела?`. `@Бот` и ник
+  внутри предложения не считаются обращением.
+- `mention`: отвечает, если ник/алиас встречается в тексте где угодно.
 - `all`: отвечает на все сообщения.
+- `ignore`: не отвечает на обычные сообщения, но пишет их в контекст комнаты;
+  slash-команды продолжают работать, чтобы можно было вернуть режим.
+- Режим меняется в рантайме: `/mode <mode>` (алиас `/set activation <mode>`).
 - Доступ в комнату проверяется в таком порядке: бот-админ → ignore JID/ника →
   `outcast` → `allowed_jids` → `restrict_to_allowed_jids` → `min_affiliation`.
 - Бот-админ (`security.dev_command_jids`) обходит room-ограничения, включая
@@ -241,6 +246,9 @@ min_affiliation = "member"      # none | member | admin | owner
   JID; анонимные denied.
 - `affiliation` виден и в анонимных комнатах, поэтому `member+` там работает;
   бот-админа в анонимной комнате по JID распознать нельзя.
+- Изменяемые в рантайме настройки комнаты: `/settings` и
+  `/set <key> <value>`. Сейчас это `activation` и `min_affiliation`;
+  сохраняются только эти overrides в `data/state/room_settings.json`.
 - Бот игнорирует свои сообщения, чтобы не зацикливаться.
 - При входе в комнату история не запрашивается (`history maxchars="0"`);
   сообщения с XEP-0203 `<delay/>` (реплей истории/offline) игнорируются, чтобы
@@ -309,7 +317,9 @@ download_timeout = 30.0
 | `/skill delete` | админы | 🚧 вместе с generated skills |
 | `/usage` | все | токены за сегодня (global + свои) |
 | `/cost` | все | стоимость за сегодня |
-| `/mode mention\|all` | owner/по правам | режим комнаты |
+| `/mode <mode>` | owner/по правам | режим комнаты: `ignore`, `address`, `mention`, `all` |
+| `/settings` | owner/по правам | показать изменяемые настройки комнаты |
+| `/set <key> <value>` | owner/по правам | изменить настройку комнаты |
 | `/join`, `/leave`, `/rooms` | админы | управление комнатами |
 | `/ignore`, `/unignore` | JID/домен — админы; ник — owner комнаты | ignore-list |
 | `/debug`, `/context`, `/history`, `/tier`, `/raw` | админы | диагностика |
@@ -389,6 +399,7 @@ recall_limit = 200
 | `data/state/agent.db` | `session_events`, `memory_entries`, `usage`, `scheduler_tasks`, `scheduled_task_defs`, `deferred_tasks`, `schema_migrations` |
 | `data/personas/`, user/room personas | файлы (persona.toml + Markdown) |
 | `data/state/rooms.json` | runtime-комнаты |
+| `data/state/room_settings.json` | runtime-настройки комнат (override только whitelisted-полей) |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/ignored.json` | ignore-list |
 | `data/state/presence.json` | последнее presence |
@@ -1176,8 +1187,8 @@ description.
 | --- | --- | --- |
 | `jid` | — | JID комнаты |
 | `nick` | `"AI-Agent"` | Ник бота |
-| `activation` | `"mention"` | `mention` или `all` |
-| `aliases` | `[]` | Дополнительные имена для mention |
+| `activation` | `"address"` | `ignore`, `address`, `mention` или `all` |
+| `aliases` | `[]` | Дополнительные имена для `address`/`mention` |
 | `history_token_budget` | `80000` | Бюджет контекста комнаты |
 | `allowed_jids` | `[]` | Per-room allowlist реальных JID |
 | `restrict_to_allowed_jids` | `false` | Строгий глобальный allowlist; анонимные denied |
@@ -1186,7 +1197,8 @@ description.
 | `permissions` | `{}` | Per-room role overrides |
 
 `[rooms.permissions]`: `reset_session`, `clear_memory`, `manage_persona`,
-`change_mode`, `ignore_nicks`, `set_subject`, `invite`, `schedule_tasks`.
+`change_mode`, `change_access`, `ignore_nicks`, `set_subject`, `invite`,
+`schedule_tasks`.
 Значения — роли `owner`, `admin`, `member`; по умолчанию только `owner`
 (кроме `schedule_tasks` — owner + admin); ботадмины всегда.
 
@@ -1240,6 +1252,7 @@ description.
 | Путь | Что |
 | --- | --- |
 | `data/state/rooms.json` | runtime-комнаты |
+| `data/state/room_settings.json` | runtime-настройки комнат (override только whitelisted-полей) |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/agent.db` | sessions, memory, usage, scheduler, dynamic tasks и deferred при `backend="sqlite"` |
 | `data/state/usage.db` | токены/стоимость только для filesystem-режима |
@@ -1311,6 +1324,7 @@ State-файлы:
 | Путь | Что |
 | --- | --- |
 | `data/state/rooms.json` | runtime-комнаты |
+| `data/state/room_settings.json` | runtime-настройки комнат (override только whitelisted-полей) |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/agent.db` | sessions, memory, usage, scheduler, dynamic tasks и deferred при `backend="sqlite"` |
 | `data/state/usage.db` | токены/стоимость только для filesystem-режима |

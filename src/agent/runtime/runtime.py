@@ -255,6 +255,7 @@ class AgentRuntime:
         text: str,
         *,
         mentioned: bool,
+        addressed: bool = False,
         message_id: str | None = None,
         attachment_urls: list[str] | None = None,
         anonymous: bool = False,
@@ -311,7 +312,12 @@ class AgentRuntime:
             if command_result is not None:
                 return command_result
 
-        if room.activation == "mention" and not mentioned:
+        should_respond = (
+            room.activation == "all"
+            or (room.activation == "address" and addressed)
+            or (room.activation == "mention" and mentioned)
+        )
+        if not should_respond:
             self._record_room_context(room, sender_jid, text, message_id)
             return None
 
@@ -797,9 +803,10 @@ class AgentRuntime:
             reply = await self._join_room(result.join_room)
         elif result.leave_room is not None:
             reply = await self._leave_room(result.leave_room)
-        elif result.set_room_mode is not None:
-            room_jid, mode = result.set_room_mode
-            self._set_room_mode(room_jid, mode)
+        elif result.set_room_settings is not None:
+            room_jid, updates = result.set_room_settings
+            if not self._update_room_settings(room_jid, updates):
+                reply = self.translator.t("room.set.failed")
         elif result.set_room_subject is not None:
             room_jid, subject = result.set_room_subject
             reply = await self._set_room_subject(room_jid, subject)
@@ -808,13 +815,14 @@ class AgentRuntime:
             reply = await self._invite_to_room(room_jid, target, reason)
         return reply
 
-    def _set_room_mode(self, room_jid: str, mode: str) -> None:
+    def _update_room_settings(self, room_jid: str, updates: dict[str, str]) -> bool:
         if self.rooms is None:
-            return
+            return False
         try:
-            self.rooms.set_room_mode(room_jid, mode)
+            return self.rooms.update_room_settings(room_jid, updates)
         except Exception:  # noqa: BLE001 - report, never crash
-            log.exception("Failed to set mode for room %s", room_jid)
+            log.exception("Failed to update settings for room %s", room_jid)
+            return False
 
     async def _set_room_subject(self, room_jid: str, subject: str) -> str:
         if self.rooms is None:

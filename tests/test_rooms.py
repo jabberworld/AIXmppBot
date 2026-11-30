@@ -20,6 +20,7 @@ class FakeRoomController:
         self.joined: list[RoomConfig] = []
         self.left: list[str] = []
         self.modes: list[tuple[str, str]] = []
+        self.settings: list[tuple[str, dict[str, str]]] = []
         self.subjects: list[tuple[str, str]] = []
         self.invites: list[tuple[str, str, str]] = []
 
@@ -37,11 +38,15 @@ class FakeRoomController:
     async def invite_to_room(self, room_jid: str, jid: str, reason: str = "") -> None:
         self.invites.append((room_jid, jid, reason))
 
-    def set_room_mode(self, room_jid: str, mode: str) -> None:
-        self.modes.append((room_jid, mode))
+    def update_room_settings(self, room_jid: str, updates: dict[str, str]) -> bool:
         room = self._rooms.get(room_jid.lower())
-        if room is not None:
-            self._rooms[room_jid.lower()] = room.model_copy(update={"activation": mode})
+        if room is None:
+            return False
+        self.settings.append((room_jid, dict(updates)))
+        if "activation" in updates:
+            self.modes.append((room_jid, updates["activation"]))
+        self._rooms[room_jid.lower()] = room.model_copy(update=updates)
+        return True
 
     def list_rooms(self) -> list[RoomConfig]:
         return list(self._rooms.values())
@@ -84,7 +89,7 @@ def test_join_parses_room_and_nick(tmp_path: Path) -> None:
     assert result.join_room is not None
     assert result.join_room.jid == "room@conference.example.com"
     assert result.join_room.nick == "MyBot"
-    assert result.join_room.activation == "mention"
+    assert result.join_room.activation == "address"
 
 
 def test_join_activation_argument(tmp_path: Path) -> None:
@@ -93,6 +98,14 @@ def test_join_activation_argument(tmp_path: Path) -> None:
     assert result is not None
     assert result.join_room is not None
     assert result.join_room.activation == "all"
+
+
+def test_join_rejects_unknown_activation(tmp_path: Path) -> None:
+    handler, context, _ = _setup(tmp_path, is_dev=True)
+    result = handler.dispatch("/join room@conference.example.com MyBot sometimes", context)
+    assert result is not None
+    assert result.join_room is None
+    assert "Unknown mode" in result.reply
 
 
 def test_join_requires_argument(tmp_path: Path) -> None:
@@ -169,7 +182,7 @@ def _room_context(
     tmp_path: Path,
     *,
     affiliation: str,
-    activation: str = "mention",
+    activation: str = "address",
     is_dev: bool = False,
     permissions: dict[str, list[str]] | None = None,
     personas: RecordingPersonas | None = None,
@@ -209,7 +222,10 @@ def test_mode_owner_can_set(tmp_path: Path) -> None:
     handler, context, controller = _room_context(tmp_path, affiliation="owner")
     result = handler.dispatch("/mode all", context)
     assert result is not None
-    assert result.set_room_mode == ("room@conference.example.com", "all")
+    assert result.set_room_settings == (
+        "room@conference.example.com",
+        {"activation": "all"},
+    )
     assert "set to 'all'" in result.reply
 
 
@@ -217,7 +233,7 @@ def test_mode_non_owner_denied(tmp_path: Path) -> None:
     handler, context, _ = _room_context(tmp_path, affiliation="member")
     result = handler.dispatch("/mode all", context)
     assert result is not None
-    assert result.set_room_mode is None
+    assert result.set_room_settings is None
     assert "permission" in result.reply.lower()
 
 
@@ -226,7 +242,7 @@ def test_mode_anonymous_owner_denied_without_affiliation(tmp_path: Path) -> None
     handler, context, _ = _room_context(tmp_path, affiliation="")
     result = handler.dispatch("/mode all", context)
     assert result is not None
-    assert result.set_room_mode is None
+    assert result.set_room_settings is None
 
 
 def test_mode_reports_current_without_args(tmp_path: Path) -> None:
@@ -240,7 +256,7 @@ def test_mode_invalid_value(tmp_path: Path) -> None:
     handler, context, _ = _room_context(tmp_path, affiliation="owner")
     result = handler.dispatch("/mode sometimes", context)
     assert result is not None
-    assert result.set_room_mode is None
+    assert result.set_room_settings is None
     assert "Unknown mode" in result.reply
 
 
@@ -250,6 +266,51 @@ def test_mode_requires_room_context(tmp_path: Path) -> None:
     result = handler.dispatch("/mode all", context)
     assert result is not None
     assert "inside a room" in result.reply
+
+
+def test_settings_owner_lists_mutable_values(tmp_path: Path) -> None:
+    handler, context, _ = _room_context(tmp_path, affiliation="owner")
+    result = handler.dispatch("/settings", context)
+    assert result is not None
+    assert "activation = address" in result.reply
+    assert "min_affiliation = member" in result.reply
+
+
+def test_settings_member_has_none(tmp_path: Path) -> None:
+    handler, context, _ = _room_context(tmp_path, affiliation="member")
+    result = handler.dispatch("/settings", context)
+    assert result is not None
+    assert "no mutable settings" in result.reply.lower()
+
+
+def test_set_min_affiliation_owner(tmp_path: Path) -> None:
+    handler, context, _ = _room_context(tmp_path, affiliation="owner")
+    result = handler.dispatch("/set min_affiliation admin", context)
+    assert result is not None
+    assert result.set_room_settings == (
+        "room@conference.example.com",
+        {"min_affiliation": "admin"},
+    )
+
+
+def test_set_min_affiliation_requires_owner(tmp_path: Path) -> None:
+    handler, context, controller = _room_context(tmp_path, affiliation="member")
+    result = handler.dispatch("/set min_affiliation none", context)
+    assert result is not None
+    assert result.set_room_settings is None
+    assert "permission" in result.reply.lower()
+    assert controller.settings == []
+
+
+def test_set_unknown_and_invalid_value(tmp_path: Path) -> None:
+    handler, context, _ = _room_context(tmp_path, affiliation="owner")
+    unknown = handler.dispatch("/set password secret", context)
+    assert unknown is not None and unknown.set_room_settings is None
+    assert "Unknown setting" in unknown.reply
+
+    invalid = handler.dispatch("/set activation sometimes", context)
+    assert invalid is not None and invalid.set_room_settings is None
+    assert "Invalid value" in invalid.reply
 
 
 # -- room-wide permissions ---------------------------------------------------

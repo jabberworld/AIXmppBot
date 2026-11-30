@@ -30,6 +30,7 @@ class RoomAction(StrEnum):
     SET_SUBJECT = "set_subject"
     INVITE = "invite"
     SCHEDULE_TASKS = "schedule_tasks"
+    CHANGE_ACCESS = "change_access"
 
 
 ROOM_ROLES = frozenset({"owner", "admin", "member", "none"})

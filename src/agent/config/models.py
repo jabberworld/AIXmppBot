@@ -96,7 +96,7 @@ class RoomConfig(BaseModel):
 
     jid: str
     nick: str = "AI-Agent"
-    activation: Literal["mention", "all"] = "mention"
+    activation: Literal["ignore", "address", "mention", "all"] = "address"
     aliases: list[str] = Field(default_factory=list)
     history_token_budget: int = 80000
 

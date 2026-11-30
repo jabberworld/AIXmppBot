@@ -75,3 +75,11 @@ def test_schedule_tasks_allows_room_admin() -> None:
     assert policy.allows(RoomAction.SCHEDULE_TASKS, affiliation="admin")
     assert not policy.allows(RoomAction.SCHEDULE_TASKS, affiliation="member")
     assert policy.allows(RoomAction.SCHEDULE_TASKS, affiliation="member", is_dev=True)
+
+
+def test_change_access_is_owner_only_by_default() -> None:
+    policy = RoomPermissionPolicy.from_room(RoomConfig(jid="room@conference.example.com"))
+    assert policy.allows(RoomAction.CHANGE_ACCESS, affiliation="owner")
+    assert not policy.allows(RoomAction.CHANGE_ACCESS, affiliation="admin")
+    assert not policy.allows(RoomAction.CHANGE_ACCESS, affiliation="member")
+    assert policy.allows(RoomAction.CHANGE_ACCESS, affiliation="member", is_dev=True)
