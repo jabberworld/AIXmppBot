@@ -336,6 +336,10 @@ max_user_personas = 5
 default_persona = "general-assistant"
 ```
 
+Встроенная `general-assistant` разрешает `web_search`, `url_fetch`,
+`memory_store`, `memory_recall` и `schedule_task`. Если у persona задан явный
+список `skills`, инструменты вне него модели не показываются.
+
 Модель может создать persona через tool `persona_create`; в MUC это разрешено
 только роли с правом `manage_persona`. Имена нормализуются (NFC, lower),
 поддерживают Unicode (включая кириллицу) и `. _ -`.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -196,3 +197,10 @@ def test_create_persona_escapes_description_and_skills(tmp_path: Path, globals_d
     assert persona.definition.description == description
     assert persona.tier == "standard"
     assert persona.skills == ["web_search"]
+
+
+def test_default_persona_exposes_schedule_task() -> None:
+    root = Path(__file__).resolve().parents[1]
+    body = (root / "config/personas/general-assistant/persona.toml").read_text(encoding="utf-8")
+    defaults = tomllib.loads(body)["persona"]["defaults"]
+    assert "schedule_task" in defaults["skills"]

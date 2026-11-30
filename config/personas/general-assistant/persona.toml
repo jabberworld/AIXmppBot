@@ -11,6 +11,7 @@ skills = [
     "url_fetch",
     "memory_store",
     "memory_recall",
+    "schedule_task",
 ]
 
 max_tokens_per_message = 8192
