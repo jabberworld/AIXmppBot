@@ -270,6 +270,13 @@ min_affiliation = "member"
 # run_at = "2026-01-01T09:00:00Z"
 # jid = "alice@example.com"
 # prompt = "Remind me about the release."
+# notify_if_away = true       # queue a missed-reminder notification if away
+#
+# For a config-defined room task, set the recipient explicitly:
+# room_jid = "room@conference.example.com"
+# notify_if_away = true
+# notify_jid = "alice@example.com"
+# notify_nick = "Alice"
 
 # --- Presence triggers (Phase 4) ---
 # Fire once on a contact's online/offline transition (initial presence after

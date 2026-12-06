@@ -154,5 +154,9 @@
   "room.set.unknown": "Неизвестная настройка «{key}». Список: /settings.",
   "room.set.invalid": "Неверное значение «{value}» для {key}. Допустимо: {choices}.",
   "room.set.done": "Настройка {key} для {room} установлена в «{value}».",
-  "room.set.failed": "Не удалось применить настройку комнаты."
+  "room.set.failed": "Не удалось применить настройку комнаты.",
+  "missed.header": "Пока вас не было:",
+  "missed.item": "{time} — {text}",
+  "schedule.updated": "Задача {id} обновлена: notify_if_away={flag}.",
+  "schedule.update.flag_required": "Для action=update нужен notify_if_away=true|false."
 }

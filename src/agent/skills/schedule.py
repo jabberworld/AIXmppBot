@@ -13,10 +13,11 @@ from agent.skills.base import BaseSkill, SkillContext, SkillResult
 class ScheduleTaskSkill(BaseSkill):
     skill_name = "schedule_task"
     skill_description = (
-        "Create, list or delete reminders and recurring tasks for the current "
-        "conversation. Use ISO 8601 with an offset for one-shot times, or a "
-        "five-field cron expression / interval for recurring tasks. Tasks are "
-        "delivered to this DM or room."
+        "Create, list, update or delete reminders and recurring tasks for the "
+        "current conversation. Use ISO 8601 with an offset for one-shot times, "
+        "or a five-field cron expression / interval for recurring tasks. Tasks "
+        "are delivered to this DM or room. Set notify_if_away=true when the "
+        "user asks to be told about a reminder that fired while they were away."
     )
     required_capabilities = ["schedule"]
     schema = {
@@ -24,7 +25,7 @@ class ScheduleTaskSkill(BaseSkill):
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["create", "list", "delete"],
+                "enum": ["create", "list", "update", "delete"],
                 "description": "Operation to perform.",
             },
             "prompt": {
@@ -55,7 +56,14 @@ class ScheduleTaskSkill(BaseSkill):
             },
             "task_id": {
                 "type": "string",
-                "description": "Task id for action=delete.",
+                "description": "Task id for action=update/delete.",
+            },
+            "notify_if_away": {
+                "type": "boolean",
+                "description": (
+                    "Notify the task creator in the same channel if the reminder "
+                    "fires while they are away."
+                ),
             },
         },
         "required": ["action"],
@@ -74,6 +82,8 @@ class ScheduleTaskSkill(BaseSkill):
             return self._create(arguments, context)
         if action == "list":
             return self._list(context)
+        if action == "update":
+            return self._update(arguments, context)
         if action == "delete":
             task_id = str(arguments.get("task_id", "")).strip()
             if not task_id:
@@ -102,6 +112,7 @@ class ScheduleTaskSkill(BaseSkill):
             schedule=str(arguments.get("schedule", "") or ""),
             interval_seconds=interval_seconds,
             timezone=str(arguments.get("timezone", "") or ""),
+            notify_if_away=bool(arguments.get("notify_if_away", False)),
         )
         if stored is None:
             return SkillResult.failure(tr.t("schedule.error", error=error))
@@ -112,6 +123,29 @@ class ScheduleTaskSkill(BaseSkill):
         return SkillResult.success(
             tr.t("schedule.created", id=task.id, when=when, timezone=task.timezone),
             task_id=task.id,
+            notify_if_away=task.notify_if_away,
+        )
+
+    def _update(self, arguments: dict[str, Any], context: SkillContext) -> SkillResult:
+        tr = get_translator()
+        task_id = str(arguments.get("task_id", "")).strip()
+        if not task_id:
+            return SkillResult.failure(tr.t("schedule.usage.delete"))
+        enabled = arguments.get("notify_if_away")
+        if not isinstance(enabled, bool):
+            return SkillResult.failure(tr.t("schedule.update.flag_required"))
+        stored, error = self.service.set_notify_if_away(
+            jid=context.jid,
+            room_jid=context.room_jid,
+            task_id=task_id,
+            enabled=enabled,
+        )
+        if stored is None:
+            return SkillResult.failure(tr.t("schedule.error", error=error))
+        return SkillResult.success(
+            tr.t("schedule.updated", id=task_id, flag=str(enabled).lower()),
+            task_id=task_id,
+            notify_if_away=enabled,
         )
 
     def _list(self, context: SkillContext) -> SkillResult:
@@ -125,7 +159,8 @@ class ScheduleTaskSkill(BaseSkill):
             when = task.schedule or (
                 f"every {task.interval_seconds}s" if task.interval_seconds else task.run_at
             )
-            lines.append(f"{task.id}: {when} — {task.prompt}")
+            flag = "on" if task.notify_if_away else "off"
+            lines.append(f"{task.id}: {when} — {task.prompt} (notify_if_away={flag})")
         return SkillResult.success("\n".join(lines), count=len(tasks))
 
 

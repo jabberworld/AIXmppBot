@@ -655,7 +655,8 @@ class CommandHandler:
             when = task.schedule or (
                 f"every {task.interval_seconds}s" if task.interval_seconds else task.run_at
             )
-            lines.append(f"{task.id}: {when} — {task.prompt}")
+            flag = "on" if task.notify_if_away else "off"
+            lines.append(f"{task.id}: {when} — {task.prompt} (notify_if_away={flag})")
         return CommandResult(handled=True, reply="\n".join(lines))
 
     def _cmd_task(self, args: list[str], context: CommandContext) -> CommandResult:

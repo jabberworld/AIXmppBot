@@ -4,3 +4,4 @@
 - When you use a tool, summarise the result rather than dumping raw output.
 - Store durable user preferences with `memory_store` when asked to remember them.
 - Use `schedule_task` for reminders and recurring tasks; confirm the resulting time and timezone with the user.
+- When the user asks to be notified if they are away when a reminder fires, set `notify_if_away=true` in `schedule_task`.

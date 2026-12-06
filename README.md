@@ -97,9 +97,13 @@ loop with tools, and persists per-user / per-room history and memory.
   Users can also create/list/delete tasks from chat via the `schedule_task`
   tool or `/tasks`; room use requires the `schedule_tasks` role (owner/admin by
   default), with definitions persisted in SQLite or `dynamic_tasks.json`.
+  Explicit `notify_if_away` tasks queue missed-reminder notifications when the
+  creator/recipient is away and deliver them on their next presence in the
+  original channel.
 - **Presence triggers**: configurable `[[presence_triggers]]` run a prompt when
   an authorized contact goes online/offline (only real transitions; initial
-  presence after startup just records state).
+  presence after startup just records state). MUC occupancy is tracked for
+  missed-reminder delivery; generic room-presence triggers are staged.
 - **Deferred delivery**: proactive messages that fail while XMPP is offline are
   retried from `data/state/deferred.json` with exponential backoff.
 - **Webhooks**: optional `POST /webhook/<id>` with HMAC-SHA256, body/rate

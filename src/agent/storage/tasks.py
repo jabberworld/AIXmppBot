@@ -99,7 +99,8 @@ class SQLiteTaskDefinitionStore:
         with self.db.connect() as connection:
             rows = connection.execute(
                 "SELECT id, owner_scope, owner_jid, target_jid, room_jid, prompt, "
-                "kind, schedule, interval_seconds, run_at, timezone, enabled, created_at "
+                "kind, schedule, interval_seconds, run_at, timezone, enabled, created_at, "
+                "notify_if_away, notify_jid, notify_nick "
                 "FROM scheduled_task_defs ORDER BY created_at, id"
             ).fetchall()
         tasks: list[StoredTask] = []
@@ -115,6 +116,9 @@ class SQLiteTaskDefinitionStore:
                     run_at=str(row[9] or ""),
                     timezone=str(row[10] or ""),
                     enabled=bool(row[11]),
+                    notify_if_away=bool(row[13]),
+                    notify_jid=str(row[14] or ""),
+                    notify_nick=str(row[15] or ""),
                 )
                 tasks.append(
                     StoredTask(
@@ -134,8 +138,9 @@ class SQLiteTaskDefinitionStore:
             connection.execute(
                 "INSERT OR REPLACE INTO scheduled_task_defs "
                 "(id, owner_scope, owner_jid, target_jid, room_jid, prompt, kind, "
-                "schedule, interval_seconds, run_at, timezone, enabled, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "schedule, interval_seconds, run_at, timezone, enabled, created_at, "
+                "notify_if_away, notify_jid, notify_nick) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     task.id,
                     stored.owner_scope,
@@ -150,6 +155,9 @@ class SQLiteTaskDefinitionStore:
                     task.timezone,
                     1 if task.enabled else 0,
                     stored.created_at,
+                    1 if task.notify_if_away else 0,
+                    task.notify_jid,
+                    task.notify_nick,
                 ),
             )
             connection.commit()

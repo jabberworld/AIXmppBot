@@ -57,6 +57,9 @@ class PresenceEvent:
     show: str = ""
     #: Room JID when this presence came from a MUC occupant.
     room_jid: str | None = None
+    #: MUC nickname and whether the real JID is hidden.
+    nick: str = ""
+    anonymous: bool = False
 
 
 @dataclass(frozen=True)

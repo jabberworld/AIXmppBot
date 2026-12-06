@@ -140,7 +140,10 @@ errors, so regressions should be treated as failures.
   tasks live in `scheduled_task_defs` (SQLite) or `data/state/dynamic_tasks.json`,
   are scoped to the owner JID or room, limited to 20 per scope, and are managed
   by `ScheduleService` / the `schedule_task` skill; room use requires the
-  `schedule_tasks` room action (default owner+admin). `next_run`/`last_run`
+  `schedule_tasks` room action (default owner+admin). `notify_if_away` tasks
+  queue missed reminders for their creator (same channel) with optional config
+  `notify_jid`/`notify_nick`; state lives in `data/state/missed_reminders.json`.
+  `next_run`/`last_run`
   persist in `data/state/scheduler.json`; a missed run is executed once on the
   next tick. Targets must be authorized JIDs or configured rooms; scheduled
   turns go through the normal loop, quota and persistence paths and never
@@ -170,8 +173,9 @@ errors, so regressions should be treated as failures.
   changes are recorded in the room transcript. Moderation is staged.
 - Presence triggers (`runtime/presence_triggers.py`) fire once on an authorized
   contact's online/offline transition. Initial presence after startup only
-  records state; MUC presence events are ignored. State lives in
-  `data/state/presence.json`.
+  records state for DM triggers. MUC occupancy is tracked in
+  `data/state/room_presence.json` for missed-reminder delivery (generic room
+  triggers staged). DM state lives in `data/state/presence.json`.
 - Runtime `/skill enable|disable` toggles a registered skill and persists the
   disabled set in `data/state/skills.json`; `/skill info` shows declared
   capabilities and effective grants. Deleting skills is staged with generated

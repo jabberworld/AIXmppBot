@@ -52,7 +52,9 @@ class ScheduleService:
         schedule: str = "",
         interval_seconds: int | None = None,
         timezone: str = "",
+        notify_if_away: bool = False,
     ) -> tuple[StoredTask | None, str]:
+        owner_jid = jid.strip()
         jid = bare_jid(jid)
         prompt = prompt.strip()
         if not prompt:
@@ -117,12 +119,13 @@ class ScheduleService:
             interval_seconds=interval_seconds or 0,
             run_at=run_at,
             timezone=task_timezone,
+            notify_if_away=notify_if_away,
             enabled=True,
         )
         stored = StoredTask(
             task=task,
             owner_scope=owner_scope,
-            owner_jid=jid,
+            owner_jid=owner_jid if room_jid else jid,
             created_at=now.isoformat(),
         )
         try:
@@ -137,6 +140,53 @@ class ScheduleService:
             return None, "Could not persist the scheduled task."
         log.info("Created scheduled task %s for %s", task.id, owner_scope)
         return stored, ""
+
+    def get(self, task_id: str) -> StoredTask | None:
+        return next((item for item in self.store.load() if item.task.id == task_id), None)
+
+    def set_notify_if_away(
+        self,
+        *,
+        jid: str,
+        room_jid: str | None,
+        task_id: str,
+        enabled: bool,
+    ) -> tuple[StoredTask | None, str]:
+        owner_jid = jid.strip()
+        owner_key = _owner_key(owner_jid, room_jid)
+        scope = (
+            self.layout.scope_for_room(room_jid) if room_jid else self.layout.scope_for_user(jid)
+        )
+        stored = next(
+            (
+                item
+                for item in self.store.load()
+                if item.task.id == task_id and item.owner_scope == scope
+            ),
+            None,
+        )
+        if stored is None:
+            return None, "Scheduled task not found."
+        if _owner_key(stored.owner_jid, room_jid) != owner_key:
+            return None, "Only the task creator can change this setting."
+        task = stored.task.model_copy(update={"notify_if_away": enabled})
+        updated = StoredTask(
+            task=task,
+            owner_scope=stored.owner_scope,
+            owner_jid=stored.owner_jid,
+            created_at=stored.created_at,
+        )
+        try:
+            self.scheduler.update_task(task)
+            self.store.add(updated)
+        except Exception:  # noqa: BLE001 - roll back scheduler definition
+            log.exception("Failed to update scheduled task %s", task_id)
+            try:
+                self.scheduler.update_task(stored.task)
+            except Exception:  # noqa: BLE001
+                log.exception("Failed to roll back scheduled task %s", task_id)
+            return None, "Could not update the scheduled task."
+        return updated, ""
 
     def list_for_scope(self, owner_scope: str) -> list[StoredTask]:
         return [task for task in self.store.load() if task.owner_scope == owner_scope]
@@ -167,6 +217,13 @@ class ScheduleService:
         self.store.delete(task_id)
         log.info("Deleted scheduled task %s from %s", task_id, scope)
         return True
+
+
+def _owner_key(jid: str, room_jid: str | None) -> str:
+    raw = jid.strip().lower()
+    if room_jid and raw.startswith(room_jid.strip().lower() + "/"):
+        return raw
+    return bare_jid(raw)
 
 
 def _parse_at(value: str, tz: tzinfo) -> datetime:

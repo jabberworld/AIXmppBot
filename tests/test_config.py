@@ -442,3 +442,34 @@ min_affiliation = "guest"
     )
     with pytest.raises(ConfigError):
         validate_config(_write(tmp_path, invalid))
+
+
+def test_task_notify_if_away_fields(tmp_path: Path) -> None:
+    body = (
+        VALID
+        + """
+[[tasks]]
+id = "reminder"
+jid = "alice@example.com"
+run_at = "2026-12-01T09:00:00Z"
+prompt = "Remind me"
+notify_if_away = true
+
+[[rooms]]
+jid = "room@conference.example.com"
+nick = "Agent"
+
+[[tasks]]
+id = "room_reminder"
+room_jid = "room@conference.example.com"
+interval_seconds = 3600
+prompt = "Room reminder"
+notify_if_away = true
+notify_jid = "alice@example.com"
+notify_nick = "Alice"
+"""
+    )
+    config = validate_config(_write(tmp_path, body))
+    assert config.tasks[0].notify_if_away is True
+    assert config.tasks[1].notify_jid == "alice@example.com"
+    assert config.tasks[1].notify_nick == "Alice"

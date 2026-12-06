@@ -289,6 +289,8 @@ class BaseTransport:
                 available=available,
                 status=pres["status"] or "",
                 room_jid=room_jid,
+                nick=nick,
+                anonymous=bool(jid.startswith(f"{room_jid}/")),
             )
         )
 

@@ -83,6 +83,71 @@ async def test_create_delay_and_delete(tmp_path: Path) -> None:
     assert not service.delete(jid="alice@example.com", room_jid=None, task_id=stored.task.id)
 
 
+async def test_notify_if_away_create_and_update(tmp_path: Path) -> None:
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    service, scheduler, store = _service(tmp_path, now=now)
+    stored, error = service.create(
+        jid="alice@example.com",
+        room_jid=None,
+        prompt="remind me",
+        delay_seconds=60,
+        notify_if_away=True,
+    )
+    assert error == "" and stored is not None
+    assert stored.task.notify_if_away is True
+
+    updated, error = service.set_notify_if_away(
+        jid="alice@example.com",
+        room_jid=None,
+        task_id=stored.task.id,
+        enabled=False,
+    )
+    assert error == "" and updated is not None
+    assert updated.task.notify_if_away is False
+    assert scheduler.list_tasks()[0].notify_if_away is False
+    assert store.load()[0].task.notify_if_away is False
+
+
+async def test_only_creator_can_update_notify_flag(tmp_path: Path) -> None:
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    service, _, _ = _service(tmp_path, now=now)
+    stored, error = service.create(
+        jid="alice@example.com",
+        room_jid="room@conference.example.com",
+        prompt="room reminder",
+        interval_seconds=120,
+    )
+    assert error == "" and stored is not None
+    denied, error = service.set_notify_if_away(
+        jid="bob@example.com",
+        room_jid="room@conference.example.com",
+        task_id=stored.task.id,
+        enabled=True,
+    )
+    assert denied is None
+    assert "creator" in error
+
+
+async def test_schedule_skill_can_update_notify_flag(tmp_path: Path) -> None:
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    service, _, _ = _service(tmp_path, now=now)
+    skill = ScheduleTaskSkill(service)
+    context = SkillContext(jid="alice@example.com")
+    created = await skill.execute(
+        {"action": "create", "prompt": "remind me", "delay_seconds": 60},
+        context,
+    )
+    assert created.ok
+    task_id = created.data["task_id"]
+    updated = await skill.execute(
+        {"action": "update", "task_id": task_id, "notify_if_away": True},
+        context,
+    )
+    assert updated.ok
+    listed = await skill.execute({"action": "list"}, context)
+    assert "notify_if_away=on" in listed.content
+
+
 async def test_room_tasks_are_scoped_to_room(tmp_path: Path) -> None:
     now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
     service, _, _ = _service(tmp_path, now=now)
@@ -155,6 +220,9 @@ def test_sqlite_task_store_roundtrip(tmp_path: Path) -> None:
         jid="alice@example.com",
         interval_seconds=60,
         timezone="Europe/Moscow",
+        notify_if_away=True,
+        notify_jid="alice@example.com",
+        notify_nick="Alice",
     )
     stored = StoredTask(
         task=task,
@@ -167,5 +235,8 @@ def test_sqlite_task_store_roundtrip(tmp_path: Path) -> None:
     assert len(loaded) == 1
     assert loaded[0].task.id == "dyn_test"
     assert loaded[0].task.timezone == "Europe/Moscow"
+    assert loaded[0].task.notify_if_away is True
+    assert loaded[0].task.notify_jid == "alice@example.com"
+    assert loaded[0].task.notify_nick == "Alice"
     assert store.delete("dyn_test")
     assert store.load() == []

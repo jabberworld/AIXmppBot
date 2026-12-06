@@ -215,6 +215,14 @@ class TaskConfig(BaseModel):
     interval_seconds: int = 0
     run_at: str = ""
     timezone: str = ""
+    #: Queue a missed-reminder notification if the creator/recipient was away
+    #: when this task fired. Explicit opt-in; default false.
+    notify_if_away: bool = False
+    #: For config-defined room tasks: the JID whose presence determines
+    #: "away" and who receives the in-room notification.
+    notify_jid: str = ""
+    #: Optional nick to mention for ``notify_jid`` in a room.
+    notify_nick: str = ""
     enabled: bool = True
 
     @field_validator("id", "prompt")

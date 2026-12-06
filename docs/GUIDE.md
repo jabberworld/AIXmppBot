@@ -400,6 +400,8 @@ recall_limit = 200
 | `data/personas/`, user/room personas | файлы (persona.toml + Markdown) |
 | `data/state/rooms.json` | runtime-комнаты |
 | `data/state/room_settings.json` | runtime-настройки комнат (override только whitelisted-полей) |
+| `data/state/room_presence.json` | occupancy комнат для missed-reminder |
+| `data/state/missed_reminders.json` | очередь missed-уведомлений |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/ignored.json` | ignore-list |
 | `data/state/presence.json` | последнее presence |
@@ -777,7 +779,11 @@ id = "reminder"
 run_at = "2026-12-01T09:00:00Z"
 jid = "alice@example.com"
 prompt = "Напомни про релиз."
+notify_if_away = true
 ```
+
+Для config-задачи в комнате получатель задаётся явно:
+`room_jid`, `notify_if_away = true`, `notify_jid`, опционально `notify_nick`.
 
 - Ровно один из `schedule`, `interval_seconds`, `run_at`.
 - Цель — авторизованный JID или настроенная комната.
@@ -789,6 +795,11 @@ prompt = "Напомни про релиз."
 - Cron: `*`, списки, диапазоны, шаги; `0`/`7` = воскресенье.
 - `[agent].timezone` задаёт IANA-зону для prompt и cron/naive `run_at`;
   `[[tasks]].timezone` переопределяет её для конкретной задачи.
+- `notify_if_away = true` включает missed-reminder: если получатель отсутствовал,
+  уведомление будет доставлено при следующем появлении **в том же канале**
+  (DM → DM, комната → комната с упоминанием ника).
+- Для config-задачи в комнате нужен `notify_jid`; `notify_nick` задаёт ник для
+  упоминания. Без известного ника уведомление всё равно отправляется без него.
 
 #### Задачи из чата (`schedule_task`)
 
@@ -796,7 +807,8 @@ prompt = "Напомни про релиз."
 `schedule_task`; вручную доступны `/tasks` и `/task delete <id>`.
 
 - Аргументы: `action`, `prompt`, `at` (ISO 8601), `delay_seconds`, `schedule`
-  (cron), `interval_seconds`, `timezone`, `task_id`.
+  (cron), `interval_seconds`, `timezone`, `task_id`, `notify_if_away`.
+- `action=update` меняет `notify_if_away` у задачи; только создатель.
 - Ровно один из `at` / `delay_seconds` / `schedule` / `interval_seconds`.
 - Лимиты: 20 задач на scope, `interval_seconds >= 60`, prompt <= 1000 символов.
 - Recurring-задачи создаются сразу, без confirmation; одноразовые — тоже.
@@ -808,6 +820,9 @@ prompt = "Напомни про релиз."
 - Определения задач хранятся в SQLite (`scheduled_task_defs`) или
   `data/state/dynamic_tasks.json` для filesystem-backend; состояние запусков —
   в scheduler-хранилище.
+- Missed-уведомления хранятся в `data/state/missed_reminders.json`; occupancy
+  комнат — в `data/state/room_presence.json`. Generic room-presence triggers
+  запланированы на следующий этап.
 
 ### Presence triggers
 
@@ -1205,8 +1220,8 @@ description.
 ### `[[tasks]]`, `[[presence_triggers]]`
 
 `[[tasks]]`: `id`, `prompt`, `jid` или `room_jid`, ровно один из `schedule`
-(cron), `interval_seconds`, `run_at`, плюс `enabled` и необязательный
-`timezone`.
+(cron), `interval_seconds`, `run_at`, плюс `enabled`, необязательный
+`timezone`, `notify_if_away`, `notify_jid`, `notify_nick`.
 
 `[[presence_triggers]]`: `id`, `jid`, `event` (`online`/`offline`), `prompt`,
 `enabled`.
@@ -1253,6 +1268,8 @@ description.
 | --- | --- |
 | `data/state/rooms.json` | runtime-комнаты |
 | `data/state/room_settings.json` | runtime-настройки комнат (override только whitelisted-полей) |
+| `data/state/room_presence.json` | occupancy комнат для missed-reminder |
+| `data/state/missed_reminders.json` | очередь missed-уведомлений |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/agent.db` | sessions, memory, usage, scheduler, dynamic tasks и deferred при `backend="sqlite"` |
 | `data/state/usage.db` | токены/стоимость только для filesystem-режима |
@@ -1325,6 +1342,8 @@ State-файлы:
 | --- | --- |
 | `data/state/rooms.json` | runtime-комнаты |
 | `data/state/room_settings.json` | runtime-настройки комнат (override только whitelisted-полей) |
+| `data/state/room_presence.json` | occupancy комнат для missed-reminder |
+| `data/state/missed_reminders.json` | очередь missed-уведомлений |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/agent.db` | sessions, memory, usage, scheduler, dynamic tasks и deferred при `backend="sqlite"` |
 | `data/state/usage.db` | токены/стоимость только для filesystem-режима |

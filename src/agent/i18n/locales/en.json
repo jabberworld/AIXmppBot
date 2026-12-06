@@ -154,5 +154,9 @@
   "room.set.unknown": "Unknown setting '{key}'. Use /settings.",
   "room.set.invalid": "Invalid value '{value}' for {key}. Use: {choices}.",
   "room.set.done": "Setting {key} for {room} set to '{value}'.",
-  "room.set.failed": "Could not apply the room setting."
+  "room.set.failed": "Could not apply the room setting.",
+  "missed.header": "While you were away:",
+  "missed.item": "{time} — {text}",
+  "schedule.updated": "Scheduled task {id} updated: notify_if_away={flag}.",
+  "schedule.update.flag_required": "action=update requires notify_if_away=true|false."
 }

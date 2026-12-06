@@ -137,6 +137,18 @@ class Scheduler:
         self._initialize_missing(self.clock())
         self._save()
 
+    def update_task(self, task: TaskConfig) -> None:
+        """Replace a task definition without resetting its run state."""
+        self._load()
+        if task.id not in self._task_ids:
+            raise ValueError(f"unknown scheduled task id: {task.id}")
+        self.tasks = [item if item.id != task.id else task for item in self.tasks]
+        if task.schedule:
+            self._crons[task.id] = parse_cron(task.schedule)
+        else:
+            self._crons.pop(task.id, None)
+        self._save()
+
     def remove_task(self, task_id: str) -> bool:
         self._load()
         before = len(self.tasks)

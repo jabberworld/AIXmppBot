@@ -27,8 +27,10 @@ from agent.quotas.manager import QuotaManager
 from agent.quotas.store import SQLiteUsageStore
 from agent.runtime.commands import is_unknown_slash_command, parse_command
 from agent.runtime.deferred import DeferredQueue, DeferredTask, DeferredWorker
+from agent.runtime.missed import MissedReminder, MissedReminderStore
 from agent.runtime.presence_triggers import PresenceStateStore, PresenceTriggerManager
 from agent.runtime.pubsub_triggers import PubSubTriggerManager
+from agent.runtime.room_presence import RoomPresenceStore
 from agent.runtime.room_settings import RoomSettingsStore, apply_room_settings
 from agent.runtime.rooms import RoomStore
 from agent.runtime.runtime import AgentRuntime
@@ -37,6 +39,7 @@ from agent.runtime.skills_state import SkillStateStore
 from agent.scheduler.scheduler import Scheduler
 from agent.search import build_search_provider
 from agent.search.base import SearchProvider
+from agent.security.authorization import bare_jid
 from agent.security.capabilities import CapabilityGrant
 from agent.security.credentials import EnvCredentialStore, Redactor
 from agent.security.ignore_store import IgnoreStore
@@ -212,6 +215,8 @@ class AgentApplication:
             self._run_presence_trigger,
             is_allowed=self.runtime.authorizer.is_authorized,
         )
+        self.room_presence = RoomPresenceStore(layout.state_dir / "room_presence.json").load()
+        self.missed = MissedReminderStore(layout.state_dir / "missed_reminders.json").load()
         self.deferred_queue = DeferredQueue(
             deferred_path,
             config.deferred,
@@ -431,28 +436,73 @@ class AgentApplication:
         )
         if reply is None:
             return
+        channel, recipient, nick = self._missed_recipient(task, room)
+        if task.notify_if_away and recipient:
+            if channel == "room":
+                assert room is not None
+                if not self.room_presence.is_present(room.jid, jid=recipient, nick=nick):
+                    self.missed.add(
+                        task_id=task.id,
+                        channel="room",
+                        recipient_jid=recipient,
+                        room_jid=room.jid,
+                        nick=nick,
+                        prompt=self.redactor.redact(task.prompt),
+                        result=self.redactor.redact(reply),
+                    )
+            else:
+                available = self.presence.state.available.get(bare_jid(recipient))
+                if available is False:
+                    self.missed.add(
+                        task_id=task.id,
+                        channel="dm",
+                        recipient_jid=recipient,
+                        prompt=self.redactor.redact(task.prompt),
+                        result=self.redactor.redact(reply),
+                    )
+                    return
         if room is not None:
             await self._deliver_proactive_muc(room.jid, reply)
         else:
             await self._deliver_proactive_dm(task.jid, reply)
 
-    async def _deliver_proactive_dm(self, jid: str, body: str) -> None:
+    def _missed_recipient(self, task: TaskConfig, room: RoomConfig | None) -> tuple[str, str, str]:
+        if room is None:
+            return "dm", task.jid, ""
+        stored = self.scheduling.get(task.id) if self.scheduling is not None else None
+        recipient = (stored.owner_jid if stored is not None else "") or task.notify_jid
+        nick = task.notify_nick
+        if recipient and not nick:
+            prefix = room.jid.lower() + "/"
+            if recipient.lower().startswith(prefix):
+                nick = recipient.split("/", 1)[1]
+            else:
+                nick = self.room_presence.nick_for(room.jid, recipient)
+        return "room", recipient, nick
+
+    async def _deliver_proactive_dm(self, jid: str, body: str) -> bool:
         safe = self.redactor.redact(body)
         try:
             await self.transport.send_message(jid, safe)
+            return True
         except Exception:  # noqa: BLE001 - retry via the deferred queue
             log.exception("Failed to deliver proactive DM to %s; deferring", jid)
             if self.deferred_queue.config.enabled:
                 self.deferred_queue.enqueue(kind="message", payload=safe, target_jid=jid)
+                return True
+            return False
 
-    async def _deliver_proactive_muc(self, room_jid: str, body: str) -> None:
+    async def _deliver_proactive_muc(self, room_jid: str, body: str) -> bool:
         safe = self.redactor.redact(body)
         try:
             await self.transport.send_muc_message(room_jid, safe)
+            return True
         except Exception:  # noqa: BLE001 - retry via the deferred queue
             log.exception("Failed to deliver proactive MUC message to %s; deferring", room_jid)
             if self.deferred_queue.config.enabled:
                 self.deferred_queue.enqueue(kind="message", payload=safe, room_jid=room_jid)
+                return True
+            return False
 
     async def _deliver_deferred(self, task: DeferredTask) -> None:
         if task.kind == "message":
@@ -634,6 +684,48 @@ class AgentApplication:
         log.debug("Presence: %s available=%s", event.jid, event.available)
         if event.room_jid is None:
             await self.presence.handle(event.jid, event.available)
+            if event.available:
+                await self._notify_missed_dm(event.jid)
+            return
+        room = self.transport.room_for(event.room_jid)
+        if room is not None and event.nick and event.nick == room.nick:
+            return
+        self.room_presence.update(
+            event.room_jid,
+            jid=event.jid,
+            nick=event.nick,
+            available=event.available,
+        )
+        if event.available:
+            await self._notify_missed_room(event.room_jid, jid=event.jid, nick=event.nick)
+
+    async def _notify_missed_dm(self, jid: str) -> None:
+        if not self.runtime.authorizer.is_authorized(jid):
+            return
+        items = self.missed.pending_dm(jid)
+        if not items:
+            return
+        body = self._missed_text(items)
+        if await self._deliver_proactive_dm(jid, body):
+            self.missed.mark_delivered([item.id for item in items])
+
+    async def _notify_missed_room(self, room_jid: str, *, jid: str, nick: str) -> None:
+        items = self.missed.pending_room(room_jid, jid=jid, nick=nick)
+        if not items:
+            return
+        body = self._missed_text(items)
+        if nick:
+            body = f"{nick}: {body}"
+        if await self._deliver_proactive_muc(room_jid, body):
+            self.missed.mark_delivered([item.id for item in items])
+
+    def _missed_text(self, items: list[MissedReminder]) -> str:
+        lines = [self.runtime.translator.t("missed.header")]
+        for item in items:
+            stamp = item.created_at.replace("T", " ")[:16]
+            text = item.text or item.prompt
+            lines.append(self.runtime.translator.t("missed.item", time=stamp, text=text))
+        return "\n".join(lines)
 
     async def _run_presence_trigger(self, trigger: PresenceTriggerConfig) -> None:
         reply = await self.runtime.handle_scheduled(
