@@ -1456,6 +1456,36 @@ send summary
 
 Настройка должна быть отключаемой.
 
+## Room presence triggers
+
+Поддержать действия при входе участника в MUC:
+
+```toml
+[[room_presence_triggers]]
+id = "alice_birthday"
+room_jid = "room@conference.example.com"
+nick = "Alice"
+recurrence = "once"
+start_at = "2026-12-01T06:00:00+03:00"
+end_at = "2026-12-01T12:00:00+03:00"
+prompt = "Поздравь {nick} с днём рождения."
+```
+
+- только `join`;
+- `once`, `daily`, `weekly`;
+- окна daily/weekly через `window_start`/`window_end`, для weekly — `weekdays`;
+- только реальный переход отсутствие → присутствие; initial sync и уже
+  находящийся участник не срабатывают;
+- daily/weekly — не более одного срабатывания за календарный день;
+- `nick` и/или `jid`, опционально `min_affiliation`;
+- подстановки `{nick}`, `{jid}`, `{room}`, `{affiliation}`;
+- ответ доставляется в ту же комнату;
+- динамические триггеры создаются tool `room_presence_trigger`, вручную —
+  `/triggers` и `/trigger delete`;
+- `manage_triggers` по умолчанию owner+admin; runtime-изменение прав комнаты
+  через `/permission`/`room_permissions`; `change_permissions` не меняется
+  в рантайме.
+
 ---
 
 # 40. PEP

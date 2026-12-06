@@ -76,6 +76,14 @@ class RoomPresenceStore:
         )
         self._flush()
 
+    def available_for(self, room_jid: str, *, jid: str = "", nick: str = "") -> bool | None:
+        room = self.rooms.get(room_jid.strip().lower(), {})
+        for key in self._candidate_keys(room_jid, jid=jid, nick=nick):
+            occupant = room.get(key)
+            if occupant is not None:
+                return occupant.available
+        return None
+
     def is_present(self, room_jid: str, *, jid: str = "", nick: str = "") -> bool:
         room = self.rooms.get(room_jid.strip().lower(), {})
         for key in self._candidate_keys(room_jid, jid=jid, nick=nick):

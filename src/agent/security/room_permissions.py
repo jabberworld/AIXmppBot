@@ -31,6 +31,8 @@ class RoomAction(StrEnum):
     INVITE = "invite"
     SCHEDULE_TASKS = "schedule_tasks"
     CHANGE_ACCESS = "change_access"
+    MANAGE_TRIGGERS = "manage_triggers"
+    CHANGE_PERMISSIONS = "change_permissions"
 
 
 ROOM_ROLES = frozenset({"owner", "admin", "member", "none"})
@@ -38,8 +40,10 @@ _DEFAULT_ROLE = "owner"
 _DEFAULT_ROOM_ROLES: dict[RoomAction, frozenset[str]] = {
     action: frozenset({_DEFAULT_ROLE}) for action in RoomAction
 }
-# Room tasks are shared state: room admins are trusted by default, members are not.
+# Room tasks/triggers are shared state: room admins are trusted by default,
+# members are not. Changing permissions stays owner-only.
 _DEFAULT_ROOM_ROLES[RoomAction.SCHEDULE_TASKS] = frozenset({"owner", "admin"})
+_DEFAULT_ROOM_ROLES[RoomAction.MANAGE_TRIGGERS] = frozenset({"owner", "admin"})
 
 
 @dataclass(frozen=True)

@@ -143,7 +143,13 @@ class SubAgentService:
         enabled = {registration.name for registration in self.skills.all() if registration.enabled}
         parent = parent_allowed if parent_allowed is not None else enabled
         effective = set(definition.skills) & enabled & parent
-        effective -= {"spawn_agent", "persona_create", "schedule_task"}
+        effective -= {
+            "spawn_agent",
+            "persona_create",
+            "schedule_task",
+            "room_presence_trigger",
+            "room_permissions",
+        }
         confirmations = self.skills.confirmations.required
         effective -= {name for name, required in confirmations.items() if required}
         return effective
@@ -153,7 +159,13 @@ class SubAgentService:
         from agent.errors import ConfigError
 
         known = {registration.name for registration in self.skills.all()}
-        forbidden = {"spawn_agent", "persona_create", "schedule_task"}
+        forbidden = {
+            "spawn_agent",
+            "persona_create",
+            "schedule_task",
+            "room_presence_trigger",
+            "room_permissions",
+        }
         for name, definition in self.agents.items():
             if not name.replace("-", "_").replace("_", "").isalnum():
                 raise ConfigError(f"Invalid sub-agent name: {name!r}")

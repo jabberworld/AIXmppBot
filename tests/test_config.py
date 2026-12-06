@@ -473,3 +473,33 @@ notify_nick = "Alice"
     assert config.tasks[0].notify_if_away is True
     assert config.tasks[1].notify_jid == "alice@example.com"
     assert config.tasks[1].notify_nick == "Alice"
+
+
+def test_room_presence_trigger_validation(tmp_path: Path) -> None:
+    body = (
+        VALID
+        + """
+[[rooms]]
+jid = "room@conference.example.com"
+nick = "Agent"
+
+[[room_presence_triggers]]
+id = "birthday"
+room_jid = "room@conference.example.com"
+nick = "Alice"
+recurrence = "once"
+start_at = "2026-12-01T06:00:00+00:00"
+end_at = "2026-12-01T12:00:00+00:00"
+prompt = "Congratulate {nick}"
+"""
+    )
+    config = validate_config(_write(tmp_path, body))
+    assert config.room_presence_triggers[0].nick == "Alice"
+
+    invalid = (
+        body.replace('recurrence = "once"', 'recurrence = "daily"')
+        .replace('start_at = "2026-12-01T06:00:00+00:00"\n', "")
+        .replace('end_at = "2026-12-01T12:00:00+00:00"\n', "")
+    )
+    with pytest.raises(ConfigError):
+        validate_config(_write(tmp_path, invalid))

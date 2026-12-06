@@ -239,6 +239,8 @@ min_affiliation = "member"
 # manage_persona = ["owner"]
 # change_mode = ["owner", "admin"]
 # change_access = ["owner", "admin"]
+# manage_triggers = ["owner", "admin"]   # /triggers and room_presence_trigger
+# change_permissions = ["owner"]         # runtime /permission management
 # ignore_nicks = ["owner", "admin"]
 # set_subject = ["owner", "admin"]
 # invite = ["owner", "admin"]
@@ -277,6 +279,26 @@ min_affiliation = "member"
 # notify_if_away = true
 # notify_jid = "alice@example.com"
 # notify_nick = "Alice"
+
+# --- Room presence triggers ---
+# Run a prompt when a matching occupant joins the room during an active window.
+# Only real join transitions fire; initial occupant sync is ignored.
+#
+# [[room_presence_triggers]]
+# id = "alice_birthday"
+# room_jid = "room@conference.example.com"
+# nick = "Alice"                 # or jid = "alice@example.com"
+# recurrence = "once"
+# start_at = "2026-12-01T06:00:00+03:00"
+# end_at = "2026-12-01T12:00:00+03:00"
+# prompt = "Поздравь {nick} с днём рождения."
+#
+# Daily / weekly windows use window_start/window_end and (for weekly) weekdays:
+# recurrence = "daily"
+# window_start = "06:00"
+# window_end = "12:00"
+# valid_from = "2026-12-01"
+# valid_until = "2026-12-31"
 
 # --- Presence triggers (Phase 4) ---
 # Fire once on a contact's online/offline transition (initial presence after

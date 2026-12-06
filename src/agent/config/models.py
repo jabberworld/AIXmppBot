@@ -252,6 +252,45 @@ class PresenceTriggerConfig(BaseModel):
         return value
 
 
+class RoomPresenceTriggerConfig(BaseModel):
+    """A proactive action when an occupant joins a MUC room."""
+
+    id: str
+    room_jid: str
+    event: Literal["join"] = "join"
+    jid: str = ""
+    nick: str = ""
+    min_affiliation: Literal["none", "member", "admin", "owner"] = "none"
+    recurrence: Literal["once", "daily", "weekly"] = "once"
+    start_at: str = ""
+    end_at: str = ""
+    window_start: str = ""
+    window_end: str = ""
+    weekdays: list[str] = Field(default_factory=list)
+    valid_from: str = ""
+    valid_until: str = ""
+    timezone: str = ""
+    prompt: str
+    enabled: bool = True
+
+    @field_validator("id", "room_jid", "prompt")
+    @classmethod
+    def _non_empty(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be empty")
+        return value
+
+    @field_validator("weekdays")
+    @classmethod
+    def _weekdays(cls, values: list[str]) -> list[str]:
+        allowed = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
+        normalized = [value.strip().lower()[:3] for value in values if value.strip()]
+        if any(value not in allowed for value in normalized):
+            raise ValueError("weekdays must be mon..sun")
+        return normalized
+
+
 class WebhookRouteConfig(BaseModel):
     """One inbound webhook route (SPEC §37)."""
 
@@ -428,6 +467,7 @@ class AppConfig(BaseModel):
     rooms: list[RoomConfig] = Field(default_factory=list)
     tasks: list[TaskConfig] = Field(default_factory=list)
     presence_triggers: list[PresenceTriggerConfig] = Field(default_factory=list)
+    room_presence_triggers: list[RoomPresenceTriggerConfig] = Field(default_factory=list)
 
     def redacted(self) -> dict[str, Any]:
         """Return a JSON-safe view with secrets removed (for logs/startup)."""

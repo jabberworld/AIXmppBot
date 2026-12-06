@@ -291,6 +291,8 @@ class BaseTransport:
                 room_jid=room_jid,
                 nick=nick,
                 anonymous=bool(jid.startswith(f"{room_jid}/")),
+                affiliation=self._occupant_affiliation(room_jid, nick, pres),
+                initial=room_jid in self._joining_rooms,
             )
         )
 

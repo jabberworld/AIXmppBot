@@ -7,6 +7,7 @@ in ``security.dev_command_jids``; ``/raw`` additionally requires
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -14,6 +15,7 @@ from typing import Any, Protocol
 from agent.config.models import AppConfig, RoomConfig
 from agent.i18n import DEFAULT_LOCALE, Translator, get_translator
 from agent.quotas.manager import QuotaSnapshot
+from agent.runtime.room_permissions import validate_permission_override
 from agent.runtime.room_settings import ROOM_SETTINGS, parse_room_setting
 from agent.runtime.rooms import RoomController
 from agent.runtime.sessions import Session
@@ -68,6 +70,8 @@ class CommandContext:
     skill_state: SkillStateStore | None = None
     #: Dynamic scheduling service (``/tasks``, ``/task``). ``None`` disables them.
     scheduling: Any | None = None
+    #: Room-presence trigger service (``/triggers``, ``/trigger``).
+    room_triggers: Any | None = None
 
     def tr(self, key: str, /, **kwargs: object) -> str:
         translator = self.translator or get_translator()
@@ -86,6 +90,8 @@ class CommandResult:
     leave_room: str | None = None
     #: ``(room_jid, overrides)`` the runtime should persist after this command.
     set_room_settings: tuple[str, dict[str, str]] | None = None
+    #: ``(room_jid, action, roles|None)`` permission update.
+    set_room_permission: tuple[str, str, list[str] | None] | None = None
     #: ``(room_jid, subject)`` to set after this command.
     set_room_subject: tuple[str, str] | None = None
     #: ``(room_jid, jid, reason)`` to invite after this command.
@@ -134,6 +140,10 @@ _COMMAND_METHODS: dict[str, str] = {
     "mode": "_cmd_mode",
     "settings": "_cmd_settings",
     "set": "_cmd_set",
+    "permissions": "_cmd_permissions",
+    "permission": "_cmd_permission",
+    "triggers": "_cmd_triggers",
+    "trigger": "_cmd_trigger",
     "subject": "_cmd_subject",
     "invite": "_cmd_invite",
     "ignore": "_cmd_ignore",
@@ -500,6 +510,101 @@ class CommandHandler:
             reply=context.tr("room.set.done", room=room.jid, key=key, value=value),
             set_room_settings=(room.jid, {key: value}),
         )
+
+    def _cmd_permissions(self, args: list[str], context: CommandContext) -> CommandResult:
+        room = context.current_room
+        if room is None:
+            return CommandResult(handled=True, reply=context.tr("room.mode.not_in_room"))
+        policy = context.room_permissions or RoomPermissionPolicy.from_room(room)
+        lines = [context.tr("room.permissions.header", room=room.jid)]
+        lines.extend(
+            f"  {action.value} = {', '.join(sorted(roles))}"
+            for action, roles in sorted(policy.roles.items(), key=lambda item: item[0].value)
+        )
+        return CommandResult(handled=True, reply="\n".join(lines))
+
+    def _cmd_permission(self, args: list[str], context: CommandContext) -> CommandResult:
+        room = context.current_room
+        if room is None:
+            return CommandResult(handled=True, reply=context.tr("room.mode.not_in_room"))
+        denied = self._require_room_action(context, RoomAction.CHANGE_PERMISSIONS)
+        if denied:
+            return denied
+        if len(args) < 2 or args[0].lower() not in {"set", "reset"}:
+            return CommandResult(handled=True, reply=context.tr("room.permission.usage"))
+        subcommand = args[0].lower()
+        action = args[1].strip().lower()
+        if action == RoomAction.CHANGE_PERMISSIONS.value:
+            return CommandResult(handled=True, reply=context.tr("room.permission.locked"))
+        if subcommand == "reset":
+            return CommandResult(
+                handled=True,
+                reply=context.tr("room.permission.reset", action=action),
+                set_room_permission=(room.jid, action, None),
+            )
+        roles: list[str] = []
+        for value in args[2:]:
+            roles.extend(part for part in re.split(r"[,;\s]+", value) if part)
+        try:
+            action, roles = validate_permission_override(action, roles)
+        except Exception as exc:  # noqa: BLE001 - localised validation error
+            return CommandResult(
+                handled=True,
+                reply=context.tr("room.permission.invalid", error=exc),
+            )
+        return CommandResult(
+            handled=True,
+            reply=context.tr("room.permission.set", action=action, roles=",".join(roles)),
+            set_room_permission=(room.jid, action, roles),
+        )
+
+    def _cmd_triggers(self, args: list[str], context: CommandContext) -> CommandResult:
+        room = context.current_room
+        if room is None:
+            return CommandResult(handled=True, reply=context.tr("room.mode.not_in_room"))
+        denied = self._require_room_action(context, RoomAction.MANAGE_TRIGGERS)
+        if denied:
+            return denied
+        if context.room_triggers is None:
+            return CommandResult(handled=True, reply=context.tr("room.trigger.unavailable"))
+        views = context.room_triggers.list(room.jid)
+        if not views:
+            return CommandResult(handled=True, reply=context.tr("room.trigger.none"))
+        lines = [context.tr("room.trigger.list_header")]
+        for view in views:
+            trigger = view.trigger
+            target = trigger.nick or trigger.jid
+            window = (
+                f"{trigger.start_at}..{trigger.end_at}"
+                if trigger.recurrence == "once"
+                else f"{trigger.window_start}-{trigger.window_end}"
+            )
+            lines.append(
+                f"{trigger.id} [{view.source}] join {target} {trigger.recurrence} "
+                f"{window}: {trigger.prompt}"
+            )
+        return CommandResult(handled=True, reply="\n".join(lines))
+
+    def _cmd_trigger(self, args: list[str], context: CommandContext) -> CommandResult:
+        room = context.current_room
+        if room is None:
+            return CommandResult(handled=True, reply=context.tr("room.mode.not_in_room"))
+        denied = self._require_room_action(context, RoomAction.MANAGE_TRIGGERS)
+        if denied:
+            return denied
+        if context.room_triggers is None:
+            return CommandResult(handled=True, reply=context.tr("room.trigger.unavailable"))
+        if len(args) < 2 or args[0].lower() != "delete":
+            return CommandResult(handled=True, reply=context.tr("room.trigger.usage.delete"))
+        trigger_id = args[1].strip()
+        ok, error = context.room_triggers.delete(
+            owner_jid=context.jid,
+            room_jid=room.jid,
+            trigger_id=trigger_id,
+        )
+        if not ok:
+            return CommandResult(handled=True, reply=context.tr("room.trigger.error", error=error))
+        return CommandResult(handled=True, reply=context.tr("room.trigger.deleted", id=trigger_id))
 
     def _cmd_subject(self, args: list[str], context: CommandContext) -> CommandResult:
         room = context.current_room

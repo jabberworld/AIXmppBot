@@ -103,7 +103,8 @@ loop with tools, and persists per-user / per-room history and memory.
 - **Presence triggers**: configurable `[[presence_triggers]]` run a prompt when
   an authorized contact goes online/offline (only real transitions; initial
   presence after startup just records state). MUC occupancy is tracked for
-  missed-reminder delivery; generic room-presence triggers are staged.
+  missed-reminder delivery. Room-presence triggers support one-shot, daily and
+  weekly join windows and are manageable via `room_presence_trigger`/`/triggers`.
 - **Deferred delivery**: proactive messages that fail while XMPP is offline are
   retried from `data/state/deferred.json` with exponential backoff.
 - **Webhooks**: optional `POST /webhook/<id>` with HMAC-SHA256, body/rate
@@ -288,6 +289,10 @@ service user.
 | `/join <room> [nick] [ignore\|address\|mention\|all]` | Admin: join a public MUC room at runtime |
 | `/leave [room]` | Admin: leave a room |
 | `/rooms` | Admin: list active rooms |
+| `/triggers` | List room-presence triggers |
+| `/trigger delete <id>` | Delete a dynamic room trigger |
+| `/permissions` | Show room permission roles |
+| `/permission set\|reset <action> [roles]` | Owner: change room permission roles |
 | `/debug`, `/context`, `/history`, `/tier`, `/usage` | Developer commands (JIDs in `ADMIN_JIDS`) |
 
 Commands are handled before the LLM and are never forwarded as prompts.

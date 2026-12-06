@@ -320,6 +320,10 @@ download_timeout = 30.0
 | `/mode <mode>` | owner/по правам | режим комнаты: `ignore`, `address`, `mention`, `all` |
 | `/settings` | owner/по правам | показать изменяемые настройки комнаты |
 | `/set <key> <value>` | owner/по правам | изменить настройку комнаты |
+| `/triggers` | owner/admin | список room-presence триггеров |
+| `/trigger delete <id>` | owner/admin | удалить динамический триггер |
+| `/permissions` | все | показать роли прав комнаты |
+| `/permission set\|reset <action> [roles]` | owner | изменить роли прав |
 | `/join`, `/leave`, `/rooms` | админы | управление комнатами |
 | `/ignore`, `/unignore` | JID/домен — админы; ник — owner комнаты | ignore-list |
 | `/debug`, `/context`, `/history`, `/tier`, `/raw` | админы | диагностика |
@@ -400,7 +404,10 @@ recall_limit = 200
 | `data/personas/`, user/room personas | файлы (persona.toml + Markdown) |
 | `data/state/rooms.json` | runtime-комнаты |
 | `data/state/room_settings.json` | runtime-настройки комнат (override только whitelisted-полей) |
-| `data/state/room_presence.json` | occupancy комнат для missed-reminder |
+| `data/state/room_presence.json` | occupancy комнат для missed-reminder и триггеров |
+| `data/state/room_presence_triggers.json` | динамические room-presence триггеры |
+| `data/state/room_trigger_state.json` | состояние срабатывания room-триггеров |
+| `data/state/room_permissions.json` | runtime-overrides прав комнат |
 | `data/state/missed_reminders.json` | очередь missed-уведомлений |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/ignored.json` | ignore-list |
@@ -836,8 +843,39 @@ prompt = "Поприветствуй Алису и пришли сводку."
 
 - Срабатывает только на реальный переход; первое presence после старта лишь
   запоминается.
-- MUC presence игнорируется.
+- MUC occupancy отслеживается отдельно для missed-reminder и room-триггеров.
 - Состояние в `data/state/presence.json`.
+
+### Room presence triggers
+
+Статус: ✅.
+
+```toml
+[[room_presence_triggers]]
+id = "alice_birthday"
+room_jid = "room@conference.example.com"
+nick = "Alice"
+recurrence = "once"
+start_at = "2026-12-01T06:00:00+03:00"
+end_at = "2026-12-01T12:00:00+03:00"
+prompt = "Поздравь {nick} с днём рождения."
+```
+
+- Срабатывает только на реальный `join`, не на initial occupant sync и не если
+  цель уже была в комнате к началу окна.
+- Поддержаны `once`, `daily`, `weekly`.
+- `daily`/`weekly` используют `window_start`/`window_end`; для weekly —
+  `weekdays = ["mon"]`; окна не должны пересекать полночь.
+- Для daily/weekly — не более одного срабатывания за календарный день.
+- `nick` и/или `jid`; `min_affiliation` — необязательный фильтр.
+- `{nick}`, `{jid}`, `{room}`, `{affiliation}` подставляются в prompt.
+- Ответ доставляется в ту же комнату.
+- Динамические триггеры создаются tool `room_presence_trigger` (create/list/
+  delete), вручную — `/triggers` и `/trigger delete <id>`.
+- Право `manage_triggers` по умолчанию owner+admin; меняется через
+  `/permission set manage_triggers ...` или `room_permissions`.
+- State: `data/state/room_presence_triggers.json`,
+  `data/state/room_trigger_state.json`, occupancy — `data/state/room_presence.json`.
 
 ## Отложенные задачи
 
@@ -1212,12 +1250,14 @@ description.
 | `permissions` | `{}` | Per-room role overrides |
 
 `[rooms.permissions]`: `reset_session`, `clear_memory`, `manage_persona`,
-`change_mode`, `change_access`, `ignore_nicks`, `set_subject`, `invite`,
-`schedule_tasks`.
+`change_mode`, `change_access`, `manage_triggers`, `change_permissions`,
+`ignore_nicks`, `set_subject`, `invite`, `schedule_tasks`.
 Значения — роли `owner`, `admin`, `member`; по умолчанию только `owner`
-(кроме `schedule_tasks` — owner + admin); ботадмины всегда.
+(кроме `schedule_tasks` и `manage_triggers` — owner + admin); ботадмины всегда.
+Runtime-изменения прав хранятся в `data/state/room_permissions.json`; сам
+`change_permissions` через `/permission` не меняется.
 
-### `[[tasks]]`, `[[presence_triggers]]`
+### `[[tasks]]`, `[[presence_triggers]]`, `[[room_presence_triggers]]`
 
 `[[tasks]]`: `id`, `prompt`, `jid` или `room_jid`, ровно один из `schedule`
 (cron), `interval_seconds`, `run_at`, плюс `enabled`, необязательный
@@ -1225,6 +1265,11 @@ description.
 
 `[[presence_triggers]]`: `id`, `jid`, `event` (`online`/`offline`), `prompt`,
 `enabled`.
+
+`[[room_presence_triggers]]`: `id`, `room_jid`, `event="join"`, `nick`/`jid`,
+`min_affiliation`, `recurrence` (`once`/`daily`/`weekly`), окно
+(`start_at`/`end_at` или `window_start`/`window_end`/`weekdays`), `timezone`,
+`prompt`, `enabled`.
 
 ### `[webhooks]`, `[[webhooks.routes]]`
 
@@ -1268,7 +1313,10 @@ description.
 | --- | --- |
 | `data/state/rooms.json` | runtime-комнаты |
 | `data/state/room_settings.json` | runtime-настройки комнат (override только whitelisted-полей) |
-| `data/state/room_presence.json` | occupancy комнат для missed-reminder |
+| `data/state/room_presence.json` | occupancy комнат для missed-reminder и триггеров |
+| `data/state/room_presence_triggers.json` | динамические room-presence триггеры |
+| `data/state/room_trigger_state.json` | состояние срабатывания room-триггеров |
+| `data/state/room_permissions.json` | runtime-overrides прав комнат |
 | `data/state/missed_reminders.json` | очередь missed-уведомлений |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/agent.db` | sessions, memory, usage, scheduler, dynamic tasks и deferred при `backend="sqlite"` |
@@ -1342,7 +1390,10 @@ State-файлы:
 | --- | --- |
 | `data/state/rooms.json` | runtime-комнаты |
 | `data/state/room_settings.json` | runtime-настройки комнат (override только whitelisted-полей) |
-| `data/state/room_presence.json` | occupancy комнат для missed-reminder |
+| `data/state/room_presence.json` | occupancy комнат для missed-reminder и триггеров |
+| `data/state/room_presence_triggers.json` | динамические room-presence триггеры |
+| `data/state/room_trigger_state.json` | состояние срабатывания room-триггеров |
+| `data/state/room_permissions.json` | runtime-overrides прав комнат |
 | `data/state/missed_reminders.json` | очередь missed-уведомлений |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/agent.db` | sessions, memory, usage, scheduler, dynamic tasks и deferred при `backend="sqlite"` |

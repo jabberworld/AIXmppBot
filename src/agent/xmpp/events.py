@@ -60,6 +60,9 @@ class PresenceEvent:
     #: MUC nickname and whether the real JID is hidden.
     nick: str = ""
     anonymous: bool = False
+    affiliation: str = ""
+    #: True while the bot is processing its initial occupant sync after joining.
+    initial: bool = False
 
 
 @dataclass(frozen=True)

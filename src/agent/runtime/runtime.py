@@ -104,6 +104,8 @@ class AgentRuntime:
         self.memory = memory_store or FilesystemMemoryStore(layout.memory_dir)
         self.timezone = timezone or UTC
         self.scheduling: object | None = None
+        self.room_triggers_service: object | None = None
+        self.room_permissions_service: object | None = None
         self.authorizer = Authorizer(config.security, ignore_store=ignore_store)
         self.commands = CommandHandler(config, translator=self.translator)
 
@@ -179,6 +181,8 @@ class AgentRuntime:
             personas=self.personas,
             subagents=self.subagents,
             scheduling=getattr(self, "scheduling", None),
+            room_triggers=getattr(self, "room_triggers_service", None),
+            room_permissions=getattr(self, "room_permissions_service", None),
             agent_depth=agent_depth,
             allowed_skills=allowed_skills,
             data=data,
@@ -358,6 +362,7 @@ class AgentRuntime:
         room: RoomConfig | None,
         prompt: str,
         task_id: str,
+        extra_instructions: str = "",
     ) -> str | None:
         """Run one proactive scheduled task and return the reply text.
 
@@ -376,6 +381,8 @@ class AgentRuntime:
                 f"This is scheduled task {task_id!r}. Produce the requested result "
                 "without asking the user for confirmation."
             )
+            if extra_instructions:
+                extra = f"{extra}\n{extra_instructions}"
         elif jid:
             scope = self.dm_scope(jid)
             session = self._session(scope, budget=self.config.llm.dm_history_token_budget)
@@ -384,6 +391,8 @@ class AgentRuntime:
                 f"This is scheduled task {task_id!r}. Produce the requested result "
                 "without asking the user for confirmation."
             )
+            if extra_instructions:
+                extra = f"{extra}\n{extra_instructions}"
         else:
             return None
 
@@ -790,6 +799,7 @@ class AgentRuntime:
             room_permissions=room_permissions,
             quota=quota_snapshot,
             scheduling=getattr(self, "scheduling", None),
+            room_triggers=getattr(self, "room_triggers_service", None),
         )
         result = self.commands.dispatch(text, context)
         if result is None or not result.handled:
@@ -807,6 +817,10 @@ class AgentRuntime:
             room_jid, updates = result.set_room_settings
             if not self._update_room_settings(room_jid, updates):
                 reply = self.translator.t("room.set.failed")
+        elif result.set_room_permission is not None:
+            room_jid, action, roles = result.set_room_permission
+            if not self._update_room_permission(room_jid, action, roles):
+                reply = self.translator.t("room.permissions.failed")
         elif result.set_room_subject is not None:
             room_jid, subject = result.set_room_subject
             reply = await self._set_room_subject(room_jid, subject)
@@ -822,6 +836,15 @@ class AgentRuntime:
             return self.rooms.update_room_settings(room_jid, updates)
         except Exception:  # noqa: BLE001 - report, never crash
             log.exception("Failed to update settings for room %s", room_jid)
+            return False
+
+    def _update_room_permission(self, room_jid: str, action: str, roles: list[str] | None) -> bool:
+        if self.rooms is None:
+            return False
+        try:
+            return self.rooms.update_room_permissions(room_jid, action, roles)
+        except Exception:  # noqa: BLE001 - report, never crash
+            log.exception("Failed to update permissions for room %s", room_jid)
             return False
 
     async def _set_room_subject(self, room_jid: str, subject: str) -> str:

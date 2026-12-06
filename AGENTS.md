@@ -15,7 +15,8 @@ hardcoded integrations).
 Still missing from Phase 3 (do not claim or scaffold them as working): GitHub
 write operations and generated skills. Phase 4 is implemented: persistent
 scheduler (cron/interval/one-shot, timezone-aware, plus user-created tasks via
-the `schedule_task` tool and `/tasks`), presence triggers, deferred delivery,
+the `schedule_task` tool and `/tasks`), presence triggers, room-presence
+triggers, deferred delivery,
 inbound webhooks, PubSub/PEP and a minimal advanced MUC slice (subject, invites,
 invite notifications); MUC moderation is not. Phase 5 has started with bounded
 sub-agents (`[llm.agents.*]` and `spawn_agent`), plus an optional stdio MCP
@@ -174,8 +175,15 @@ errors, so regressions should be treated as failures.
 - Presence triggers (`runtime/presence_triggers.py`) fire once on an authorized
   contact's online/offline transition. Initial presence after startup only
   records state for DM triggers. MUC occupancy is tracked in
-  `data/state/room_presence.json` for missed-reminder delivery (generic room
-  triggers staged). DM state lives in `data/state/presence.json`.
+  `data/state/room_presence.json`; room-presence triggers support once/daily/
+  weekly join windows, fire only on real joins, and are managed by
+  `RoomPresenceTriggerManager`/`room_presence_trigger`/`/triggers`. Dynamic
+  definitions live in `data/state/room_presence_triggers.json`; fired state in
+  `data/state/room_trigger_state.json`. DM state lives in
+  `data/state/presence.json`.
+- Runtime room permission overrides live in `data/state/room_permissions.json`.
+  `manage_triggers` defaults owner+admin; `change_permissions` is owner-only and
+  cannot be changed via runtime commands.
 - Runtime `/skill enable|disable` toggles a registered skill and persists the
   disabled set in `data/state/skills.json`; `/skill info` shows declared
   capabilities and effective grants. Deleting skills is staged with generated

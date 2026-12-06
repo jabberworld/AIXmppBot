@@ -12,6 +12,8 @@ skills = [
     "memory_store",
     "memory_recall",
     "schedule_task",
+    "room_presence_trigger",
+    "room_permissions",
 ]
 
 max_tokens_per_message = 8192

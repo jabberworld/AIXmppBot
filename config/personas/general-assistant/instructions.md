@@ -5,3 +5,4 @@
 - Store durable user preferences with `memory_store` when asked to remember them.
 - Use `schedule_task` for reminders and recurring tasks; confirm the resulting time and timezone with the user.
 - When the user asks to be notified if they are away when a reminder fires, set `notify_if_away=true` in `schedule_task`.
+- Use `room_presence_trigger` when the user asks for an action when a named room participant joins (for example, a birthday greeting). Use `room_permissions` only when the user asks to change room permission roles.

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 
 from agent.app import AgentApplication, startup_report
-from agent.config.models import RoomConfig, TaskConfig
+from agent.config.models import RoomConfig, RoomPresenceTriggerConfig, TaskConfig
 from agent.errors import LLMConnectionError
 from agent.xmpp.events import MessageEvent, MUCMessageEvent, PresenceEvent
 from tests.conftest import make_config
@@ -83,6 +84,35 @@ def test_update_room_settings_validates_and_persists(tmp_path) -> None:
     assert room is not None and room.activation == "mention"
 
 
+def test_room_permission_overrides_persist_and_reset(tmp_path) -> None:
+    config = make_config()
+    config.rooms = [RoomConfig(jid="room@conference.example.com", nick="AI-Agent")]
+    app = AgentApplication(config, data_dir=str(tmp_path))
+
+    assert app.update_room_permissions(
+        "room@conference.example.com", "manage_triggers", ["owner", "member"]
+    )
+    assert app.list_room_permissions("room@conference.example.com")["manage_triggers"] == [
+        "member",
+        "owner",
+    ]
+
+    reloaded = AgentApplication(config, data_dir=str(tmp_path))
+    assert reloaded.list_room_permissions("room@conference.example.com")["manage_triggers"] == [
+        "member",
+        "owner",
+    ]
+
+    assert not app.update_room_permissions(
+        "room@conference.example.com", "change_permissions", ["owner"]
+    )
+    assert app.update_room_permissions("room@conference.example.com", "manage_triggers", None)
+    assert app.list_room_permissions("room@conference.example.com")["manage_triggers"] == [
+        "admin",
+        "owner",
+    ]
+
+
 async def test_dm_sends_composing_then_active(tmp_path, monkeypatch) -> None:
     app = _app(tmp_path)
     fake = FakeTransport()
@@ -141,6 +171,48 @@ async def test_scheduled_dm_offline_queues_missed(tmp_path, monkeypatch) -> None
     assert len(fake.sent) == 1
     assert "reminder result" in fake.sent[0][2]
     assert app.missed.pending_dm("alice@example.com") == []
+
+
+async def test_room_presence_trigger_fires_on_join(tmp_path, monkeypatch) -> None:
+    app = _app(tmp_path)
+    fake = FakeTransport()
+    app.transport = fake
+    room = RoomConfig(jid="room@conference.example.com", nick="Agent")
+    fake.register_room(room)
+    now = datetime.now(UTC)
+    trigger = RoomPresenceTriggerConfig(
+        id="birthday",
+        room_jid=room.jid,
+        nick="Alice",
+        recurrence="once",
+        start_at=(now - timedelta(hours=1)).isoformat(),
+        end_at=(now + timedelta(hours=1)).isoformat(),
+        prompt="Congratulate {nick}",
+    )
+    stored, error = app.room_trigger_service.create(
+        owner_jid="alice@example.com",
+        owner_nick="Alice",
+        room_jid=room.jid,
+        trigger=trigger,
+    )
+    assert error == "" and stored is not None
+
+    async def fake_handle_scheduled(*, jid, room, prompt, task_id, extra_instructions=""):
+        assert "Alice" in prompt
+        return "Happy birthday!"
+
+    monkeypatch.setattr(app.runtime, "handle_scheduled", fake_handle_scheduled)
+    app.room_presence.update(room.jid, jid="alice@example.com", nick="Alice", available=False)
+    await app._handle_presence(
+        PresenceEvent(
+            jid="alice@example.com",
+            available=True,
+            room_jid=room.jid,
+            nick="Alice",
+            affiliation="member",
+        )
+    )
+    assert fake.muc == [(room.jid, "Happy birthday!")]
 
 
 async def test_scheduled_dm_online_delivers_immediately(tmp_path, monkeypatch) -> None:

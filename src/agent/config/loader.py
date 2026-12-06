@@ -145,6 +145,7 @@ def _cross_validate(config: AppConfig) -> None:
         load_rest_definitions(config.skills.rest)
 
     _cross_validate_tasks(config)
+    _cross_validate_room_presence_triggers(config)
     _cross_validate_presence_triggers(config)
     _cross_validate_webhooks(config)
     _cross_validate_pubsub(config)
@@ -251,6 +252,23 @@ def _cross_validate_webhooks(config: AppConfig) -> None:
                 f"Webhook route {route.id!r} targets a room that is not configured: "
                 f"{route.room_jid}"
             )
+
+
+def _cross_validate_room_presence_triggers(config: AppConfig) -> None:
+    from agent.runtime.room_triggers import validate_room_trigger
+
+    room_jids = {room.jid.lower() for room in config.rooms}
+    seen: set[str] = set()
+    for trigger in config.room_presence_triggers:
+        if trigger.id in seen:
+            raise ConfigError(f"Duplicate room presence trigger id: {trigger.id}")
+        seen.add(trigger.id)
+        if trigger.room_jid.lower() not in room_jids:
+            raise ConfigError(
+                f"Room presence trigger {trigger.id!r} targets a room that is not configured: "
+                f"{trigger.room_jid}"
+            )
+        validate_room_trigger(trigger, config.agent.timezone)
 
 
 def _cross_validate_presence_triggers(config: AppConfig) -> None:

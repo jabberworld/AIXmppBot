@@ -313,6 +313,46 @@ def test_set_unknown_and_invalid_value(tmp_path: Path) -> None:
     assert "Invalid value" in invalid.reply
 
 
+def test_permission_command_owner_and_reset(tmp_path: Path) -> None:
+    handler, context, _ = _room_context(tmp_path, affiliation="owner")
+    result = handler.dispatch("/permission set manage_triggers owner,member", context)
+    assert result is not None
+    assert result.set_room_permission == (
+        "room@conference.example.com",
+        "manage_triggers",
+        ["owner", "member"],
+    )
+
+    result = handler.dispatch("/permission reset manage_triggers", context)
+    assert result is not None
+    assert result.set_room_permission == (
+        "room@conference.example.com",
+        "manage_triggers",
+        None,
+    )
+
+    denied = handler.dispatch(
+        "/permission reset manage_triggers", _room_context(tmp_path, affiliation="member")[1]
+    )
+    assert denied is not None and "permission" in denied.reply.lower()
+
+
+def test_permissions_command_lists_actions(tmp_path: Path) -> None:
+    handler, context, _ = _room_context(tmp_path, affiliation="owner")
+    result = handler.dispatch("/permissions", context)
+    assert result is not None
+    assert "manage_triggers" in result.reply
+    assert "change_permissions" in result.reply
+
+
+def test_permission_cannot_change_itself(tmp_path: Path) -> None:
+    handler, context, _ = _room_context(tmp_path, affiliation="owner")
+    result = handler.dispatch("/permission set change_permissions owner", context)
+    assert result is not None
+    assert result.set_room_permission is None
+    assert "cannot be changed" in result.reply
+
+
 # -- room-wide permissions ---------------------------------------------------
 
 

@@ -20,7 +20,9 @@ def test_defaults_are_owner_only_with_bot_admin_bypass() -> None:
     # Bot administrators always bypass the room policy.
     assert policy.allows(RoomAction.MANAGE_PERSONA, affiliation="member", is_dev=True)
     assert policy.allowed_actions(affiliation="owner") == frozenset(RoomAction)
-    assert policy.allowed_actions(affiliation="admin") == frozenset({RoomAction.SCHEDULE_TASKS})
+    assert policy.allowed_actions(affiliation="admin") == frozenset(
+        {RoomAction.SCHEDULE_TASKS, RoomAction.MANAGE_TRIGGERS}
+    )
 
 
 def test_room_overrides_grant_specific_actions() -> None:
@@ -75,6 +77,15 @@ def test_schedule_tasks_allows_room_admin() -> None:
     assert policy.allows(RoomAction.SCHEDULE_TASKS, affiliation="admin")
     assert not policy.allows(RoomAction.SCHEDULE_TASKS, affiliation="member")
     assert policy.allows(RoomAction.SCHEDULE_TASKS, affiliation="member", is_dev=True)
+
+
+def test_manage_triggers_allows_room_admin() -> None:
+    policy = RoomPermissionPolicy.from_room(RoomConfig(jid="room@conference.example.com"))
+    assert policy.allows(RoomAction.MANAGE_TRIGGERS, affiliation="owner")
+    assert policy.allows(RoomAction.MANAGE_TRIGGERS, affiliation="admin")
+    assert not policy.allows(RoomAction.MANAGE_TRIGGERS, affiliation="member")
+    assert policy.allows(RoomAction.CHANGE_PERMISSIONS, affiliation="owner")
+    assert not policy.allows(RoomAction.CHANGE_PERMISSIONS, affiliation="admin")
 
 
 def test_change_access_is_owner_only_by_default() -> None:

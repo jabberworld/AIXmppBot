@@ -86,6 +86,10 @@ class SkillContext:
     subagents: Any | None = None
     #: Scheduling service, injected only for the ``schedule_task`` skill.
     scheduling: Any | None = None
+    #: Room-presence trigger service for ``room_presence_trigger``.
+    room_triggers: Any | None = None
+    #: Room permission service for ``room_permissions``.
+    room_permissions: Any | None = None
     #: 0 for the main agent, 1 inside a sub-agent (max depth is 1).
     agent_depth: int = 0
     #: Skills the current agent may execute. ``None`` means all enabled skills.
