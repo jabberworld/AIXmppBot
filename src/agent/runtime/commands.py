@@ -72,6 +72,8 @@ class CommandContext:
     scheduling: Any | None = None
     #: Room-presence trigger service (``/triggers``, ``/trigger``).
     room_triggers: Any | None = None
+    #: Room presence lookup service (``/lastseen``).
+    room_presence_lookup: Any | None = None
 
     def tr(self, key: str, /, **kwargs: object) -> str:
         translator = self.translator or get_translator()
@@ -144,6 +146,7 @@ _COMMAND_METHODS: dict[str, str] = {
     "permission": "_cmd_permission",
     "triggers": "_cmd_triggers",
     "trigger": "_cmd_trigger",
+    "lastseen": "_cmd_lastseen",
     "subject": "_cmd_subject",
     "invite": "_cmd_invite",
     "ignore": "_cmd_ignore",
@@ -509,6 +512,29 @@ class CommandHandler:
             handled=True,
             reply=context.tr("room.set.done", room=room.jid, key=key, value=value),
             set_room_settings=(room.jid, {key: value}),
+        )
+
+    def _cmd_lastseen(self, args: list[str], context: CommandContext) -> CommandResult:
+        room = context.current_room
+        if room is None:
+            return CommandResult(handled=True, reply=context.tr("room.mode.not_in_room"))
+        if not args or context.room_presence_lookup is None:
+            return CommandResult(handled=True, reply=context.tr("presence.lastseen.usage"))
+        target = " ".join(args).strip()
+        if not target:
+            return CommandResult(handled=True, reply=context.tr("presence.lastseen.usage"))
+        jid = target if "@" in target else ""
+        nick = "" if jid else target
+        occupant = context.room_presence_lookup.lookup(room.jid, jid=jid, nick=nick)
+        if occupant is None:
+            return CommandResult(
+                handled=True,
+                reply=context.tr("presence.lastseen.none", target=target),
+            )
+        translator = context.translator or get_translator()
+        return CommandResult(
+            handled=True,
+            reply=context.room_presence_lookup.describe(occupant, target, translator),
         )
 
     def _cmd_permissions(self, args: list[str], context: CommandContext) -> CommandResult:

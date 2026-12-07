@@ -105,6 +105,8 @@ loop with tools, and persists per-user / per-room history and memory.
   presence after startup just records state). MUC occupancy is tracked for
   missed-reminder delivery. Room-presence triggers support one-shot, daily and
   weekly join windows and are manageable via `room_presence_trigger`/`/triggers`.
+  `room_presence_lookup`/`/lastseen` answers when a participant was last in the
+  current room.
 - **Deferred delivery**: proactive messages that fail while XMPP is offline are
   retried from `data/state/deferred.json` with exponential backoff.
 - **Webhooks**: optional `POST /webhook/<id>` with HMAC-SHA256, body/rate
@@ -291,6 +293,7 @@ service user.
 | `/rooms` | Admin: list active rooms |
 | `/triggers` | List room-presence triggers |
 | `/trigger delete <id>` | Delete a dynamic room trigger |
+| `/lastseen <nick\|jid>` | When was a participant last in this room |
 | `/permissions` | Show room permission roles |
 | `/permission set\|reset <action> [roles]` | Owner: change room permission roles |
 | `/debug`, `/context`, `/history`, `/tier`, `/usage` | Developer commands (JIDs in `ADMIN_JIDS`) |

@@ -322,6 +322,7 @@ download_timeout = 30.0
 | `/set <key> <value>` | owner/по правам | изменить настройку комнаты |
 | `/triggers` | owner/admin | список room-presence триггеров |
 | `/trigger delete <id>` | owner/admin | удалить динамический триггер |
+| `/lastseen <ник\|jid>` | любой участник, допущенный в комнату | когда участник последний раз был в комнате |
 | `/permissions` | все | показать роли прав комнаты |
 | `/permission set\|reset <action> [roles]` | owner | изменить роли прав |
 | `/join`, `/leave`, `/rooms` | админы | управление комнатами |
@@ -876,6 +877,11 @@ prompt = "Поздравь {nick} с днём рождения."
   `/permission set manage_triggers ...` или `room_permissions`.
 - State: `data/state/room_presence_triggers.json`,
   `data/state/room_trigger_state.json`, occupancy — `data/state/room_presence.json`.
+- `room_presence_lookup` / `/lastseen <nick|jid>` возвращает последнее присутствие
+  участника в текущей комнате. Если участник сейчас в комнате — показывает
+  «сейчас, с ...»; иначе последнюю дату присутствия.
+- Occupancy хранит `first_seen`, `last_seen`, `last_join_at`, `last_leave_at`,
+  `last_present_at`. Глобальная история online/offline не ведётся.
 
 ## Отложенные задачи
 

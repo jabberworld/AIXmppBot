@@ -310,6 +310,7 @@ all
 * reconnect
 * rejoin
 * room presence
+* last seen in the current room (`room_presence_lookup` / `/lastseen`)
 * occupant tracking
 * nick
 * mentions

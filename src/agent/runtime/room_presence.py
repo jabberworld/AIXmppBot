@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
 from pathlib import Path
+from typing import Any
 
 from agent.security.authorization import bare_jid
 
@@ -19,6 +20,10 @@ class RoomOccupant:
     last_seen: str
     jid: str = ""
     nick: str = ""
+    first_seen: str = ""
+    last_join_at: str = ""
+    last_leave_at: str = ""
+    last_present_at: str = ""
 
 
 @dataclass
@@ -44,11 +49,21 @@ class RoomPresenceStore:
                 if not isinstance(value, dict):
                     continue
                 try:
+                    available = bool(value.get("available", False))
+                    last_seen = str(value.get("last_seen", ""))
                     cleaned[str(key)] = RoomOccupant(
-                        available=bool(value.get("available", False)),
-                        last_seen=str(value.get("last_seen", "")),
+                        available=available,
+                        last_seen=last_seen,
                         jid=str(value.get("jid", "")),
                         nick=str(value.get("nick", "")),
+                        first_seen=str(value.get("first_seen", last_seen)),
+                        last_join_at=str(value.get("last_join_at", last_seen if available else "")),
+                        last_leave_at=str(
+                            value.get("last_leave_at", "" if available else last_seen)
+                        ),
+                        last_present_at=str(
+                            value.get("last_present_at", last_seen if available else "")
+                        ),
                     )
                 except Exception:  # noqa: BLE001 - skip corrupt occupant
                     continue
@@ -68,11 +83,32 @@ class RoomPresenceStore:
         key = self._key(room, jid=jid, nick=nick)
         if not key:
             return
-        self.rooms.setdefault(room, {})[key] = RoomOccupant(
+        stamp = (now or datetime.now(UTC)).isoformat()
+        previous = self.rooms.setdefault(room, {}).get(key)
+        first_seen = stamp
+        last_join_at = stamp if available else ""
+        last_leave_at = "" if available else stamp
+        last_present_at = stamp if available else ""
+        if previous is not None:
+            first_seen = previous.first_seen or previous.last_seen or stamp
+            last_join_at = previous.last_join_at
+            last_leave_at = previous.last_leave_at
+            last_present_at = previous.last_present_at
+            if available and not previous.available:
+                last_join_at = stamp
+            if available:
+                last_present_at = stamp
+            else:
+                last_leave_at = stamp
+        self.rooms[room][key] = RoomOccupant(
             available=available,
-            last_seen=(now or datetime.now(UTC)).isoformat(),
+            last_seen=stamp,
             jid=jid.strip(),
             nick=nick.strip(),
+            first_seen=first_seen,
+            last_join_at=last_join_at,
+            last_leave_at=last_leave_at,
+            last_present_at=last_present_at,
         )
         self._flush()
 
@@ -82,6 +118,19 @@ class RoomPresenceStore:
             occupant = room.get(key)
             if occupant is not None:
                 return occupant.available
+        return None
+
+    def find(self, room_jid: str, *, jid: str = "", nick: str = "") -> RoomOccupant | None:
+        room = self.rooms.get(room_jid.strip().lower(), {})
+        for key in self._candidate_keys(room_jid, jid=jid, nick=nick):
+            occupant = room.get(key)
+            if occupant is not None:
+                return occupant
+        if nick.strip():
+            wanted = nick.strip().lower()
+            for occupant in room.values():
+                if occupant.nick.lower() == wanted:
+                    return occupant
         return None
 
     def is_present(self, room_jid: str, *, jid: str = "", nick: str = "") -> bool:
@@ -142,6 +191,10 @@ class RoomPresenceStore:
                     "last_seen": item.last_seen,
                     "jid": item.jid,
                     "nick": item.nick,
+                    "first_seen": item.first_seen,
+                    "last_join_at": item.last_join_at,
+                    "last_leave_at": item.last_leave_at,
+                    "last_present_at": item.last_present_at,
                 }
                 for key, item in occupants.items()
             }
@@ -153,3 +206,37 @@ class RoomPresenceStore:
             encoding="utf-8",
         )
         tmp.replace(self.path)
+
+
+@dataclass(frozen=True)
+class RoomPresenceLookup:
+    store: RoomPresenceStore
+    timezone: tzinfo
+
+    def lookup(self, room_jid: str, *, jid: str = "", nick: str = "") -> RoomOccupant | None:
+        return self.store.find(room_jid, jid=jid, nick=nick)
+
+    def format_time(self, value: str) -> str:
+        if not value:
+            return ""
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError:
+            return value
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(self.timezone).strftime("%Y-%m-%d %H:%M")
+
+    def describe(self, occupant: RoomOccupant, target: str, tr: Any) -> str:
+        name = occupant.nick or target
+        if occupant.available:
+            since = self.format_time(
+                occupant.last_join_at or occupant.last_present_at or occupant.last_seen
+            )
+            return str(tr.t("presence.lastseen.current", nick=name, time=since))
+        last = self.format_time(
+            occupant.last_present_at or occupant.last_leave_at or occupant.last_seen
+        )
+        if not last:
+            return str(tr.t("presence.lastseen.none", target=target))
+        return str(tr.t("presence.lastseen.last", nick=name, time=last))

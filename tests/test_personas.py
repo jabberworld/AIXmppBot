@@ -206,3 +206,4 @@ def test_default_persona_exposes_schedule_task() -> None:
     assert "schedule_task" in defaults["skills"]
     assert "room_presence_trigger" in defaults["skills"]
     assert "room_permissions" in defaults["skills"]
+    assert "room_presence_lookup" in defaults["skills"]

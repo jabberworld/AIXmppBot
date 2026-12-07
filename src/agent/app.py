@@ -42,7 +42,7 @@ from agent.runtime.room_permissions import (
     apply_permission_overrides,
     validate_permission_override,
 )
-from agent.runtime.room_presence import RoomPresenceStore
+from agent.runtime.room_presence import RoomPresenceLookup, RoomPresenceStore
 from agent.runtime.room_settings import RoomSettingsStore, apply_room_settings
 from agent.runtime.room_triggers import (
     RoomPresenceEvent,
@@ -238,6 +238,7 @@ class AgentApplication:
             is_allowed=self.runtime.authorizer.is_authorized,
         )
         self.room_presence = RoomPresenceStore(layout.state_dir / "room_presence.json").load()
+        self.room_presence_lookup = RoomPresenceLookup(self.room_presence, self.timezone)
         self.missed = MissedReminderStore(layout.state_dir / "missed_reminders.json").load()
         self.room_trigger_store = RoomPresenceTriggerStore(
             layout.state_dir / "room_presence_triggers.json"
@@ -259,7 +260,9 @@ class AgentApplication:
         )
         self.runtime.room_triggers_service = self.room_trigger_service
         self.runtime.room_permissions_service = self
+        self.runtime.room_presence_lookup_service = self.room_presence_lookup
         from agent.skills.room_permissions import RoomPermissionsSkill
+        from agent.skills.room_presence import RoomPresenceLookupSkill
         from agent.skills.room_trigger import RoomPresenceTriggerSkill
 
         self.skills.register(
@@ -270,7 +273,11 @@ class AgentApplication:
             RoomPermissionsSkill(self),
             grants=[CapabilityGrant.parse("state")],
         )
-        for name in ("room_presence_trigger", "room_permissions"):
+        self.skills.register(
+            RoomPresenceLookupSkill(self.room_presence_lookup),
+            grants=[CapabilityGrant.parse("state")],
+        )
+        for name in ("room_presence_trigger", "room_permissions", "room_presence_lookup"):
             if name in self.skill_state.disabled:
                 self.skills.set_enabled(name, False)
         self.deferred_queue = DeferredQueue(

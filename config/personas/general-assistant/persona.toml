@@ -14,6 +14,7 @@ skills = [
     "schedule_task",
     "room_presence_trigger",
     "room_permissions",
+    "room_presence_lookup",
 ]
 
 max_tokens_per_message = 8192

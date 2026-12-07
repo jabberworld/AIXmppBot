@@ -179,7 +179,10 @@ errors, so regressions should be treated as failures.
   weekly join windows, fire only on real joins, and are managed by
   `RoomPresenceTriggerManager`/`room_presence_trigger`/`/triggers`. Dynamic
   definitions live in `data/state/room_presence_triggers.json`; fired state in
-  `data/state/room_trigger_state.json`. DM state lives in
+  `data/state/room_trigger_state.json`. Occupancy also records
+  `last_join_at`/`last_leave_at`/`last_present_at`; `room_presence_lookup` and
+  `/lastseen` report the last presence in the current room (any authorized
+  member, no global online history). DM state lives in
   `data/state/presence.json`.
 - Runtime room permission overrides live in `data/state/room_permissions.json`.
   `manage_triggers` defaults owner+admin; `change_permissions` is owner-only and

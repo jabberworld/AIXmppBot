@@ -106,6 +106,7 @@ class AgentRuntime:
         self.scheduling: object | None = None
         self.room_triggers_service: object | None = None
         self.room_permissions_service: object | None = None
+        self.room_presence_lookup_service: object | None = None
         self.authorizer = Authorizer(config.security, ignore_store=ignore_store)
         self.commands = CommandHandler(config, translator=self.translator)
 
@@ -183,6 +184,7 @@ class AgentRuntime:
             scheduling=getattr(self, "scheduling", None),
             room_triggers=getattr(self, "room_triggers_service", None),
             room_permissions=getattr(self, "room_permissions_service", None),
+            room_presence_lookup=getattr(self, "room_presence_lookup_service", None),
             agent_depth=agent_depth,
             allowed_skills=allowed_skills,
             data=data,
@@ -800,6 +802,7 @@ class AgentRuntime:
             quota=quota_snapshot,
             scheduling=getattr(self, "scheduling", None),
             room_triggers=getattr(self, "room_triggers_service", None),
+            room_presence_lookup=getattr(self, "room_presence_lookup_service", None),
         )
         result = self.commands.dispatch(text, context)
         if result is None or not result.handled:
