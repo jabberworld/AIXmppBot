@@ -41,10 +41,28 @@ class MUCMessageEvent:
     #: ``none``. Visible even in anonymous rooms, so it is the basis for
     #: owner-only actions.
     affiliation: str = ""
+    #: XEP-0421 pseudonymous occupant id, when the room supports it.
+    occupant_id: str = ""
 
     @property
     def scope_jid(self) -> str:
         return self.room_jid
+
+
+@dataclass(frozen=True)
+class MUCPrivateMessageEvent:
+    """A private message sent to the bot through a MUC occupant."""
+
+    room_jid: str
+    sender_jid: str
+    nick: str
+    text: str
+    message_id: str | None = None
+    attachments: list[str] = field(default_factory=list)
+    real_jid: str = ""
+    anonymous: bool = False
+    affiliation: str = ""
+    occupant_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -63,6 +81,7 @@ class PresenceEvent:
     affiliation: str = ""
     #: True while the bot is processing its initial occupant sync after joining.
     initial: bool = False
+    occupant_id: str = ""
 
 
 @dataclass(frozen=True)

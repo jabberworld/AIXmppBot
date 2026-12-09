@@ -8,7 +8,12 @@ from datetime import UTC, datetime, timedelta
 from agent.app import AgentApplication, startup_report
 from agent.config.models import RoomConfig, RoomPresenceTriggerConfig, TaskConfig
 from agent.errors import LLMConnectionError
-from agent.xmpp.events import MessageEvent, MUCMessageEvent, PresenceEvent
+from agent.xmpp.events import (
+    MessageEvent,
+    MUCMessageEvent,
+    MUCPrivateMessageEvent,
+    PresenceEvent,
+)
 from tests.conftest import make_config
 
 
@@ -17,6 +22,7 @@ class FakeTransport:
         self.sent: list[tuple[str, str, str]] = []  # (kind, to, body)
         self.chat_states: list[tuple[str, str]] = []
         self.muc: list[tuple[str, str]] = []
+        self.pm: list[tuple[str, str, str]] = []
         self.rooms: dict[str, RoomConfig] = {}
 
     def register_room(self, room: RoomConfig) -> None:
@@ -33,6 +39,9 @@ class FakeTransport:
 
     async def send_muc_message(self, room_jid: str, body: str) -> None:
         self.muc.append((room_jid, body))
+
+    async def send_muc_private_message(self, room_jid: str, nick: str, body: str) -> None:
+        self.pm.append((room_jid, nick, body))
 
     async def send_presence(self, **kwargs) -> None:
         pass
@@ -146,12 +155,96 @@ async def test_command_does_not_send_composing(tmp_path, monkeypatch) -> None:
     assert all(state[1] != "composing" for state in fake.chat_states)
 
 
+async def test_muc_pm_reply_uses_room_nick_path(tmp_path, monkeypatch) -> None:
+    app = _app(tmp_path)
+    fake = FakeTransport()
+    app.transport = fake
+    room = RoomConfig(jid="room@conference.example.com", nick="Agent")
+    fake.register_room(room)
+
+    async def fake_handle_pm(room_arg, jid, text, **kwargs):
+        return "private answer"
+
+    monkeypatch.setattr(app.runtime, "handle_muc_pm", fake_handle_pm)
+    event = MUCPrivateMessageEvent(
+        room_jid=room.jid,
+        sender_jid=f"{room.jid}/Alice",
+        nick="Alice",
+        text="hello",
+        real_jid="alice@example.com",
+        affiliation="member",
+    )
+    await app._handle_muc_pm(room, event)
+    assert fake.pm == [(room.jid, "Alice", "private answer")]
+
+
+async def test_scheduled_pm_missed_stays_private(tmp_path, monkeypatch) -> None:
+    app = _app(tmp_path)
+    fake = FakeTransport()
+    app.transport = fake
+    room = RoomConfig(jid="room@conference.example.com", nick="Agent")
+    fake.register_room(room)
+    app.room_presence.update(room.jid, nick="Alice", available=False)
+
+    async def fake_handle_scheduled(*, jid, room, prompt, task_id, **kwargs):
+        return "missed private result"
+
+    monkeypatch.setattr(app.runtime, "handle_scheduled", fake_handle_scheduled)
+    task = TaskConfig(
+        id="pm-missed",
+        prompt="private remind",
+        room_jid=room.jid,
+        pm_nick="Alice",
+        pm_occupant_id="occ-1",
+        notify_if_away=True,
+    )
+    await app._run_scheduled_task(task)
+    assert fake.pm == []
+    assert app.missed.pending_room_pm(room.jid, nick="Alice")
+
+    await app._handle_presence(
+        PresenceEvent(
+            jid="alice@example.com",
+            available=True,
+            room_jid=room.jid,
+            nick="Alice",
+        )
+    )
+    assert len(fake.pm) == 1
+    assert "missed private result" in fake.pm[0][2]
+    assert app.missed.pending_room_pm(room.jid, nick="Alice") == []
+
+
+async def test_scheduled_pm_task_uses_private_channel(tmp_path, monkeypatch) -> None:
+    app = _app(tmp_path)
+    fake = FakeTransport()
+    app.transport = fake
+    room = RoomConfig(jid="room@conference.example.com", nick="Agent")
+    fake.register_room(room)
+
+    async def fake_handle_scheduled(*, jid, room, prompt, task_id, **kwargs):
+        assert kwargs.get("pm_nick") == "Alice"
+        return "private result"
+
+    monkeypatch.setattr(app.runtime, "handle_scheduled", fake_handle_scheduled)
+    task = TaskConfig(
+        id="pm-task",
+        prompt="private remind",
+        room_jid=room.jid,
+        pm_nick="Alice",
+        pm_occupant_id="occ-1",
+    )
+    await app._run_scheduled_task(task)
+    assert fake.muc == []
+    assert fake.pm == [(room.jid, "Alice", "private result")]
+
+
 async def test_scheduled_dm_offline_queues_missed(tmp_path, monkeypatch) -> None:
     app = _app(tmp_path)
     fake = FakeTransport()
     app.transport = fake
 
-    async def fake_handle_scheduled(*, jid, room, prompt, task_id):
+    async def fake_handle_scheduled(*, jid, room, prompt, task_id, **kwargs):
         return "reminder result"
 
     monkeypatch.setattr(app.runtime, "handle_scheduled", fake_handle_scheduled)
@@ -220,7 +313,7 @@ async def test_scheduled_dm_online_delivers_immediately(tmp_path, monkeypatch) -
     fake = FakeTransport()
     app.transport = fake
 
-    async def fake_handle_scheduled(*, jid, room, prompt, task_id):
+    async def fake_handle_scheduled(*, jid, room, prompt, task_id, **kwargs):
         return "online result"
 
     monkeypatch.setattr(app.runtime, "handle_scheduled", fake_handle_scheduled)
@@ -244,7 +337,7 @@ async def test_scheduled_room_missed_stays_in_room(tmp_path, monkeypatch) -> Non
     room = RoomConfig(jid="room@conference.example.com", nick="Agent")
     fake.register_room(room)
 
-    async def fake_handle_scheduled(*, jid, room, prompt, task_id):
+    async def fake_handle_scheduled(*, jid, room, prompt, task_id, **kwargs):
         return "room reminder result"
 
     monkeypatch.setattr(app.runtime, "handle_scheduled", fake_handle_scheduled)
@@ -286,7 +379,7 @@ async def test_scheduled_room_present_creator_not_queued(tmp_path, monkeypatch) 
     fake.register_room(room)
     app.room_presence.update(room.jid, jid="alice@example.com", nick="Alice", available=True)
 
-    async def fake_handle_scheduled(*, jid, room, prompt, task_id):
+    async def fake_handle_scheduled(*, jid, room, prompt, task_id, **kwargs):
         return "visible result"
 
     monkeypatch.setattr(app.runtime, "handle_scheduled", fake_handle_scheduled)

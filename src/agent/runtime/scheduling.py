@@ -53,6 +53,10 @@ class ScheduleService:
         interval_seconds: int | None = None,
         timezone: str = "",
         notify_if_away: bool = False,
+        pm_nick: str = "",
+        pm_identity: str = "",
+        pm_occupant_id: str = "",
+        visibility: str = "private",
     ) -> tuple[StoredTask | None, str]:
         owner_jid = jid.strip()
         jid = bare_jid(jid)
@@ -103,9 +107,15 @@ class ScheduleService:
             assert interval_seconds is not None
             if interval_seconds < MIN_INTERVAL_SECONDS:
                 return None, f"interval_seconds must be at least {MIN_INTERVAL_SECONDS}."
-        owner_scope = (
-            self.layout.scope_for_room(room_jid) if room_jid else self.layout.scope_for_user(jid)
-        )
+        private_pm = bool(room_jid and pm_nick and visibility == "private")
+        if private_pm:
+            owner_scope = self.layout.scope_for_room_pm(room_jid or "", pm_identity or jid)
+        else:
+            owner_scope = (
+                self.layout.scope_for_room(room_jid)
+                if room_jid
+                else self.layout.scope_for_user(jid)
+            )
         owned = self.list_for_scope(owner_scope)
         if len(owned) >= MAX_TASKS_PER_SCOPE:
             return None, f"Task limit reached ({MAX_TASKS_PER_SCOPE} per scope)."
@@ -120,6 +130,8 @@ class ScheduleService:
             run_at=run_at,
             timezone=task_timezone,
             notify_if_away=notify_if_away,
+            pm_nick=pm_nick if private_pm else "",
+            pm_occupant_id=pm_occupant_id if private_pm else "",
             enabled=True,
         )
         stored = StoredTask(
@@ -151,11 +163,18 @@ class ScheduleService:
         room_jid: str | None,
         task_id: str,
         enabled: bool,
+        pm_identity: str = "",
     ) -> tuple[StoredTask | None, str]:
         owner_jid = jid.strip()
         owner_key = _owner_key(owner_jid, room_jid)
         scope = (
-            self.layout.scope_for_room(room_jid) if room_jid else self.layout.scope_for_user(jid)
+            self.layout.scope_for_room_pm(room_jid or "", pm_identity)
+            if room_jid and pm_identity
+            else (
+                self.layout.scope_for_room(room_jid)
+                if room_jid
+                else self.layout.scope_for_user(jid)
+            )
         )
         stored = next(
             (
@@ -191,17 +210,31 @@ class ScheduleService:
     def list_for_scope(self, owner_scope: str) -> list[StoredTask]:
         return [task for task in self.store.load() if task.owner_scope == owner_scope]
 
-    def list(self, *, jid: str, room_jid: str | None) -> list[StoredTask]:
+    def list(self, *, jid: str, room_jid: str | None, pm_identity: str = "") -> list[StoredTask]:
         jid = bare_jid(jid)
         scope = (
-            self.layout.scope_for_room(room_jid) if room_jid else self.layout.scope_for_user(jid)
+            self.layout.scope_for_room_pm(room_jid or "", pm_identity)
+            if room_jid and pm_identity
+            else (
+                self.layout.scope_for_room(room_jid)
+                if room_jid
+                else self.layout.scope_for_user(jid)
+            )
         )
         return self.list_for_scope(scope)
 
-    def delete(self, *, jid: str, room_jid: str | None, task_id: str) -> bool:
+    def delete(
+        self, *, jid: str, room_jid: str | None, task_id: str, pm_identity: str = ""
+    ) -> bool:
         jid = bare_jid(jid)
         scope = (
-            self.layout.scope_for_room(room_jid) if room_jid else self.layout.scope_for_user(jid)
+            self.layout.scope_for_room_pm(room_jid or "", pm_identity)
+            if room_jid and pm_identity
+            else (
+                self.layout.scope_for_room(room_jid)
+                if room_jid
+                else self.layout.scope_for_user(jid)
+            )
         )
         stored = next(
             (

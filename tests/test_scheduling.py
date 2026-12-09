@@ -108,6 +108,43 @@ async def test_notify_if_away_create_and_update(tmp_path: Path) -> None:
     assert store.load()[0].task.notify_if_away is False
 
 
+async def test_pm_task_scope_and_public_visibility(tmp_path: Path) -> None:
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    service, _, _ = _service(tmp_path, now=now)
+    room = "room@conference.example.com"
+    private, error = service.create(
+        jid=f"{room}/Alice",
+        room_jid=room,
+        prompt="private reminder",
+        delay_seconds=60,
+        pm_nick="Alice",
+        pm_identity="occ_abc",
+        pm_occupant_id="abc",
+    )
+    assert error == "" and private is not None
+    assert private.task.pm_nick == "Alice"
+    assert private.task.pm_occupant_id == "abc"
+    assert private.owner_scope.startswith("rooms/") and "/pm/" in private.owner_scope
+    assert service.list(jid="alice@example.com", room_jid=room, pm_identity="occ_abc")
+    assert service.list(jid="alice@example.com", room_jid=room) == []
+
+    public, error = service.create(
+        jid=f"{room}/Alice",
+        room_jid=room,
+        prompt="public reminder",
+        delay_seconds=60,
+        pm_nick="Alice",
+        pm_identity="occ_abc",
+        visibility="room",
+    )
+    assert error == "" and public is not None
+    assert public.task.pm_nick == ""
+    assert "/pm/" not in public.owner_scope
+    assert [item.task.id for item in service.list(jid="alice@example.com", room_jid=room)] == [
+        public.task.id
+    ]
+
+
 async def test_only_creator_can_update_notify_flag(tmp_path: Path) -> None:
     now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
     service, _, _ = _service(tmp_path, now=now)
@@ -191,6 +228,35 @@ async def test_validation_and_limits(tmp_path: Path) -> None:
     assert "limit" in error
 
 
+async def test_pm_can_create_public_room_task_with_permission(tmp_path: Path) -> None:
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    service, _, _ = _service(tmp_path, now=now)
+    skill = ScheduleTaskSkill(service)
+    room = "room@conference.example.com"
+    context = SkillContext(
+        jid=f"{room}/Alice",
+        room_jid=room,
+        pm_nick="Alice",
+        pm_identity="occ_abc",
+        pm_occupant_id="abc",
+        room_actions=frozenset({RoomAction.SCHEDULE_TASKS, RoomAction.MANAGE_PUBLIC_TASKS}),
+    )
+    result = await skill.execute(
+        {
+            "action": "create",
+            "prompt": "public morning greeting",
+            "delay_seconds": 60,
+            "visibility": "room",
+        },
+        context,
+    )
+    assert result.ok
+    assert service.list(jid="alice@example.com", room_jid=room, pm_identity="occ_abc") == []
+    public = service.list(jid="alice@example.com", room_jid=room)
+    assert len(public) == 1
+    assert public[0].task.pm_nick == ""
+
+
 async def test_schedule_skill_requires_room_permission(tmp_path: Path) -> None:
     now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
     service, _, _ = _service(tmp_path, now=now)
@@ -223,6 +289,8 @@ def test_sqlite_task_store_roundtrip(tmp_path: Path) -> None:
         notify_if_away=True,
         notify_jid="alice@example.com",
         notify_nick="Alice",
+        pm_nick="Alice",
+        pm_occupant_id="abc",
     )
     stored = StoredTask(
         task=task,
@@ -238,5 +306,7 @@ def test_sqlite_task_store_roundtrip(tmp_path: Path) -> None:
     assert loaded[0].task.notify_if_away is True
     assert loaded[0].task.notify_jid == "alice@example.com"
     assert loaded[0].task.notify_nick == "Alice"
+    assert loaded[0].task.pm_nick == "Alice"
+    assert loaded[0].task.pm_occupant_id == "abc"
     assert store.delete("dyn_test")
     assert store.load() == []

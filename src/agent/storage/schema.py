@@ -9,7 +9,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 def _v1(connection: sqlite3.Connection) -> None:
@@ -131,4 +131,18 @@ def _v3(connection: sqlite3.Connection) -> None:
     )
 
 
-MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {1: _v1, 2: _v2, 3: _v3}
+def _v4(connection: sqlite3.Connection) -> None:
+    connection.execute(
+        "ALTER TABLE scheduled_task_defs ADD COLUMN pm_nick TEXT NOT NULL DEFAULT ''"
+    )
+    connection.execute(
+        "ALTER TABLE scheduled_task_defs ADD COLUMN pm_occupant_id TEXT NOT NULL DEFAULT ''"
+    )
+
+
+MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
+    1: _v1,
+    2: _v2,
+    3: _v3,
+    4: _v4,
+}

@@ -159,6 +159,20 @@ class MissedReminderStore:
                 pending.append(item)
         return pending
 
+    def pending_room_pm(self, room_jid: str, *, nick: str) -> list[MissedReminder]:
+        room = room_jid.strip().lower()
+        wanted_nick = nick.strip().lower()
+        if not wanted_nick:
+            return []
+        return [
+            item
+            for item in self.items
+            if item.delivered_at is None
+            and item.channel == "room_pm"
+            and item.room_jid.strip().lower() == room
+            and item.nick.strip().lower() == wanted_nick
+        ]
+
     def mark_delivered(self, ids: list[str], now: datetime | None = None) -> None:
         if not ids:
             return

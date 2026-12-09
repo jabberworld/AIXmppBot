@@ -17,8 +17,8 @@ write operations and generated skills. Phase 4 is implemented: persistent
 scheduler (cron/interval/one-shot, timezone-aware, plus user-created tasks via
 the `schedule_task` tool and `/tasks`), presence triggers, room-presence
 triggers, deferred delivery,
-inbound webhooks, PubSub/PEP and a minimal advanced MUC slice (subject, invites,
-invite notifications); MUC moderation is not. Phase 5 has started with bounded
+inbound webhooks, PubSub/PEP and a minimal advanced MUC slice (MUC PM,
+subject, invites, invite notifications); MUC moderation is not. Phase 5 has started with bounded
 sub-agents (`[llm.agents.*]` and `spawn_agent`), plus an optional stdio MCP
 bridge and discovery/protocol scaffolding (`urn:fluux:agent:0`); federation is
 not implemented. Phases 6–7 are not started. Do not add a
@@ -184,9 +184,14 @@ errors, so regressions should be treated as failures.
   `/lastseen` report the last presence in the current room (any authorized
   member, no global online history). DM state lives in
   `data/state/presence.json`.
+- MUC private messages use the synthetic `room@conference/nick` path for both
+  inbound addressing and replies. Identity uses XEP-0421 occupant IDs when the
+  room advertises them; fallback is real JID for non-anonymous and nick for
+  anonymous. PM sessions/memory live under `rooms/<room>/pm/<identity>`, read
+  public room memory/history, and never write into public room state.
 - Runtime room permission overrides live in `data/state/room_permissions.json`.
-  `manage_triggers` defaults owner+admin; `change_permissions` is owner-only and
-  cannot be changed via runtime commands.
+  `manage_triggers` and `manage_public_tasks` default owner+admin;
+  `change_permissions` is owner-only and cannot be changed via runtime commands.
 - Runtime `/skill enable|disable` toggles a registered skill and persists the
   disabled set in `data/state/skills.json`; `/skill info` shows declared
   capabilities and effective grants. Deleting skills is staged with generated

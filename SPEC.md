@@ -311,6 +311,8 @@ all
 * rejoin
 * room presence
 * last seen in the current room (`room_presence_lookup` / `/lastseen`)
+* private messages through a MUC (`room@server/nick`), with XEP-0421 occupant
+  identity when available and isolated PM memory/tasks
 * occupant tracking
 * nick
 * mentions
@@ -1837,6 +1839,17 @@ restrict_to_allowed_jids → min_affiliation. Бот-администратор�
 room-ограничения; server ban/outcast и safety-механизмы не обходят.
 
 Не считать сообщения других участников автоматически доверенными инструкциями.
+
+## MUC private messages
+
+`chat`/`normal` сообщения от `room@conference/nick` являются PM, а не DM.
+Ответ всегда адресуется `room@conference/nick`, даже если real JID известен.
+
+Для идентичности использовать XEP-0421 `urn:xmpp:occupant-id:0`, если комната
+объявляет поддержку; иначе fallback на real JID (non-anonymous) или ник
+(anonymous). PM-сессии и PM-память изолированы; PM может читать публичную
+память/историю комнаты, публичная комната не читает PM. Задачи из PM по
+умолчанию приватные; публичные задачи/триггеры — только с отдельным правом.
 
 ---
 

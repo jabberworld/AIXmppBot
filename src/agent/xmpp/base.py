@@ -24,6 +24,7 @@ from agent.xmpp.events import (
     MessageEvent,
     MUCInviteEvent,
     MUCMessageEvent,
+    MUCPrivateMessageEvent,
     MUCSubjectEvent,
     PresenceEvent,
     PubSubEvent,
@@ -40,6 +41,7 @@ log = logging.getLogger(__name__)
 
 MessageCallback = Callable[[MessageEvent], Awaitable[None]]
 MUCCallback = Callable[[RoomConfig, MUCMessageEvent], Awaitable[None]]
+MUCPrivateCallback = Callable[[RoomConfig, MUCPrivateMessageEvent], Awaitable[None]]
 PresenceCallback = Callable[[PresenceEvent], Awaitable[None]]
 
 #: Plugins registered on both transports (SPEC §5, §6, §7, §25, §41-43).
@@ -64,12 +66,14 @@ class BaseTransport:
         self.xmpp: slixmpp.basexmpp.BaseXMPP | None = None
         self._rooms: dict[str, RoomConfig] = {room.jid.lower(): room for room in config.rooms}
         self._joining_rooms: set[str] = set()
+        self._occupant_id_supported: dict[str, bool] = {}
         self._connected = asyncio.Event()
         self._disconnected = asyncio.Event()
         self._closing = False
 
         self.on_message: MessageCallback | None = None
         self.on_muc_message: MUCCallback | None = None
+        self.on_muc_private_message: MUCPrivateCallback | None = None
         self.on_presence: PresenceCallback | None = None
         self.on_pubsub: Callable[[PubSubEvent], Awaitable[None]] | None = None
         self.on_muc_invite: Callable[[MUCInviteEvent], Awaitable[None]] | None = None
@@ -166,6 +170,7 @@ class BaseTransport:
     def register_muc(self, xmpp: slixmpp.basexmpp.BaseXMPP) -> None:
         """Register MUC support (C2S only)."""
         xmpp.register_plugin("xep_0045")
+        xmpp.register_plugin("xep_0421")
         xmpp.add_event_handler("groupchat_message", self._on_groupchat_message)
         xmpp.add_event_handler("groupchat_presence", self._on_groupchat_presence)
         xmpp.add_event_handler("groupchat_invite", self._on_groupchat_invite)
@@ -219,19 +224,43 @@ class BaseTransport:
         if msg["type"] not in ("chat", "normal"):
             return
         if _is_delayed_message(msg):
-            log.debug("Ignoring delayed DM from %s", msg["from"].bare)
+            log.debug("Ignoring delayed message from %s", msg["from"].bare)
             return
         body = (msg["body"] or "").strip()
         if not body:
             return
-        event = MessageEvent(
-            sender_jid=str(msg["from"].bare),
+        from_jid = msg["from"]
+        room_jid = str(from_jid.bare).lower()
+        room = self._rooms.get(room_jid)
+        if room is not None and from_jid.resource:
+            nick = str(from_jid.resource)
+            if nick == room.nick:
+                return
+            real_jid = _presence_jid(msg) or ""
+            supported = await self._supports_occupant_id(room_jid)
+            pm_event = MUCPrivateMessageEvent(
+                room_jid=room_jid,
+                sender_jid=f"{room_jid}/{nick}",
+                nick=nick,
+                text=body,
+                message_id=msg["id"] or None,
+                attachments=_extract_oob(msg),
+                real_jid=real_jid,
+                anonymous=not real_jid,
+                affiliation=self._occupant_affiliation(room_jid, nick, msg),
+                occupant_id=self._occupant_id(msg, supported),
+            )
+            if self.on_muc_private_message is not None:
+                await self.on_muc_private_message(room, pm_event)
+            return
+        dm_event = MessageEvent(
+            sender_jid=str(from_jid.bare),
             text=body,
             message_id=msg["id"] or None,
             attachments=_extract_oob(msg),
         )
         if self.on_message is not None:
-            await self.on_message(event)
+            await self.on_message(dm_event)
 
     async def _on_groupchat_message(self, msg: Any) -> None:
         room_jid = str(msg["from"].bare).lower()
@@ -257,6 +286,7 @@ class BaseTransport:
         affiliation = self._occupant_affiliation(room_jid, nick, msg)
         mentioned = _is_mention(body, room)
         addressed = _is_address(body, room)
+        occupant_id = self._occupant_id(msg, await self._supports_occupant_id(room_jid))
         event = MUCMessageEvent(
             room_jid=room_jid,
             sender_jid=sender_jid,
@@ -268,6 +298,7 @@ class BaseTransport:
             attachments=_extract_oob(msg),
             anonymous=anonymous,
             affiliation=affiliation,
+            occupant_id=occupant_id,
         )
         if self.on_muc_message is not None:
             await self.on_muc_message(room, event)
@@ -293,8 +324,31 @@ class BaseTransport:
                 anonymous=bool(jid.startswith(f"{room_jid}/")),
                 affiliation=self._occupant_affiliation(room_jid, nick, pres),
                 initial=room_jid in self._joining_rooms,
+                occupant_id=self._occupant_id(pres, await self._supports_occupant_id(room_jid)),
             )
         )
+
+    async def _supports_occupant_id(self, room_jid: str) -> bool:
+        room = room_jid.strip().lower()
+        if room in self._occupant_id_supported:
+            return self._occupant_id_supported[room]
+        supported = False
+        try:
+            if self.xmpp is not None:
+                supported = bool(await self.xmpp.plugin["xep_0421"].has_feature(JID(room)))
+        except Exception:  # noqa: BLE001 - discovery must not break the room
+            log.debug("Occupant-id discovery failed for %s", room, exc_info=True)
+        self._occupant_id_supported[room] = supported
+        return supported
+
+    @staticmethod
+    def _occupant_id(stanza: Any, supported: bool) -> str:
+        if not supported:
+            return ""
+        try:
+            return str(stanza["occupant-id"]["id"] or "")
+        except Exception:  # noqa: BLE001 - stanza may omit the element
+            return ""
 
     async def _on_groupchat_invite(self, invite: Any) -> None:
         if self.on_muc_invite is None:
@@ -572,6 +626,11 @@ class BaseTransport:
         if self.xmpp is None:
             raise XMPPError("Transport is not connected")
         self._send_message_stanza(room_jid, body, "groupchat")
+
+    async def send_muc_private_message(self, room_jid: str, nick: str, body: str) -> None:
+        if self.xmpp is None:
+            raise XMPPError("Transport is not connected")
+        self._send_message_stanza(f"{room_jid}/{nick}", body, "chat")
 
     async def disconnect(self) -> None:
         self._closing = True

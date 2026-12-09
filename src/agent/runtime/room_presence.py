@@ -24,6 +24,7 @@ class RoomOccupant:
     last_join_at: str = ""
     last_leave_at: str = ""
     last_present_at: str = ""
+    occupant_id: str = ""
 
 
 @dataclass
@@ -64,6 +65,7 @@ class RoomPresenceStore:
                         last_present_at=str(
                             value.get("last_present_at", last_seen if available else "")
                         ),
+                        occupant_id=str(value.get("occupant_id", "")),
                     )
                 except Exception:  # noqa: BLE001 - skip corrupt occupant
                     continue
@@ -77,6 +79,7 @@ class RoomPresenceStore:
         jid: str = "",
         nick: str = "",
         available: bool,
+        occupant_id: str = "",
         now: datetime | None = None,
     ) -> None:
         room = room_jid.strip().lower()
@@ -109,6 +112,7 @@ class RoomPresenceStore:
             last_join_at=last_join_at,
             last_leave_at=last_leave_at,
             last_present_at=last_present_at,
+            occupant_id=occupant_id.strip() or (previous.occupant_id if previous else ""),
         )
         self._flush()
 
@@ -148,6 +152,24 @@ class RoomPresenceStore:
             if occupant.nick and bare and bare_jid(occupant.jid) == bare:
                 return occupant.nick
         return ""
+
+    def occupant_id_for(self, room_jid: str, *, jid: str = "", nick: str = "") -> str:
+        occupant = self.find(room_jid, jid=jid, nick=nick)
+        return occupant.occupant_id if occupant is not None else ""
+
+    def nick_for_occupant_id(self, room_jid: str, occupant_id: str) -> str:
+        wanted = occupant_id.strip()
+        if not wanted:
+            return ""
+        room = self.rooms.get(room_jid.strip().lower(), {})
+        matches = [
+            occupant
+            for occupant in room.values()
+            if occupant.occupant_id == wanted and occupant.nick
+        ]
+        if not matches:
+            return ""
+        return max(matches, key=lambda item: item.last_seen).nick
 
     def jid_for(self, room_jid: str, nick: str) -> str:
         room = self.rooms.get(room_jid.strip().lower(), {})
@@ -195,6 +217,7 @@ class RoomPresenceStore:
                     "last_join_at": item.last_join_at,
                     "last_leave_at": item.last_leave_at,
                     "last_present_at": item.last_present_at,
+                    "occupant_id": item.occupant_id,
                 }
                 for key, item in occupants.items()
             }

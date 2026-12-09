@@ -503,3 +503,27 @@ prompt = "Congratulate {nick}"
     )
     with pytest.raises(ConfigError):
         validate_config(_write(tmp_path, invalid))
+
+
+def test_task_pm_target_validation(tmp_path: Path) -> None:
+    body = (
+        VALID
+        + """
+[[rooms]]
+jid = "room@conference.example.com"
+nick = "Agent"
+
+[[tasks]]
+id = "pm_reminder"
+room_jid = "room@conference.example.com"
+pm_nick = "Alice"
+run_at = "2026-12-01T09:00:00Z"
+prompt = "Private reminder"
+"""
+    )
+    config = validate_config(_write(tmp_path, body))
+    assert config.tasks[0].pm_nick == "Alice"
+
+    invalid = body.replace('pm_nick = "Alice"', 'pm_occupant_id = "abc"')
+    with pytest.raises(ConfigError):
+        validate_config(_write(tmp_path, invalid))

@@ -74,6 +74,9 @@ class CommandContext:
     room_triggers: Any | None = None
     #: Room presence lookup service (``/lastseen``).
     room_presence_lookup: Any | None = None
+    #: Private MUC conversation identity and current nick.
+    pm_identity: str = ""
+    pm_nick: str = ""
 
     def tr(self, key: str, /, **kwargs: object) -> str:
         translator = self.translator or get_translator()
@@ -777,7 +780,9 @@ class CommandHandler:
         if context.scheduling is None:
             return CommandResult(handled=True, reply=context.tr("schedule.unavailable"))
         room_jid = context.current_room.jid if context.current_room is not None else None
-        tasks = context.scheduling.list(jid=context.jid, room_jid=room_jid)
+        tasks = context.scheduling.list(
+            jid=context.jid, room_jid=room_jid, pm_identity=context.pm_identity
+        )
         if not tasks:
             return CommandResult(handled=True, reply=context.tr("schedule.none"))
         lines = [context.tr("schedule.list_header")]
@@ -800,7 +805,12 @@ class CommandHandler:
             return CommandResult(handled=True, reply=context.tr("schedule.usage.command"))
         room_jid = context.current_room.jid if context.current_room is not None else None
         task_id = args[1]
-        if context.scheduling.delete(jid=context.jid, room_jid=room_jid, task_id=task_id):
+        if context.scheduling.delete(
+            jid=context.jid,
+            room_jid=room_jid,
+            task_id=task_id,
+            pm_identity=context.pm_identity,
+        ):
             return CommandResult(handled=True, reply=context.tr("schedule.deleted", id=task_id))
         return CommandResult(handled=True, reply=context.tr("schedule.not_found", id=task_id))
 

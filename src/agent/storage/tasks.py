@@ -100,7 +100,7 @@ class SQLiteTaskDefinitionStore:
             rows = connection.execute(
                 "SELECT id, owner_scope, owner_jid, target_jid, room_jid, prompt, "
                 "kind, schedule, interval_seconds, run_at, timezone, enabled, created_at, "
-                "notify_if_away, notify_jid, notify_nick "
+                "notify_if_away, notify_jid, notify_nick, pm_nick, pm_occupant_id "
                 "FROM scheduled_task_defs ORDER BY created_at, id"
             ).fetchall()
         tasks: list[StoredTask] = []
@@ -119,6 +119,8 @@ class SQLiteTaskDefinitionStore:
                     notify_if_away=bool(row[13]),
                     notify_jid=str(row[14] or ""),
                     notify_nick=str(row[15] or ""),
+                    pm_nick=str(row[16] or ""),
+                    pm_occupant_id=str(row[17] or ""),
                 )
                 tasks.append(
                     StoredTask(
@@ -139,8 +141,8 @@ class SQLiteTaskDefinitionStore:
                 "INSERT OR REPLACE INTO scheduled_task_defs "
                 "(id, owner_scope, owner_jid, target_jid, room_jid, prompt, kind, "
                 "schedule, interval_seconds, run_at, timezone, enabled, created_at, "
-                "notify_if_away, notify_jid, notify_nick) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "notify_if_away, notify_jid, notify_nick, pm_nick, pm_occupant_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     task.id,
                     stored.owner_scope,
@@ -158,6 +160,8 @@ class SQLiteTaskDefinitionStore:
                     1 if task.notify_if_away else 0,
                     task.notify_jid,
                     task.notify_nick,
+                    task.pm_nick,
+                    task.pm_occupant_id,
                 ),
             )
             connection.commit()

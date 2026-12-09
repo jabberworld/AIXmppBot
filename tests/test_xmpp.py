@@ -7,10 +7,17 @@ import xml.etree.ElementTree as ET
 from slixmpp.stanza import Message
 
 from agent.config.models import RoomConfig
-from agent.xmpp.base import _is_address, _is_mention, _muc_nick, _presence_jid, strip_mention
+from agent.xmpp.base import (
+    BaseTransport,
+    _is_address,
+    _is_mention,
+    _muc_nick,
+    _presence_jid,
+    strip_mention,
+)
 from agent.xmpp.client import C2STransport
 from agent.xmpp.component import ComponentTransport
-from agent.xmpp.events import MessageEvent, MUCMessageEvent
+from agent.xmpp.events import MessageEvent, MUCMessageEvent, MUCPrivateMessageEvent
 from tests.conftest import make_config
 
 
@@ -78,6 +85,17 @@ def test_mention_is_word_bounded() -> None:
     assert _is_mention("AI: help me", room)
     assert _is_mention("@ai help me", room)
     assert _is_mention("please ai help", room)
+
+
+def test_occupant_id_is_ignored_without_discovery() -> None:
+    class Stanza:
+        def __getitem__(self, key):
+            if key == "occupant-id":
+                return {"id": "opaque"}
+            raise KeyError(key)
+
+    assert BaseTransport._occupant_id(Stanza(), False) == ""
+    assert BaseTransport._occupant_id(Stanza(), True) == "opaque"
 
 
 def test_address_detection() -> None:
@@ -171,6 +189,36 @@ def _make_presence(item_jid: str | None = None):
         "</x></presence>"
     )
     return Presence(xml=ET.fromstring(xml))
+
+
+async def test_muc_private_message_decoded() -> None:
+    config = make_config()
+    config.rooms = [RoomConfig(jid="room@conference.example.com", nick="AI-Agent")]
+    transport = C2STransport(config)
+    seen: list[MUCPrivateMessageEvent] = []
+    direct: list[MessageEvent] = []
+
+    async def on_pm(room: RoomConfig, event: MUCPrivateMessageEvent) -> None:
+        seen.append(event)
+
+    transport.on_muc_private_message = on_pm
+    transport.on_message = lambda event: _capture(direct, event)
+
+    msg = Message()
+    msg["from"] = "room@conference.example.com/Alice"
+    msg["type"] = "chat"
+    msg["body"] = "private hello"
+    msg["id"] = "pm-1"
+    await transport._on_message(msg)
+
+    assert direct == []
+    assert len(seen) == 1
+    assert seen[0].room_jid == "room@conference.example.com"
+    assert seen[0].sender_jid == "room@conference.example.com/Alice"
+    assert seen[0].nick == "Alice"
+    assert seen[0].real_jid == ""
+    assert seen[0].anonymous is True
+    assert seen[0].text == "private hello"
 
 
 async def test_groupchat_message_decoded() -> None:

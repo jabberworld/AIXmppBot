@@ -37,6 +37,20 @@ def test_missed_dm_and_room_roundtrip(tmp_path: Path) -> None:
     assert reloaded.pending_room(ROOM, nick="Other") == []
 
 
+def test_missed_room_pm_matches_nick(tmp_path: Path) -> None:
+    store = MissedReminderStore(tmp_path / "missed.json")
+    store.add(
+        task_id="pm1",
+        channel="room_pm",
+        recipient_jid=f"{ROOM}/Alice",
+        room_jid=ROOM,
+        nick="Alice",
+        result="private result",
+    )
+    assert store.pending_room_pm(ROOM, nick="Alice")
+    assert store.pending_room_pm(ROOM, nick="Bob") == []
+
+
 def test_missed_anonymous_matches_by_nick(tmp_path: Path) -> None:
     store = MissedReminderStore(tmp_path / "missed.json")
     store.add(
@@ -108,6 +122,14 @@ def test_room_presence_tracks_join_leave(tmp_path: Path) -> None:
     reloaded = RoomPresenceStore(path).load()
     assert not reloaded.is_present(ROOM, jid="alice@example.com", nick="Alice")
     assert reloaded.nick_for(ROOM, "alice@example.com") == "Alice"
+
+
+def test_room_presence_occupant_id_follows_nick_change(tmp_path: Path) -> None:
+    store = RoomPresenceStore(tmp_path / "room_presence.json")
+    store.update(ROOM, jid=f"{ROOM}/Old", nick="Old", available=True, occupant_id="stable")
+    assert store.occupant_id_for(ROOM, nick="Old") == "stable"
+    store.update(ROOM, jid=f"{ROOM}/New", nick="New", available=True, occupant_id="stable")
+    assert store.nick_for_occupant_id(ROOM, "stable") == "New"
 
 
 def test_room_presence_anonymous_by_nick(tmp_path: Path) -> None:

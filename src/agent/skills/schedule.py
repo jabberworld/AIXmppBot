@@ -65,6 +65,14 @@ class ScheduleTaskSkill(BaseSkill):
                     "fires while they are away."
                 ),
             },
+            "visibility": {
+                "type": "string",
+                "enum": ["private", "room"],
+                "description": (
+                    "In a MUC private conversation: private (PM-only) or room "
+                    "(public room task). Default private."
+                ),
+            },
         },
         "required": ["action"],
         "additionalProperties": False,
@@ -88,7 +96,12 @@ class ScheduleTaskSkill(BaseSkill):
             task_id = str(arguments.get("task_id", "")).strip()
             if not task_id:
                 return SkillResult.failure(tr.t("schedule.usage.delete"))
-            if self.service.delete(jid=context.jid, room_jid=context.room_jid, task_id=task_id):
+            if self.service.delete(
+                jid=context.jid,
+                room_jid=context.room_jid,
+                task_id=task_id,
+                pm_identity=context.pm_identity,
+            ):
                 return SkillResult.success(tr.t("schedule.deleted", id=task_id), task_id=task_id)
             return SkillResult.failure(tr.t("schedule.not_found", id=task_id))
         return SkillResult.failure(tr.t("schedule.usage.action"))
@@ -103,6 +116,16 @@ class ScheduleTaskSkill(BaseSkill):
             interval_seconds = _optional_int(arguments.get("interval_seconds"))
         except ValueError:
             return SkillResult.failure(tr.t("schedule.error", error="expected an integer"))
+        visibility = str(arguments.get("visibility", "private") or "private").lower()
+        if visibility not in {"private", "room"}:
+            return SkillResult.failure(tr.t("schedule.error", error="invalid visibility"))
+        if (
+            context.room_jid
+            and context.pm_identity
+            and visibility == "room"
+            and not context.can_room(RoomAction.MANAGE_PUBLIC_TASKS)
+        ):
+            return SkillResult.failure(tr.t("room.not_permitted"))
         stored, error = self.service.create(
             jid=context.jid,
             room_jid=context.room_jid,
@@ -113,6 +136,10 @@ class ScheduleTaskSkill(BaseSkill):
             interval_seconds=interval_seconds,
             timezone=str(arguments.get("timezone", "") or ""),
             notify_if_away=bool(arguments.get("notify_if_away", False)),
+            pm_nick=context.pm_nick,
+            pm_identity=context.pm_identity,
+            pm_occupant_id=context.pm_occupant_id,
+            visibility=visibility,
         )
         if stored is None:
             return SkillResult.failure(tr.t("schedule.error", error=error))
@@ -139,6 +166,7 @@ class ScheduleTaskSkill(BaseSkill):
             room_jid=context.room_jid,
             task_id=task_id,
             enabled=enabled,
+            pm_identity=context.pm_identity,
         )
         if stored is None:
             return SkillResult.failure(tr.t("schedule.error", error=error))
@@ -150,7 +178,11 @@ class ScheduleTaskSkill(BaseSkill):
 
     def _list(self, context: SkillContext) -> SkillResult:
         tr = get_translator()
-        tasks = self.service.list(jid=context.jid, room_jid=context.room_jid)
+        tasks = self.service.list(
+            jid=context.jid,
+            room_jid=context.room_jid,
+            pm_identity=context.pm_identity,
+        )
         if not tasks:
             return SkillResult.success(tr.t("schedule.none"))
         lines = [tr.t("schedule.list_header")]

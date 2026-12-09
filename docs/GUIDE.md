@@ -815,7 +815,8 @@ notify_if_away = true
 `schedule_task`; вручную доступны `/tasks` и `/task delete <id>`.
 
 - Аргументы: `action`, `prompt`, `at` (ISO 8601), `delay_seconds`, `schedule`
-  (cron), `interval_seconds`, `timezone`, `task_id`, `notify_if_away`.
+  (cron), `interval_seconds`, `timezone`, `task_id`, `notify_if_away`,
+  `visibility` (`private`/`room` только в PM).
 - `action=update` меняет `notify_if_away` у задачи; только создатель.
 - Ровно один из `at` / `delay_seconds` / `schedule` / `interval_seconds`.
 - Лимиты: 20 задач на scope, `interval_seconds >= 60`, prompt <= 1000 символов.
@@ -877,6 +878,20 @@ prompt = "Поздравь {nick} с днём рождения."
   `/permission set manage_triggers ...` или `room_permissions`.
 - State: `data/state/room_presence_triggers.json`,
   `data/state/room_trigger_state.json`, occupancy — `data/state/room_presence.json`.
+### Личные сообщения в конференции (MUC PM)
+
+Статус: ✅.
+
+- Входящие `chat`-сообщения от `room@server/nick` обрабатываются как PM, а не DM.
+- Ответ всегда уходит на `room@server/nick`, даже если real JID известен.
+- Для идентичности используется XEP-0421 (`urn:xmpp:occupant-id:0`), если комната его объявляет; иначе fallback: real JID для non-anonymous, ник для anonymous.
+- PM-сессия и PM-память хранятся отдельно: `rooms/<room>/pm/<identity>`.
+- PM видит публичную память/последние публичные сообщения комнаты; публичная комната не видит PM-память.
+- `/new`, `/reset`, `/forget` в PM работают только с PM-сессией/памятью.
+- Задачи из PM по умолчанию приватные; `schedule_task(..., visibility="room")` создаёт публичную задачу при праве `manage_public_tasks`.
+- `room_presence_trigger` из PM создаёт публичный триггер при праве `manage_triggers`.
+- PM-задача после смены ника ищет актуальный ник по occupant ID, иначе использует последний известный ник.
+
 - `room_presence_lookup` / `/lastseen <nick|jid>` возвращает последнее присутствие
   участника в текущей комнате. Если участник сейчас в комнате — показывает
   «сейчас, с ...»; иначе последнюю дату присутствия.
@@ -1256,10 +1271,12 @@ description.
 | `permissions` | `{}` | Per-room role overrides |
 
 `[rooms.permissions]`: `reset_session`, `clear_memory`, `manage_persona`,
-`change_mode`, `change_access`, `manage_triggers`, `change_permissions`,
+`change_mode`, `change_access`, `manage_triggers`, `manage_public_tasks`,
+`change_permissions`,
 `ignore_nicks`, `set_subject`, `invite`, `schedule_tasks`.
 Значения — роли `owner`, `admin`, `member`; по умолчанию только `owner`
-(кроме `schedule_tasks` и `manage_triggers` — owner + admin); ботадмины всегда.
+(кроме `schedule_tasks`, `manage_triggers` и `manage_public_tasks` — owner + admin);
+ботадмины всегда.
 Runtime-изменения прав хранятся в `data/state/room_permissions.json`; сам
 `change_permissions` через `/permission` не меняется.
 
@@ -1267,7 +1284,8 @@ Runtime-изменения прав хранятся в `data/state/room_permiss
 
 `[[tasks]]`: `id`, `prompt`, `jid` или `room_jid`, ровно один из `schedule`
 (cron), `interval_seconds`, `run_at`, плюс `enabled`, необязательный
-`timezone`, `notify_if_away`, `notify_jid`, `notify_nick`.
+`timezone`, `notify_if_away`, `notify_jid`, `notify_nick`, `pm_nick`,
+`pm_occupant_id`.
 
 `[[presence_triggers]]`: `id`, `jid`, `event` (`online`/`offline`), `prompt`,
 `enabled`.

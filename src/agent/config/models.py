@@ -223,6 +223,9 @@ class TaskConfig(BaseModel):
     notify_jid: str = ""
     #: Optional nick to mention for ``notify_jid`` in a room.
     notify_nick: str = ""
+    #: Private MUC-PM target: room_jid + nick, addressed through the room.
+    pm_nick: str = ""
+    pm_occupant_id: str = ""
     enabled: bool = True
 
     @field_validator("id", "prompt")

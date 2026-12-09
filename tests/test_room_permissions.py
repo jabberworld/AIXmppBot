@@ -21,7 +21,11 @@ def test_defaults_are_owner_only_with_bot_admin_bypass() -> None:
     assert policy.allows(RoomAction.MANAGE_PERSONA, affiliation="member", is_dev=True)
     assert policy.allowed_actions(affiliation="owner") == frozenset(RoomAction)
     assert policy.allowed_actions(affiliation="admin") == frozenset(
-        {RoomAction.SCHEDULE_TASKS, RoomAction.MANAGE_TRIGGERS}
+        {
+            RoomAction.SCHEDULE_TASKS,
+            RoomAction.MANAGE_TRIGGERS,
+            RoomAction.MANAGE_PUBLIC_TASKS,
+        }
     )
 
 
@@ -84,6 +88,8 @@ def test_manage_triggers_allows_room_admin() -> None:
     assert policy.allows(RoomAction.MANAGE_TRIGGERS, affiliation="owner")
     assert policy.allows(RoomAction.MANAGE_TRIGGERS, affiliation="admin")
     assert not policy.allows(RoomAction.MANAGE_TRIGGERS, affiliation="member")
+    assert policy.allows(RoomAction.MANAGE_PUBLIC_TASKS, affiliation="admin")
+    assert not policy.allows(RoomAction.MANAGE_PUBLIC_TASKS, affiliation="member")
     assert policy.allows(RoomAction.CHANGE_PERMISSIONS, affiliation="owner")
     assert not policy.allows(RoomAction.CHANGE_PERMISSIONS, affiliation="admin")
 

@@ -75,6 +75,7 @@ from agent.xmpp.events import (
     MessageEvent,
     MUCInviteEvent,
     MUCMessageEvent,
+    MUCPrivateMessageEvent,
     MUCSubjectEvent,
     PresenceEvent,
     PubSubEvent,
@@ -238,6 +239,7 @@ class AgentApplication:
             is_allowed=self.runtime.authorizer.is_authorized,
         )
         self.room_presence = RoomPresenceStore(layout.state_dir / "room_presence.json").load()
+        self.runtime.room_presence_store = self.room_presence
         self.room_presence_lookup = RoomPresenceLookup(self.room_presence, self.timezone)
         self.missed = MissedReminderStore(layout.state_dir / "missed_reminders.json").load()
         self.room_trigger_store = RoomPresenceTriggerStore(
@@ -403,6 +405,7 @@ class AgentApplication:
     def _wire_transport(self) -> None:
         self.transport.on_message = self._handle_dm
         self.transport.on_muc_message = self._handle_muc
+        self.transport.on_muc_private_message = self._handle_muc_pm
         self.transport.on_presence = self._handle_presence
         self.transport.on_pubsub = self._handle_pubsub
         self.transport.on_muc_invite = self._handle_muc_invite
@@ -491,17 +494,34 @@ class AgentApplication:
             if room is None:
                 log.warning("Scheduled task %s targets unknown room %s", task.id, task.room_jid)
                 return
+        pm_identity = self._pm_task_identity(task, room)
+        pm_nick = self._pm_task_nick(task, room)
         reply = await self.runtime.handle_scheduled(
             jid=task.jid or None,
             room=room,
             prompt=task.prompt,
             task_id=task.id,
+            pm_identity=pm_identity,
+            pm_nick=pm_nick,
+            pm_occupant_id=task.pm_occupant_id,
         )
         if reply is None:
             return
         channel, recipient, nick = self._missed_recipient(task, room)
         if task.notify_if_away and recipient:
-            if channel == "room":
+            if channel == "room_pm" and room is not None:
+                if not self.room_presence.is_present(room.jid, nick=nick):
+                    self.missed.add(
+                        task_id=task.id,
+                        channel="room_pm",
+                        recipient_jid=recipient,
+                        room_jid=room.jid,
+                        nick=nick,
+                        prompt=self.redactor.redact(task.prompt),
+                        result=self.redactor.redact(reply),
+                    )
+                    return
+            elif channel == "room":
                 assert room is not None
                 if not self.room_presence.is_present(room.jid, jid=recipient, nick=nick):
                     self.missed.add(
@@ -524,15 +544,42 @@ class AgentApplication:
                         result=self.redactor.redact(reply),
                     )
                     return
-        if room is not None:
+        if room is not None and pm_nick:
+            await self._deliver_proactive_pm(room.jid, pm_nick, reply)
+        elif room is not None:
             await self._deliver_proactive_muc(room.jid, reply)
         else:
             await self._deliver_proactive_dm(task.jid, reply)
+
+    def _pm_task_nick(self, task: TaskConfig, room: RoomConfig | None) -> str:
+        if room is None or not task.pm_nick:
+            return ""
+        if task.pm_occupant_id:
+            current = self.room_presence.nick_for_occupant_id(room.jid, task.pm_occupant_id)
+            if current:
+                return current
+        return task.pm_nick
+
+    def _pm_task_identity(self, task: TaskConfig, room: RoomConfig | None) -> str:
+        if room is None or not task.pm_nick:
+            return ""
+        if task.pm_occupant_id:
+            return f"occ_{task.pm_occupant_id}"
+        stored = self.scheduling.get(task.id) if self.scheduling is not None else None
+        owner = stored.owner_jid if stored is not None else ""
+        prefix = room.jid.lower() + "/"
+        if owner and not owner.lower().startswith(prefix):
+            return f"jid_{bare_jid(owner)}"
+        return f"nick_{task.pm_nick.lower()}"
 
     def _missed_recipient(self, task: TaskConfig, room: RoomConfig | None) -> tuple[str, str, str]:
         if room is None:
             return "dm", task.jid, ""
         stored = self.scheduling.get(task.id) if self.scheduling is not None else None
+        if task.pm_nick:
+            nick = self._pm_task_nick(task, room)
+            recipient = (stored.owner_jid if stored is not None else "") or (f"{room.jid}/{nick}")
+            return "room_pm", recipient, nick
         recipient = (stored.owner_jid if stored is not None else "") or task.notify_jid
         nick = task.notify_nick
         if recipient and not nick:
@@ -552,6 +599,19 @@ class AgentApplication:
             log.exception("Failed to deliver proactive DM to %s; deferring", jid)
             if self.deferred_queue.config.enabled:
                 self.deferred_queue.enqueue(kind="message", payload=safe, target_jid=jid)
+                return True
+            return False
+
+    async def _deliver_proactive_pm(self, room_jid: str, nick: str, body: str) -> bool:
+        safe = self.redactor.redact(body)
+        target = f"{room_jid}/{nick}"
+        try:
+            await self.transport.send_muc_private_message(room_jid, nick, safe)
+            return True
+        except Exception:  # noqa: BLE001 - retry as a full-JID chat message
+            log.exception("Failed to deliver MUC PM to %s; deferring", target)
+            if self.deferred_queue.config.enabled:
+                self.deferred_queue.enqueue(kind="message", payload=safe, target_jid=target)
                 return True
             return False
 
@@ -777,6 +837,54 @@ class AgentApplication:
         if reply is not None:
             await self._send_muc(room.jid, reply)
 
+    async def _handle_muc_pm(self, room: RoomConfig, event: MUCPrivateMessageEvent) -> None:
+        self.room_presence.update(
+            room.jid,
+            jid=event.real_jid or event.sender_jid,
+            nick=event.nick,
+            available=True,
+            occupant_id=event.occupant_id,
+        )
+        try:
+            reply = await self.runtime.handle_muc_pm(
+                room,
+                event.sender_jid,
+                event.text,
+                real_jid=event.real_jid,
+                nick=event.nick,
+                occupant_id=event.occupant_id,
+                anonymous=event.anonymous,
+                affiliation=event.affiliation,
+                message_id=event.message_id,
+                attachment_urls=event.attachments,
+            )
+        except AgentError as exc:
+            log.warning("Agent error handling MUC PM in %s: %s", room.jid, exc)
+            await self._send_muc_pm(
+                room.jid,
+                event.nick,
+                self.redactor.redact(present_error(exc, self.runtime.translator, public_room=True)),
+            )
+            return
+        except Exception as exc:  # noqa: BLE001
+            log.exception("Unexpected error handling MUC PM in %s", room.jid)
+            await self._send_muc_pm(
+                room.jid,
+                event.nick,
+                self.redactor.redact(present_error(exc, self.runtime.translator, public_room=True)),
+            )
+            return
+        if reply is not None:
+            await self._send_muc_pm(room.jid, event.nick, reply)
+
+    async def _send_muc_pm(self, room_jid: str, nick: str, body: str) -> None:
+        try:
+            await self.transport.send_muc_private_message(
+                room_jid, nick, self.redactor.redact(body)
+            )
+        except Exception:  # noqa: BLE001
+            log.exception("Failed to send MUC PM to %s/%s", room_jid, nick)
+
     async def _handle_muc_invite(self, event: MUCInviteEvent) -> None:
         reason = f" Reason: {event.reason}" if event.reason else ""
         text = (
@@ -812,9 +920,11 @@ class AgentApplication:
             jid=event.jid,
             nick=event.nick,
             available=event.available,
+            occupant_id=event.occupant_id,
         )
         if event.available:
             await self._notify_missed_room(event.room_jid, jid=event.jid, nick=event.nick)
+            await self._notify_missed_pm(event.room_jid, nick=event.nick)
             await self.room_triggers.handle(
                 RoomPresenceEvent(
                     room_jid=event.room_jid,
@@ -861,6 +971,14 @@ class AgentApplication:
             return
         body = self._missed_text(items)
         if await self._deliver_proactive_dm(jid, body):
+            self.missed.mark_delivered([item.id for item in items])
+
+    async def _notify_missed_pm(self, room_jid: str, *, nick: str) -> None:
+        items = self.missed.pending_room_pm(room_jid, nick=nick)
+        if not items:
+            return
+        body = self._missed_text(items)
+        if await self._deliver_proactive_pm(room_jid, nick, body):
             self.missed.mark_delivered([item.id for item in items])
 
     async def _notify_missed_room(self, room_jid: str, *, jid: str, nick: str) -> None:

@@ -38,7 +38,11 @@ def room_memory_key(room_jid: str) -> str:
     return f"rooms/{jid_to_dirname(room_jid)}/memory.md"
 
 
-def memory_key(jid: str, room_jid: str | None = None) -> str:
+def room_pm_memory_key(room_jid: str, identity: str) -> str:
+    return f"rooms/{jid_to_dirname(room_jid)}/pm/{jid_to_dirname(identity)}/memory.md"
+
+
+def memory_key(jid: str, room_jid: str | None = None, pm_identity: str = "") -> str:
     """Return the memory key for the current scope.
 
     In a room, every occupant reads and writes the shared room memory; in a DM
@@ -46,6 +50,8 @@ def memory_key(jid: str, room_jid: str | None = None) -> str:
     with the long-term memory injected into the system prompt and prevents a
     user's private DM memory from leaking into a public room.
     """
+    if room_jid and pm_identity:
+        return room_pm_memory_key(room_jid, pm_identity)
     if room_jid:
         return room_memory_key(room_jid)
     return user_memory_key(jid)
@@ -89,7 +95,7 @@ class MemoryStoreSkill(BaseSkill):
             return SkillResult.failure(tr.t("memory.secret_refused"))
         category = str(arguments.get("category", "")).strip()
         self.memory.add_entry(
-            memory_key(context.jid, context.room_jid),
+            memory_key(context.jid, context.room_jid, context.pm_identity),
             content,
             category=category,
             source="tool",
@@ -128,14 +134,31 @@ class MemoryRecallSkill(BaseSkill):
     async def execute(self, arguments: dict[str, Any], context: SkillContext) -> SkillResult:
         from agent.i18n import get_translator
 
-        key = memory_key(context.jid, context.room_jid)
+        if context.room_jid and context.pm_identity:
+            keys = [
+                room_pm_memory_key(context.room_jid, context.pm_identity),
+                room_memory_key(context.room_jid),
+            ]
+        else:
+            keys = [memory_key(context.jid, context.room_jid)]
         limit = int(arguments.get("limit", self.default_limit))
         limit = max(1, min(200, limit))
         query = str(arguments.get("query", "") or "").strip()
-        if query:
-            entries = self.memory.search(key, query, limit=limit)
-        else:
-            entries = self.memory.recent(key, limit=limit)
+        entries = []
+        seen: set[str] = set()
+        for key in dict.fromkeys(keys):
+            found = (
+                self.memory.search(key, query, limit=limit)
+                if query
+                else self.memory.recent(key, limit=limit)
+            )
+            for entry in found:
+                if entry.content not in seen:
+                    entries.append(entry)
+                    seen.add(entry.content)
+            if len(entries) >= limit:
+                break
+        entries = entries[:limit]
         if not entries:
             return SkillResult.success(get_translator().t("memory.empty"))
         stored = "\n".join(entry.to_markdown() for entry in entries)

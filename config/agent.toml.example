@@ -240,6 +240,7 @@ min_affiliation = "member"
 # change_mode = ["owner", "admin"]
 # change_access = ["owner", "admin"]
 # manage_triggers = ["owner", "admin"]   # /triggers and room_presence_trigger
+# manage_public_tasks = ["owner", "admin"] # public tasks/triggers created from PM
 # change_permissions = ["owner"]         # runtime /permission management
 # ignore_nicks = ["owner", "admin"]
 # set_subject = ["owner", "admin"]
@@ -279,6 +280,10 @@ min_affiliation = "member"
 # notify_if_away = true
 # notify_jid = "alice@example.com"
 # notify_nick = "Alice"
+# Private MUC-PM target (only for tasks created through a room PM):
+# room_jid = "room@conference.example.com"
+# pm_nick = "Alice"
+# pm_occupant_id = "..."
 
 # --- Room presence triggers ---
 # Run a prompt when a matching occupant joins the room during an active window.

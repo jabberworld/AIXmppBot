@@ -274,6 +274,15 @@ class DataLayout:
     def room_memory(self, room_jid: str) -> Path:
         return self.room_dir(room_jid) / "memory.md"
 
+    def room_pm_dir(self, room_jid: str, identity: str) -> Path:
+        return self.room_dir(room_jid) / "pm" / jid_to_dirname(identity)
+
+    def room_pm_memory(self, room_jid: str, identity: str) -> Path:
+        return self.room_pm_dir(room_jid, identity) / "memory.md"
+
+    def scope_for_room_pm(self, room_jid: str, identity: str) -> str:
+        return f"rooms/{self.room_dir(room_jid).name}/pm/{jid_to_dirname(identity)}"
+
     def scope_for_user(self, jid: str) -> str:
         return f"users/{jid_to_dirname(jid)}"
 

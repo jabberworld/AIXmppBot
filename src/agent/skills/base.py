@@ -92,6 +92,10 @@ class SkillContext:
     room_permissions: Any | None = None
     #: Room presence lookup service for ``room_presence_lookup``.
     room_presence_lookup: Any | None = None
+    #: Private MUC conversation identity/nick for PM handling.
+    pm_identity: str = ""
+    pm_nick: str = ""
+    pm_occupant_id: str = ""
     #: 0 for the main agent, 1 inside a sub-agent (max depth is 1).
     agent_depth: int = 0
     #: Skills the current agent may execute. ``None`` means all enabled skills.

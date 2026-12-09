@@ -123,12 +123,13 @@ class Session:
 
     # -- reading ---------------------------------------------------------
 
-    def build_context(self) -> list[ChatMessage]:
+    def build_context(self, extra_events: list[SessionEvent] | None = None) -> list[ChatMessage]:
+        events = [*(extra_events or []), *self.events]
         return ContextBuilder(
             self.estimator,
             budget=self.budget,
             include_sender=self.scope.startswith("rooms/"),
-        ).build(self.events)
+        ).build(events)
 
     @property
     def last_trimmed(self) -> int:

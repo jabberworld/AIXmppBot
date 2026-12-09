@@ -32,6 +32,7 @@ class RoomAction(StrEnum):
     SCHEDULE_TASKS = "schedule_tasks"
     CHANGE_ACCESS = "change_access"
     MANAGE_TRIGGERS = "manage_triggers"
+    MANAGE_PUBLIC_TASKS = "manage_public_tasks"
     CHANGE_PERMISSIONS = "change_permissions"
 
 
@@ -44,6 +45,7 @@ _DEFAULT_ROOM_ROLES: dict[RoomAction, frozenset[str]] = {
 # members are not. Changing permissions stays owner-only.
 _DEFAULT_ROOM_ROLES[RoomAction.SCHEDULE_TASKS] = frozenset({"owner", "admin"})
 _DEFAULT_ROOM_ROLES[RoomAction.MANAGE_TRIGGERS] = frozenset({"owner", "admin"})
+_DEFAULT_ROOM_ROLES[RoomAction.MANAGE_PUBLIC_TASKS] = frozenset({"owner", "admin"})
 
 
 @dataclass(frozen=True)

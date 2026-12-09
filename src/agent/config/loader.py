@@ -304,6 +304,10 @@ def _cross_validate_tasks(config: AppConfig) -> None:
             raise ConfigError(
                 f"Scheduled task {task.id!r} must set exactly one of jid or room_jid."
             )
+        if task.pm_nick and not task.room_jid:
+            raise ConfigError(f"Scheduled task {task.id!r} has pm_nick but no room_jid.")
+        if task.pm_occupant_id and not task.pm_nick:
+            raise ConfigError(f"Scheduled task {task.id!r} has pm_occupant_id but no pm_nick.")
         if task.jid and not authorizer.check(task.jid).allowed:
             raise ConfigError(f"Scheduled task {task.id!r} targets an unauthorized JID: {task.jid}")
         if task.room_jid and task.room_jid.lower() not in room_jids:

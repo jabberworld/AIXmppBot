@@ -105,6 +105,8 @@ loop with tools, and persists per-user / per-room history and memory.
   presence after startup just records state). MUC occupancy is tracked for
   missed-reminder delivery. Room-presence triggers support one-shot, daily and
   weekly join windows and are manageable via `room_presence_trigger`/`/triggers`.
+  MUC private messages use `room/nick` addressing, XEP-0421 identity when
+  available, isolated PM memory and private/public task visibility.
   `room_presence_lookup`/`/lastseen` answers when a participant was last in the
   current room.
 - **Deferred delivery**: proactive messages that fail while XMPP is offline are
