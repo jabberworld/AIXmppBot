@@ -36,6 +36,7 @@ MessageType = Literal["chat", "error", "groupchat", "headline", "normal"]
 
 _MUC_USER_NS = "http://jabber.org/protocol/muc#user"
 _OOB_NS = "jabber:x:oob"
+_OCCUPANT_ID_NS = "urn:xmpp:occupant-id:0"
 
 log = logging.getLogger(__name__)
 
@@ -332,13 +333,22 @@ class BaseTransport:
         room = room_jid.strip().lower()
         if room in self._occupant_id_supported:
             return self._occupant_id_supported[room]
-        supported = False
         try:
-            if self.xmpp is not None:
-                supported = bool(await self.xmpp.plugin["xep_0421"].has_feature(JID(room)))
+            if self.xmpp is None:
+                return False
+            info = await self.xmpp.plugin["xep_0030"].get_info(JID(room))
+            try:
+                disco = info["disco_info"]
+            except (KeyError, TypeError):
+                disco = info
+            supported = _OCCUPANT_ID_NS in set(disco.get_features())
         except Exception:  # noqa: BLE001 - discovery must not break the room
+            # A transient disco failure during join must not disable XEP-0421
+            # until the next restart.
             log.debug("Occupant-id discovery failed for %s", room, exc_info=True)
+            return False
         self._occupant_id_supported[room] = supported
+        log.debug("Occupant-id support for %s: %s", room, supported)
         return supported
 
     @staticmethod

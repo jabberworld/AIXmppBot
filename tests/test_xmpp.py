@@ -87,6 +87,36 @@ def test_mention_is_word_bounded() -> None:
     assert _is_mention("please ai help", room)
 
 
+async def test_occupant_id_discovery_handles_iq_shape() -> None:
+    class Info:
+        def __init__(self, features):
+            self.disco_info = type("Disco", (), {"get_features": lambda _self: set(features)})()
+
+        def __getitem__(self, key):
+            if key == "disco_info":
+                return self.disco_info
+            raise KeyError(key)
+
+    class Disco:
+        def __init__(self):
+            self.calls = 0
+
+        async def get_info(self, _jid):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("transient")
+            return Info({"urn:xmpp:occupant-id:0"})
+
+    disco = Disco()
+    transport = C2STransport(make_config())
+    transport.xmpp = type("XMPP", (), {"plugin": {"xep_0030": disco}})()
+    room = "room@conference.example.com"
+    assert not await transport._supports_occupant_id(room)  # noqa: SLF001
+    assert await transport._supports_occupant_id(room)  # noqa: SLF001
+    assert await transport._supports_occupant_id(room)  # noqa: SLF001
+    assert disco.calls == 2  # negative result was not cached
+
+
 def test_occupant_id_is_ignored_without_discovery() -> None:
     class Stanza:
         def __getitem__(self, key):
