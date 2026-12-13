@@ -838,6 +838,9 @@ class AgentApplication:
             await self._send_muc(room.jid, reply)
 
     async def _handle_muc_pm(self, room: RoomConfig, event: MUCPrivateMessageEvent) -> None:
+        if is_unknown_slash_command(event.text):
+            log.debug("Ignoring unknown slash PM from %s in %s", event.sender_jid, room.jid)
+            return
         self.room_presence.update(
             room.jid,
             jid=event.real_jid or event.sender_jid,
@@ -845,6 +848,9 @@ class AgentApplication:
             available=True,
             occupant_id=event.occupant_id,
         )
+        target = f"{room.jid}/{event.nick}"
+        if parse_command(event.text) is None:
+            await self._safe_chat_state(target, "composing")
         try:
             reply = await self.runtime.handle_muc_pm(
                 room,
@@ -860,6 +866,7 @@ class AgentApplication:
             )
         except AgentError as exc:
             log.warning("Agent error handling MUC PM in %s: %s", room.jid, exc)
+            await self._safe_chat_state(target, "paused")
             await self._send_muc_pm(
                 room.jid,
                 event.nick,
@@ -868,14 +875,18 @@ class AgentApplication:
             return
         except Exception as exc:  # noqa: BLE001
             log.exception("Unexpected error handling MUC PM in %s", room.jid)
+            await self._safe_chat_state(target, "paused")
             await self._send_muc_pm(
                 room.jid,
                 event.nick,
                 self.redactor.redact(present_error(exc, self.runtime.translator, public_room=True)),
             )
             return
-        if reply is not None:
-            await self._send_muc_pm(room.jid, event.nick, reply)
+        if reply is None:
+            await self._safe_chat_state(target, "paused")
+            return
+        await self._safe_chat_state(target, "active")
+        await self._send_muc_pm(room.jid, event.nick, reply)
 
     async def _send_muc_pm(self, room_jid: str, nick: str, body: str) -> None:
         try:

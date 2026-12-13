@@ -257,9 +257,18 @@ class RoomPresenceLookup:
                 occupant.last_join_at or occupant.last_present_at or occupant.last_seen
             )
             return str(tr.t("presence.lastseen.current", nick=name, time=since))
-        last = self.format_time(
-            occupant.last_present_at or occupant.last_leave_at or occupant.last_seen
-        )
+        present = self.format_time(occupant.last_present_at or occupant.last_seen)
+        left = self.format_time(occupant.last_leave_at or occupant.last_seen)
+        if present and left and present != left:
+            return str(
+                tr.t(
+                    "presence.lastseen.last_both",
+                    nick=name,
+                    present=present,
+                    leave=left,
+                )
+            )
+        last = left or present
         if not last:
             return str(tr.t("presence.lastseen.none", target=target))
         return str(tr.t("presence.lastseen.last", nick=name, time=last))

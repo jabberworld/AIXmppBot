@@ -891,10 +891,14 @@ prompt = "Поздравь {nick} с днём рождения."
 - Задачи из PM по умолчанию приватные; `schedule_task(..., visibility="room")` создаёт публичную задачу при праве `manage_public_tasks`.
 - `room_presence_trigger` из PM создаёт публичный триггер при праве `manage_triggers`.
 - PM-задача после смены ника ищет актуальный ник по occupant ID, иначе использует последний известный ник.
+- Для MUC PM отправляются XEP-0085 chat states: `composing` перед обработкой,
+  `active` после ответа, `paused` при `None`/ошибке. Slash-команды не отправляют
+  `composing`.
 
-- `room_presence_lookup` / `/lastseen <nick|jid>` возвращает последнее присутствие
-  участника в текущей комнате. Если участник сейчас в комнате — показывает
-  «сейчас, с ...»; иначе последнюю дату присутствия.
+- `room_presence_lookup` / `/lastseen <nick|jid>` возвращает сведения о
+  присутствии в текущей комнате. Если участник сейчас в комнате — «сейчас, с ...»;
+  если отсутствует — показывает и последнее присутствие, и время выхода
+  (`last_present_at` / `last_leave_at`).
 - Occupancy хранит `first_seen`, `last_seen`, `last_join_at`, `last_leave_at`,
   `last_present_at`. Глобальная история online/offline не ведётся.
 

@@ -185,5 +185,6 @@
   "presence.lastseen.none": "No presence history for {target} in this room.",
   "presence.lastseen.usage": "Usage: /lastseen <nick|jid>",
   "presence.lastseen.only_room": "Last-seen lookup is only available inside a room.",
-  "presence.lastseen.unavailable": "Room presence lookup is unavailable."
+  "presence.lastseen.unavailable": "Room presence lookup is unavailable.",
+  "presence.lastseen.last_both": "{nick} is not currently in the room. Last present: {present}. Left: {leave}."
 }

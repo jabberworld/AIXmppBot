@@ -53,6 +53,21 @@ def test_lookup_and_describe(tmp_path: Path) -> None:
     assert "2026-12-01 09:00" in text
 
 
+def test_lookup_reports_last_present_and_leave(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    joined = datetime(2026, 12, 12, 23, 0, tzinfo=UTC)
+    left = datetime(2026, 12, 13, 17, 39, tzinfo=UTC)
+    store.update(ROOM, jid="alice@example.com", nick="Alice", available=True, now=joined)
+    store.update(ROOM, jid="alice@example.com", nick="Alice", available=False, now=left)
+    lookup = RoomPresenceLookup(store, UTC)
+    occupant = lookup.lookup(ROOM, nick="Alice")
+    assert occupant is not None
+    text = lookup.describe(occupant, "Alice", Translator("en"))
+    assert "not currently in the room" in text
+    assert "2026-12-12 23:00" in text
+    assert "2026-12-13 17:39" in text
+
+
 def test_old_presence_format_falls_back(tmp_path: Path) -> None:
     path = tmp_path / "room_presence.json"
     path.write_text(

@@ -185,5 +185,6 @@
   "presence.lastseen.none": "По {target} нет данных о присутствии в этой комнате.",
   "presence.lastseen.usage": "Использование: /lastseen <ник|jid>",
   "presence.lastseen.only_room": "Поиск последнего присутствия доступен только внутри комнаты.",
-  "presence.lastseen.unavailable": "Поиск присутствия в комнате недоступен."
+  "presence.lastseen.unavailable": "Поиск присутствия в комнате недоступен.",
+  "presence.lastseen.last_both": "{nick} сейчас не в комнате. Последний раз был(а): {present}. Вышел(ла): {leave}."
 }

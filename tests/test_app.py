@@ -176,6 +176,10 @@ async def test_muc_pm_reply_uses_room_nick_path(tmp_path, monkeypatch) -> None:
     )
     await app._handle_muc_pm(room, event)
     assert fake.pm == [(room.jid, "Alice", "private answer")]
+    assert fake.chat_states == [
+        (f"{room.jid}/Alice", "composing"),
+        (f"{room.jid}/Alice", "active"),
+    ]
 
 
 async def test_scheduled_pm_missed_stays_private(tmp_path, monkeypatch) -> None:
@@ -213,6 +217,29 @@ async def test_scheduled_pm_missed_stays_private(tmp_path, monkeypatch) -> None:
     assert len(fake.pm) == 1
     assert "missed private result" in fake.pm[0][2]
     assert app.missed.pending_room_pm(room.jid, nick="Alice") == []
+
+
+async def test_muc_pm_none_reply_sets_paused(tmp_path, monkeypatch) -> None:
+    app = _app(tmp_path)
+    fake = FakeTransport()
+    app.transport = fake
+    room = RoomConfig(jid="room@conference.example.com", nick="Agent")
+    fake.register_room(room)
+
+    async def fake_handle_pm(room_arg, jid, text, **kwargs):
+        return None
+
+    monkeypatch.setattr(app.runtime, "handle_muc_pm", fake_handle_pm)
+    event = MUCPrivateMessageEvent(
+        room_jid=room.jid,
+        sender_jid=f"{room.jid}/Alice",
+        nick="Alice",
+        text="hello",
+        real_jid="alice@example.com",
+        affiliation="member",
+    )
+    await app._handle_muc_pm(room, event)
+    assert fake.chat_states[-1] == (f"{room.jid}/Alice", "paused")
 
 
 async def test_scheduled_pm_task_uses_private_channel(tmp_path, monkeypatch) -> None:
