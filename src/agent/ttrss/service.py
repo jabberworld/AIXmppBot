@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from agent.i18n import get_translator
 from agent.security.authorization import bare_jid
 from agent.security.credentials import Redactor
 from agent.ttrss.client import JsonFetcher, TtrssClient, TtrssError, normalize_base_url
@@ -64,6 +65,7 @@ class TtrssService:
     # -- setup / status -------------------------------------------------
 
     def begin_setup(self, scope: str, *, base_url: str, username: str) -> str:
+        tr = get_translator()
         base = normalize_base_url(base_url)
         user = username.strip()
         if not user:
@@ -73,35 +75,57 @@ class TtrssService:
             username=user,
             expires_at=self.clock() + timedelta(minutes=10),
         )
-        return "Send the TTRSS password in your next message (or /cancel)."
+        return str(tr.t("ttrss.setup.password_prompt"))
 
     async def handle_secret(self, scope: str, text: str) -> str | None:
+        tr = get_translator()
         pending = self._pending.get(scope)
         if pending is None:
             return None
         stripped = text.strip()
         if stripped.lower() in {"/cancel", "cancel", "отмена"}:
             self._pending.pop(scope, None)
-            return "TTRSS setup cancelled."
+            return str(tr.t("ttrss.setup.cancel"))
         if stripped.startswith("/"):
             # Let normal slash commands run while keeping the pending setup.
             return None
         if pending.expires_at <= self.clock():
             self._pending.pop(scope, None)
-            return "TTRSS setup expired. Start configuration again."
+            return str(tr.t("ttrss.setup.expired"))
         password = text.strip()
-        self._pending.pop(scope, None)
         if not password:
-            return "TTRSS password is empty; setup cancelled."
-        await self._save_and_test(
-            scope,
-            base_url=pending.base_url,
-            username=pending.username,
-            password=password,
+            return str(tr.t("ttrss.setup.password_repeat"))
+        try:
+            await self._save_and_test(
+                scope,
+                base_url=pending.base_url,
+                username=pending.username,
+                password=password,
+            )
+        except TtrssError as exc:
+            # Keep the pending URL/username so the user can retry the password
+            # or cancel; never echo the secret.
+            log.warning(
+                "TTRSS setup failed for %s at %s: %s",
+                scope,
+                pending.base_url,
+                exc,
+            )
+            return str(tr.t("ttrss.setup.failed", error=exc))
+        except Exception as exc:  # noqa: BLE001 - setup must not crash the DM handler
+            log.warning("TTRSS setup failed for %s: %s", scope, exc)
+            return str(tr.t("ttrss.setup.failed", error="could not save connection"))
+        self._pending.pop(scope, None)
+        return str(
+            tr.t(
+                "ttrss.setup.connected",
+                username=pending.username,
+                url=pending.base_url,
+            )
         )
-        return f"TTRSS connected for {pending.username} at {pending.base_url}."
 
     async def update_nonsecret(self, scope: str, *, base_url: str, username: str) -> str:
+        tr = get_translator()
         account = self.accounts.get(scope)
         if account is None:
             raise TtrssError("TTRSS is not configured for this scope.")
@@ -116,7 +140,7 @@ class TtrssService:
             password=account.password,
             created_at=account.created_at,
         )
-        return f"TTRSS parameters updated for {user} at {base}."
+        return str(tr.t("ttrss.updated", username=user, url=base))
 
     async def _save_and_test(
         self,

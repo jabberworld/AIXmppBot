@@ -22,6 +22,7 @@ class FakeFetcher:
         self.requests: list[dict[str, Any]] = []
         self.headlines_queue: list[list[dict[str, Any]]] = []
         self.category_error = False
+        self.login_error = False
         self.logged_in = False
 
     async def post_json(
@@ -34,8 +35,12 @@ class FakeFetcher:
         self.requests.append(dict(payload))
         op = str(payload.get("op", ""))
         if op == "login":
-            content: Any = {"session_id": "sid-1", "api_level": 17}
-            status = 0
+            if self.login_error:
+                content: Any = {"error": "LOGIN_ERROR"}
+                status = 1
+            else:
+                content = {"session_id": "sid-1", "api_level": 17}
+                status = 0
         elif op == "getVersion":
             content = {"version": "1.2.3"}
             status = 0
@@ -105,6 +110,23 @@ async def test_ttrss_setup_status_and_redaction(tmp_path: Path) -> None:
     assert status["configured"] is True
     assert status["connected"] is True
     assert "super-secret" not in json.dumps(status)
+
+
+async def test_ttrss_login_error_returns_message_and_keeps_pending(tmp_path: Path) -> None:
+    fetcher = FakeFetcher()
+    fetcher.login_error = True
+    service, accounts, _, _ = _service(tmp_path, fetcher)
+    scope = "user:alice@example.com"
+    service.begin_setup(scope, base_url="https://ttrss.example", username="alice")
+    failed = await service.handle_secret(scope, "wrong-password")
+    assert failed is not None and "failed" in failed.lower()
+    assert "wrong-password" not in failed
+    assert accounts.get(scope) is None
+
+    fetcher.login_error = False
+    retried = await service.handle_secret(scope, "correct-password")
+    assert retried is not None and "connected" in retried.lower()
+    assert accounts.get(scope) is not None
 
 
 async def test_ttrss_pending_cancel_and_slash_commands(tmp_path: Path) -> None:

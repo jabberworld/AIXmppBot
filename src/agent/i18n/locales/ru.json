@@ -204,5 +204,12 @@
   "ttrss.watch_deleted": "TTRSS watch {id} удалён.",
   "ttrss.watch_created": "TTRSS watch {id} создан.",
   "ttrss.watch_deliver_room": "Для watch в комнате deliver должен быть room или pm.",
-  "ttrss.target_required": "Укажите ленту или категорию для watch."
+  "ttrss.target_required": "Укажите ленту или категорию для watch.",
+  "ttrss.setup.password_prompt": "Отправьте пароль TTRSS следующим сообщением (или /cancel).",
+  "ttrss.setup.cancel": "Настройка TTRSS отменена.",
+  "ttrss.setup.expired": "Сессия настройки TTRSS истекла. Начните настройку заново.",
+  "ttrss.setup.password_repeat": "Пароль TTRSS пуст; отправьте его снова или /cancel.",
+  "ttrss.setup.failed": "Ошибка настройки TTRSS: {error}. Отправьте пароль ещё раз или /cancel.",
+  "ttrss.setup.connected": "TTRSS подключён: {username}, {url}.",
+  "ttrss.updated": "Параметры TTRSS обновлены: {username}, {url}."
 }

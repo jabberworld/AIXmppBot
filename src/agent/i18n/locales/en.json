@@ -204,5 +204,12 @@
   "ttrss.watch_deleted": "TTRSS watch {id} deleted.",
   "ttrss.watch_created": "TTRSS watch {id} created.",
   "ttrss.watch_deliver_room": "In a room watch, deliver must be room or pm.",
-  "ttrss.target_required": "Set a feed or category for the watch."
+  "ttrss.target_required": "Set a feed or category for the watch.",
+  "ttrss.setup.password_prompt": "Send the TTRSS password in your next message (or /cancel).",
+  "ttrss.setup.cancel": "TTRSS setup cancelled.",
+  "ttrss.setup.expired": "TTRSS setup expired. Start configuration again.",
+  "ttrss.setup.password_repeat": "TTRSS password is empty; send it again or /cancel.",
+  "ttrss.setup.failed": "TTRSS setup failed: {error}. Send the password again or /cancel.",
+  "ttrss.setup.connected": "TTRSS connected for {username} at {url}.",
+  "ttrss.updated": "TTRSS parameters updated for {username} at {url}."
 }
