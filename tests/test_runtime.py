@@ -716,3 +716,21 @@ def test_schedule_task_hidden_without_room_permission(tmp_path) -> None:
         room_actions=frozenset({RoomAction.SCHEDULE_TASKS}),
     )
     assert allowed == {"schedule_task"}
+
+
+async def test_dm_pending_ttrss_secret_bypasses_llm_and_history(tmp_path) -> None:
+    runtime, client, _, _ = _runtime(tmp_path)
+
+    class TtrssStub:
+        def user_scope(self, jid: str) -> str:
+            return f"user:{jid}"
+
+        async def handle_secret(self, scope: str, text: str) -> str | None:
+            return "TTRSS connected." if text == "secret" else None
+
+    runtime.ttrss_service = TtrssStub()
+    reply = await runtime.handle_dm("alice@example.com", "secret")
+    assert reply == "TTRSS connected."
+    assert client.calls == []
+    session = runtime._session(runtime.dm_scope("alice@example.com"), budget=1000)  # noqa: SLF001
+    assert session.events == []

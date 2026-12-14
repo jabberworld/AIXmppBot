@@ -158,6 +158,15 @@ enabled = false
 token = "${GITHUB_TOKEN:-}"
 default_owner = ""
 
+[skills.ttrss]
+# Tiny Tiny RSS accounts are configured from DM or conference PM.
+enabled = false
+# Self-hosted TTRSS may live on a private/LAN address; enable explicitly.
+allow_private = false
+timeout = 20.0
+max_items = 50
+min_poll_interval = 300
+
 # Declarative read-only REST skills. Only GET is supported; credentials are
 # resolved through the credential store by name, never templated from raw env.
 # JIRA and Front are just examples of this engine.

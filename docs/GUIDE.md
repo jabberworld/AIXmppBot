@@ -409,6 +409,8 @@ recall_limit = 200
 | `data/state/room_presence_triggers.json` | динамические room-presence триггеры |
 | `data/state/room_trigger_state.json` | состояние срабатывания room-триггеров |
 | `data/state/room_permissions.json` | runtime-overrides прав комнат |
+| `data/state/ttrss_accounts.json` | TTRSS-подключения (0600, секреты) |
+| `data/state/ttrss_watches.json` | TTRSS watches/состояние polling |
 | `data/state/missed_reminders.json` | очередь missed-уведомлений |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/ignored.json` | ignore-list |
@@ -878,6 +880,37 @@ prompt = "Поздравь {nick} с днём рождения."
   `/permission set manage_triggers ...` или `room_permissions`.
 - State: `data/state/room_presence_triggers.json`,
   `data/state/room_trigger_state.json`, occupancy — `data/state/room_presence.json`.
+### Tiny Tiny RSS
+
+Статус: ✅ (базовая интеграция).
+
+```toml
+[skills.ttrss]
+enabled = true
+allow_private = false   # true для LAN/self-hosted
+timeout = 20.0
+max_items = 50
+min_poll_interval = 300
+```
+
+- Подключение настраивается через tool `ttrss` в DM (личный scope) или в PM
+  конференции (scope комнаты). В PM менять/удалять/писать может только
+  owner/admin (`manage_ttrss`); читать список лент и дайджест может любой
+  авторизованный участник. В публичной комнате tool недоступен.
+- Пароль не передаётся в LLM: `configure`/`update` запрашивает его следующим
+  сообщением, runtime перехватывает его до сессии/LLM, сохраняет в
+  `data/state/ttrss_accounts.json` (права `0600`) и регистрирует в `Redactor`.
+- `status` показывает host/username, live-проверку, версию и API level; пароль
+  не раскрывается.
+- API: `login`/`sid`, `getFeeds`, `getCategories`, `getHeadlines`,
+  `subscribeToFeed`, `unsubscribeFeed`, `updateArticle`, `catchupFeed`.
+  Категории add/remove поддерживаются только если API-плагин TTRSS их
+  предоставляет; иначе возвращается ошибка.
+- Watches: `watch_create`/`list`/`delete`, polling worker, дедупликация по
+  article ID, baseline при создании. По умолчанию для комнаты — публичный канал;
+  `deliver="pm"` — в PM создателя через `room/nick`.
+- State: `data/state/ttrss_accounts.json`, `data/state/ttrss_watches.json`.
+
 ### Личные сообщения в конференции (MUC PM)
 
 Статус: ✅.
@@ -1276,10 +1309,10 @@ description.
 
 `[rooms.permissions]`: `reset_session`, `clear_memory`, `manage_persona`,
 `change_mode`, `change_access`, `manage_triggers`, `manage_public_tasks`,
-`change_permissions`,
+`manage_ttrss`, `change_permissions`,
 `ignore_nicks`, `set_subject`, `invite`, `schedule_tasks`.
 Значения — роли `owner`, `admin`, `member`; по умолчанию только `owner`
-(кроме `schedule_tasks`, `manage_triggers` и `manage_public_tasks` — owner + admin);
+(кроме `schedule_tasks`, `manage_triggers`, `manage_public_tasks` и `manage_ttrss` — owner + admin);
 ботадмины всегда.
 Runtime-изменения прав хранятся в `data/state/room_permissions.json`; сам
 `change_permissions` через `/permission` не меняется.
@@ -1345,6 +1378,8 @@ Runtime-изменения прав хранятся в `data/state/room_permiss
 | `data/state/room_presence_triggers.json` | динамические room-presence триггеры |
 | `data/state/room_trigger_state.json` | состояние срабатывания room-триггеров |
 | `data/state/room_permissions.json` | runtime-overrides прав комнат |
+| `data/state/ttrss_accounts.json` | TTRSS-подключения (0600, секреты) |
+| `data/state/ttrss_watches.json` | TTRSS watches/состояние polling |
 | `data/state/missed_reminders.json` | очередь missed-уведомлений |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/agent.db` | sessions, memory, usage, scheduler, dynamic tasks и deferred при `backend="sqlite"` |
@@ -1422,6 +1457,8 @@ State-файлы:
 | `data/state/room_presence_triggers.json` | динамические room-presence триггеры |
 | `data/state/room_trigger_state.json` | состояние срабатывания room-триггеров |
 | `data/state/room_permissions.json` | runtime-overrides прав комнат |
+| `data/state/ttrss_accounts.json` | TTRSS-подключения (0600, секреты) |
+| `data/state/ttrss_watches.json` | TTRSS watches/состояние polling |
 | `data/state/missed_reminders.json` | очередь missed-уведомлений |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/agent.db` | sessions, memory, usage, scheduler, dynamic tasks и deferred при `backend="sqlite"` |

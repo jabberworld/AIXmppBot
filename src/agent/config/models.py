@@ -406,6 +406,7 @@ class SkillsConfig(BaseModel):
     enabled: list[str] = Field(default_factory=list)
     web_search: dict[str, Any] = Field(default_factory=dict)
     github: dict[str, Any] = Field(default_factory=dict)
+    ttrss: dict[str, Any] = Field(default_factory=dict)
     url_fetch: dict[str, Any] = Field(default_factory=dict)
     #: Declarative read-only REST skills keyed by id (``[skills.rest.<id>]``).
     rest: dict[str, Any] = Field(default_factory=dict)

@@ -98,6 +98,32 @@ class SafeFetcher:
                 ) from exc
         raise SecurityError(f"Too many redirects while fetching {url}")
 
+    async def post_json(
+        self,
+        url: str,
+        payload: dict[str, object],
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> FetchResult:
+        """POST a JSON document with SSRF validation and size limits.
+
+        API requests do not follow redirects so credentials cannot be replayed
+        to a different destination.
+        """
+        validated = validate_public_url(url, allow_private=self.allow_private)
+        if "@" in url.split("://", 1)[-1].split("?", 1)[0]:
+            raise SecurityError("URLs with embedded credentials are not allowed")
+        request_headers = {"Content-Type": "application/json", **(headers or {})}
+        try:
+            async with self._client.stream(
+                "POST", validated.url, json=payload, headers=request_headers
+            ) as response:
+                if response.is_redirect:
+                    raise SecurityError("Redirects are not allowed for API requests")
+                return await self._read(response, validated.url)
+        except httpx.HTTPError as exc:
+            raise SecurityError(self._safe_message(f"Failed to post to {url}: {exc}")) from exc
+
     async def _read(self, response: httpx.Response, url: str) -> FetchResult:
         content_type = response.headers.get("content-type", "").split(";", 1)[0].strip()
         chunks: list[bytes] = []

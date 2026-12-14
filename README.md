@@ -107,6 +107,9 @@ loop with tools, and persists per-user / per-room history and memory.
   weekly join windows and are manageable via `room_presence_trigger`/`/triggers`.
   MUC private messages use `room/nick` addressing, XEP-0421 identity when
   available, isolated PM memory and private/public task visibility.
+- **Tiny Tiny RSS**: per-user DM and per-room PM connections, password onboarding
+  via a non-LLM secret step, feeds/categories/digests, feed mutations and
+  polling watches with room/PM/DM delivery (`[skills.ttrss]`).
   `room_presence_lookup`/`/lastseen` answers when a participant was last in the
   current room.
 - **Deferred delivery**: proactive messages that fail while XMPP is offline are

@@ -70,6 +70,8 @@ from agent.storage.factory import build_storage
 from agent.storage.state import SchedulerStateStore
 from agent.storage.tasks import FilesystemTaskDefinitionStore, SQLiteTaskDefinitionStore
 from agent.timeutil import resolve_timezone
+from agent.ttrss.service import TtrssService
+from agent.ttrss.store import TtrssAccountStore, TtrssWatchStore
 from agent.xmpp.base import BaseTransport
 from agent.xmpp.events import (
     MessageEvent,
@@ -102,6 +104,8 @@ class AgentApplication:
         layout = DataLayout(_resolve_data_dir(config, data_dir))
         self.timezone = resolve_timezone(config.agent.timezone)
         self.storage = build_storage(config, layout)
+        self.ttrss: TtrssService | None = None
+        self.ttrss_fetcher: SafeFetcher | None = None
         store = self.storage.sessions
         router = LLMRouter(config.llm)
         policy = CapabilityPolicy.from_config(config.skills.capabilities)
@@ -224,6 +228,35 @@ class AgentApplication:
             timezone=self.timezone,
         )
         self.runtime.scheduling = self.scheduling
+        ttrss_config = self.config.skills.ttrss
+        if ttrss_config.get("enabled"):
+            self.ttrss_fetcher = SafeFetcher(
+                max_bytes=_max_fetch_bytes(config),
+                timeout=float(ttrss_config.get("timeout", 20.0) or 20.0),
+                allow_private=bool(ttrss_config.get("allow_private", False)),
+            )
+            accounts = TtrssAccountStore(
+                layout.state_dir / "ttrss_accounts.json", redactor=self.redactor
+            ).load()
+            watches = TtrssWatchStore(layout.state_dir / "ttrss_watches.json").load()
+            self.ttrss = TtrssService(
+                accounts,
+                watches,
+                self.ttrss_fetcher,
+                self.redactor,
+                ttrss_config,
+                deliver=self._deliver_ttrss_watch,
+            )
+            self.runtime.ttrss_service = self.ttrss
+            from agent.skills.ttrss import TtrssSkill
+
+            self._register_with_defaults(
+                self.skills,
+                TtrssSkill(self.ttrss),
+                [CapabilityGrant.parse("network"), CapabilityGrant.parse("state")],
+            )
+            if "ttrss" in self.skill_state.disabled:
+                self.skills.set_enabled("ttrss", False)
         from agent.skills.schedule import ScheduleTaskSkill
 
         self.skills.register(
@@ -455,6 +488,8 @@ class AgentApplication:
                 except Exception:  # noqa: BLE001 - duplicate MCP tool name
                     log.exception("Failed to register MCP skill %s", skill.name)
         await self.scheduler.start()
+        if self.ttrss is not None:
+            await self.ttrss.start()
         await self.deferred_worker.start()
         if self.config.webhooks.enabled:
             try:
@@ -478,6 +513,8 @@ class AgentApplication:
         if self.webhook_server is not None:
             await self.webhook_server.stop()
         await self.scheduler.stop()
+        if self.ttrss is not None:
+            await self.ttrss.stop()
         await self.deferred_worker.stop()
         try:
             await self.transport.disconnect()
@@ -486,6 +523,8 @@ class AgentApplication:
         await self.runtime.aclose()
         await self.quota.aclose()
         await self.fetcher.aclose()
+        if self.ttrss_fetcher is not None:
+            await self.ttrss_fetcher.aclose()
 
     async def _run_scheduled_task(self, task: TaskConfig) -> None:
         room = None
@@ -650,6 +689,34 @@ class AgentApplication:
             await self.transport.send_muc_message(room.jid, safe)
         else:
             await self.transport.send_message(task.target_jid, safe)
+
+    async def _deliver_ttrss_watch(self, watch: Any, articles: list[dict[str, Any]]) -> bool:
+        lines = [f"TTRSS: {len(articles)} new article(s)"]
+        for item in articles[:20]:
+            title = str(item.get("title", "")).strip()
+            link = str(item.get("link", "")).strip()
+            updated = str(item.get("updated", "") or item.get("date", "")).strip()
+            line = f"- {title}"
+            if updated:
+                line += f" ({updated})"
+            if link:
+                line += f" {link}"
+            lines.append(line)
+        body = self.redactor.redact("\n".join(lines)[:4000])
+        if watch.deliver == "room":
+            return await self._deliver_proactive_muc(watch.room_jid, body)
+        if watch.deliver == "pm":
+            nick = watch.target_nick
+            if watch.target_identity and watch.room_jid:
+                room = self.transport.room_for(watch.room_jid)
+                if room is not None:
+                    current = self.room_presence.nick_for_occupant_id(
+                        room.jid, watch.target_identity
+                    )
+                    if current:
+                        nick = current
+            return await self._deliver_proactive_pm(watch.room_jid, nick, body)
+        return await self._deliver_proactive_dm(watch.target_jid, body)
 
     # -- transport callbacks ---------------------------------------------
 

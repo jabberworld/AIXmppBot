@@ -189,6 +189,12 @@ errors, so regressions should be treated as failures.
   room advertises them; fallback is real JID for non-anonymous and nick for
   anonymous. PM sessions/memory live under `rooms/<room>/pm/<identity>`, read
   public room memory/history, and never write into public room state.
+- TTRSS (`agent/ttrss/`, `skills/ttrss.py`) stores per-user (DM) and per-room
+  (PM) accounts in `data/state/ttrss_accounts.json` (0600); passwords are
+  entered through a pending-secret step intercepted before LLM/session storage
+  and registered in `Redactor`. `allow_private` is an explicit admin flag for
+  self-hosted instances; all API POSTs go through `SafeFetcher.post_json`.
+  Watches poll TTRSS and deliver to the same room/PM/DM channel.
 - Runtime room permission overrides live in `data/state/room_permissions.json`.
   `manage_triggers` and `manage_public_tasks` default owner+admin;
   `change_permissions` is owner-only and cannot be changed via runtime commands.

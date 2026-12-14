@@ -313,6 +313,8 @@ all
 * last seen in the current room (`room_presence_lookup` / `/lastseen`)
 * private messages through a MUC (`room@server/nick`), with XEP-0421 occupant
   identity when available and isolated PM memory/tasks
+* Tiny Tiny RSS integration with per-scope accounts, feeds/categories/digests and
+  content watches
 * occupant tracking
 * nick
 * mentions

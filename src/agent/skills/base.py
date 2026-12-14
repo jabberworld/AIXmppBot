@@ -92,6 +92,8 @@ class SkillContext:
     room_permissions: Any | None = None
     #: Room presence lookup service for ``room_presence_lookup``.
     room_presence_lookup: Any | None = None
+    #: TTRSS account/watch service for ``ttrss``.
+    ttrss: Any | None = None
     #: Private MUC conversation identity/nick for PM handling.
     pm_identity: str = ""
     pm_nick: str = ""

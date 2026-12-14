@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import UTC, tzinfo
+from typing import Any
 
 from agent.config.models import AppConfig, RoomConfig
 from agent.errors import AgentError, LLMError
@@ -110,6 +111,7 @@ class AgentRuntime:
         self.room_permissions_service: object | None = None
         self.room_presence_lookup_service: object | None = None
         self.room_presence_store: object | None = None
+        self.ttrss_service: Any | None = None
         self.authorizer = Authorizer(config.security, ignore_store=ignore_store)
         self.commands = CommandHandler(config, translator=self.translator)
 
@@ -211,6 +213,7 @@ class AgentRuntime:
             room_triggers=getattr(self, "room_triggers_service", None),
             room_permissions=getattr(self, "room_permissions_service", None),
             room_presence_lookup=getattr(self, "room_presence_lookup_service", None),
+            ttrss=getattr(self, "ttrss_service", None),
             agent_depth=agent_depth,
             allowed_skills=allowed_skills,
             data=data,
@@ -231,6 +234,12 @@ class AgentRuntime:
         if not decision.allowed:
             log.info("Ignoring DM from unauthorized %s (%s)", jid, decision.reason)
             return None
+        if self.ttrss_service is not None:
+            secret_reply = await self.ttrss_service.handle_secret(
+                self.ttrss_service.user_scope(jid), text
+            )
+            if secret_reply is not None:
+                return str(secret_reply)
         if is_unknown_slash_command(text):
             log.debug("Ignoring unknown slash message from %s", jid)
             return None
@@ -414,6 +423,12 @@ class AgentRuntime:
                 decision.reason,
             )
             return None
+        if self.ttrss_service is not None:
+            secret_reply = await self.ttrss_service.handle_secret(
+                self.ttrss_service.room_scope(room.jid), text
+            )
+            if secret_reply is not None:
+                return str(secret_reply)
         if is_unknown_slash_command(text):
             log.debug("Ignoring unknown slash message from %s in %s", sender_jid, room.jid)
             return None

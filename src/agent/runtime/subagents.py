@@ -150,6 +150,7 @@ class SubAgentService:
             "room_presence_trigger",
             "room_permissions",
             "room_presence_lookup",
+            "ttrss",
         }
         confirmations = self.skills.confirmations.required
         effective -= {name for name, required in confirmations.items() if required}
@@ -167,6 +168,7 @@ class SubAgentService:
             "room_presence_trigger",
             "room_permissions",
             "room_presence_lookup",
+            "ttrss",
         }
         for name, definition in self.agents.items():
             if not name.replace("-", "_").replace("_", "").isalnum():
