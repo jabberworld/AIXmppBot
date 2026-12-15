@@ -14,11 +14,14 @@ from agent.i18n import get_translator
 from agent.nextcloud.client import (
     DavFetcher,
     NextcloudClient,
-    NextcloudError,
     birthday_text,
+    build_task_ical,
+    compute_reminder_times,
     normalize_base_url,
     parse_birthday,
 )
+from agent.nextcloud.errors import NextcloudError
+from agent.nextcloud.recurrence import expand_rrule, parse_rrule, zone_from_name
 from agent.nextcloud.store import (
     NextcloudAccount,
     NextcloudAccountStore,
@@ -167,9 +170,11 @@ class NextcloudService:
         books = await client.list_addressbooks()
         if not books:
             raise NextcloudError("No CardDAV address book found for this account.")
-        calendars = await client.list_calendars()
-        if not calendars:
+        all_calendars = await client.list_calendars()
+        event_calendars = _calendars_for(all_calendars, "VEVENT")
+        if not event_calendars:
             raise NextcloudError("No CalDAV calendar with events found for this account.")
+        task_calendars = _calendars_for(all_calendars, "VTODO")
         now = self.clock().isoformat()
         account = NextcloudAccount(
             scope=scope,
@@ -178,8 +183,10 @@ class NextcloudService:
             password=password,
             addressbook_href=books[0]["href"],
             addressbook_name=books[0]["name"],
-            calendar_href=calendars[0]["href"],
-            calendar_name=calendars[0]["name"],
+            calendar_href=event_calendars[0]["href"],
+            calendar_name=event_calendars[0]["name"],
+            task_calendar_href=task_calendars[0]["href"] if task_calendars else "",
+            task_calendar_name=task_calendars[0]["name"] if task_calendars else "",
             created_at=created_at or now,
             updated_at=now,
         )
@@ -210,6 +217,7 @@ class NextcloudService:
             "username": account.username,
             "addressbook": account.addressbook_name,
             "calendar": account.calendar_name,
+            "task_calendar": account.task_calendar_name,
         }
         try:
             client = self._client(scope)
@@ -217,7 +225,8 @@ class NextcloudService:
             calendars = await client.list_calendars()
             result["connected"] = True
             result["addressbooks"] = [book["name"] for book in books]
-            result["calendars"] = [calendar["name"] for calendar in calendars]
+            result["calendars"] = [item["name"] for item in _calendars_for(calendars, "VEVENT")]
+            result["task_calendars"] = [item["name"] for item in _calendars_for(calendars, "VTODO")]
         except NextcloudError as exc:
             result["error"] = str(exc)
         return result
@@ -283,7 +292,7 @@ class NextcloudService:
         return selected
 
     @staticmethod
-    def _pick(items: list[dict[str, str]], selector: str, label: str) -> dict[str, str]:
+    def _pick(items: list[dict[str, Any]], selector: str, label: str) -> dict[str, Any]:
         query = selector.strip().casefold()
         matches = [
             item
@@ -471,29 +480,47 @@ class NextcloudService:
 
     # -- calendars and events ------------------------------------------
 
-    async def list_calendars(self, scope: str) -> list[dict[str, str]]:
-        return await self._client(scope).list_calendars()
+    async def list_calendars(self, scope: str) -> list[dict[str, Any]]:
+        return _calendars_for(await self._client(scope).list_calendars(), "VEVENT")
+
+    async def list_task_calendars(self, scope: str) -> list[dict[str, Any]]:
+        return _calendars_for(await self._client(scope).list_calendars(), "VTODO")
 
     async def set_calendar(self, scope: str, selector: str) -> dict[str, str]:
         account = self.accounts.get(scope)
         if account is None:
             raise NextcloudError("Nextcloud is not configured for this scope.")
-        calendars = await self._client(scope).list_calendars()
+        calendars = _calendars_for(await self._client(scope).list_calendars(), "VEVENT")
         calendar = self._pick(calendars, selector, "calendar")
         updated = replace(
             account,
-            calendar_href=calendar["href"],
-            calendar_name=calendar["name"],
+            calendar_href=str(calendar["href"]),
+            calendar_name=str(calendar["name"]),
             updated_at=self.clock().isoformat(),
         )
         self.accounts.set(updated)
-        return {"calendar": calendar["name"], "href": calendar["href"]}
+        return {"calendar": str(calendar["name"]), "href": str(calendar["href"])}
 
-    async def _calendar(self, scope: str, selector: str = "") -> dict[str, str]:
+    async def set_task_calendar(self, scope: str, selector: str) -> dict[str, str]:
         account = self.accounts.get(scope)
         if account is None:
             raise NextcloudError("Nextcloud is not configured for this scope.")
-        calendars = await self._client(scope).list_calendars()
+        calendars = _calendars_for(await self._client(scope).list_calendars(), "VTODO")
+        calendar = self._pick(calendars, selector, "task calendar")
+        updated = replace(
+            account,
+            task_calendar_href=str(calendar["href"]),
+            task_calendar_name=str(calendar["name"]),
+            updated_at=self.clock().isoformat(),
+        )
+        self.accounts.set(updated)
+        return {"calendar": str(calendar["name"]), "href": str(calendar["href"])}
+
+    async def _calendar(self, scope: str, selector: str = "") -> dict[str, Any]:
+        account = self.accounts.get(scope)
+        if account is None:
+            raise NextcloudError("Nextcloud is not configured for this scope.")
+        calendars = _calendars_for(await self._client(scope).list_calendars(), "VEVENT")
         if selector.strip():
             return self._pick(calendars, selector, "calendar")
         selected = next((item for item in calendars if item["href"] == account.calendar_href), None)
@@ -501,6 +528,22 @@ class NextcloudService:
             selected = calendars[0] if calendars else None
         if selected is None:
             raise NextcloudError("No CalDAV calendar found.")
+        return selected
+
+    async def _task_calendar(self, scope: str, selector: str = "") -> dict[str, Any]:
+        account = self.accounts.get(scope)
+        if account is None:
+            raise NextcloudError("Nextcloud is not configured for this scope.")
+        calendars = _calendars_for(await self._client(scope).list_calendars(), "VTODO")
+        if selector.strip():
+            return self._pick(calendars, selector, "task calendar")
+        selected = next(
+            (item for item in calendars if item["href"] == account.task_calendar_href), None
+        )
+        if selected is None:
+            selected = calendars[0] if calendars else None
+        if selected is None:
+            raise NextcloudError("No VTODO task calendar found.")
         return selected
 
     def _parse_dt(self, value: str) -> datetime:
@@ -517,6 +560,32 @@ class NextcloudService:
             parsed = parsed.replace(tzinfo=self.timezone)
         return parsed.astimezone(UTC)
 
+    def _zone_name(self, timezone: str = "") -> str:
+        text = timezone.strip()
+        if text:
+            zone_from_name(text)
+            return text
+        key = getattr(self.timezone, "key", None)
+        return str(key) if key else ""
+
+    def _parse_due(self, value: str) -> tuple[date | datetime, bool]:
+        text = value.strip()
+        if not text:
+            raise NextcloudError("Task due date/time is required.")
+        if len(text) == 10:
+            try:
+                return date.fromisoformat(text), True
+            except ValueError as exc:
+                raise NextcloudError(f"Invalid due date: {value!r}") from exc
+        return self._parse_dt(text), False
+
+    def _parse_rrule_arg(self, value: str) -> str:
+        text = value.strip()
+        if not text:
+            return ""
+        parse_rrule(text)
+        return text if not text.upper().startswith("RRULE:") else text[6:].strip()
+
     async def list_events(
         self,
         scope: str,
@@ -531,7 +600,8 @@ class NextcloudService:
         to_dt = self._parse_dt(end) if end.strip() else from_dt + timedelta(days=30)
         if to_dt <= from_dt:
             raise NextcloudError("'to' must be later than 'from'.")
-        return await self._client(scope).list_events(cal["url"], start=from_dt, end=to_dt)
+        raw = await self._client(scope).list_events(cal["url"], start=from_dt, end=to_dt)
+        return self._expand_components(raw, "VEVENT", from_dt, to_dt)
 
     async def add_event(
         self,
@@ -542,6 +612,8 @@ class NextcloudService:
         end: str,
         description: str = "",
         remind_before_minutes: int | None = None,
+        rrule: str = "",
+        timezone: str = "",
         calendar: str = "",
         target: dict[str, str] | None = None,
     ) -> dict[str, Any]:
@@ -553,6 +625,8 @@ class NextcloudService:
             raise NextcloudError("Event end must be later than start.")
         if remind_before_minutes is not None and remind_before_minutes <= 0:
             raise NextcloudError("remind_before_minutes must be positive.")
+        tz_name = self._zone_name(timezone)
+        rule_text = self._parse_rrule_arg(rrule)
         cal = await self._calendar(scope, calendar)
         created = await self._client(scope).add_event(
             cal["url"],
@@ -561,27 +635,221 @@ class NextcloudService:
             end=end_dt,
             description=description.strip(),
             remind_before_minutes=remind_before_minutes,
+            rrule=rule_text,
+            timezone=tz_name,
         )
         result = {
             **created,
             "summary": summary.strip(),
             "start": start_dt.isoformat(),
             "end": end_dt.isoformat(),
+            "rrule": rule_text,
             "remind_before_minutes": remind_before_minutes,
         }
-        if remind_before_minutes is not None and target is not None:
-            self.state.set_target(self._target_key(scope, cal["href"], created["uid"]), target)
+        if (remind_before_minutes is not None or rule_text) and target is not None:
+            self.state.set_target(
+                self._target_key(scope, str(cal["href"]), created["uid"], "VEVENT"), target
+            )
         return result
 
     async def delete_event(self, scope: str, uid: str, *, calendar: str = "") -> str:
         cal = await self._calendar(scope, calendar)
         await self._client(scope).delete_event(cal["url"], uid.strip())
-        self.state.targets.pop(self._target_key(scope, cal["href"], uid.strip()), None)
+        self.state.targets.pop(
+            self._target_key(scope, str(cal["href"]), uid.strip(), "VEVENT"), None
+        )
         return uid.strip()
 
+    async def list_tasks(
+        self,
+        scope: str,
+        *,
+        calendar: str = "",
+        start: str = "",
+        end: str = "",
+        include_completed: bool = False,
+    ) -> list[dict[str, Any]]:
+        cal = await self._task_calendar(scope, calendar)
+        raw = await self._client(scope).list_tasks(cal["url"])
+        if not include_completed:
+            raw = [item for item in raw if not _is_completed(item)]
+        now = self.clock()
+        from_dt = self._parse_dt(start) if start.strip() else now
+        to_dt = self._parse_dt(end) if end.strip() else from_dt + timedelta(days=30)
+        if to_dt <= from_dt:
+            raise NextcloudError("'to' must be later than 'from'.")
+        return self._expand_components(
+            raw, "VTODO", from_dt, to_dt, include_completed=include_completed
+        )
+
+    async def add_task(
+        self,
+        scope: str,
+        *,
+        summary: str,
+        due: str,
+        description: str = "",
+        priority: int | None = None,
+        remind_before_minutes: int | None = None,
+        rrule: str = "",
+        timezone: str = "",
+        calendar: str = "",
+        target: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        if not summary.strip():
+            raise NextcloudError("Task summary is required.")
+        due_value, due_is_date = self._parse_due(due)
+        if remind_before_minutes is not None and remind_before_minutes <= 0:
+            raise NextcloudError("remind_before_minutes must be positive.")
+        tz_name = self._zone_name(timezone)
+        rule_text = self._parse_rrule_arg(rrule)
+        cal = await self._task_calendar(scope, calendar)
+        created = await self._client(scope).add_task(
+            cal["url"],
+            summary=summary.strip(),
+            due=due_value,
+            description=description.strip(),
+            priority=priority,
+            remind_before_minutes=remind_before_minutes,
+            rrule=rule_text,
+            timezone=tz_name,
+            due_is_date=due_is_date,
+        )
+        time_fallback = due_is_date and remind_before_minutes is not None
+        result = {
+            **created,
+            "summary": summary.strip(),
+            "due": due_value.isoformat()
+            if isinstance(due_value, date) and not isinstance(due_value, datetime)
+            else due_value.isoformat(),
+            "due_is_date": due_is_date,
+            "rrule": rule_text,
+            "remind_before_minutes": remind_before_minutes,
+            "time_fallback": time_fallback,
+        }
+        if (remind_before_minutes is not None or rule_text) and target is not None:
+            self.state.set_target(
+                self._target_key(scope, str(cal["href"]), created["uid"], "VTODO"), target
+            )
+        return result
+
+    async def update_task(
+        self,
+        scope: str,
+        uid: str,
+        *,
+        calendar: str = "",
+        summary: str | None = None,
+        due: str | None = None,
+        description: str | None = None,
+        priority: int | None = None,
+        remind_before_minutes: int | None = None,
+        update_reminder: bool = False,
+        rrule: str | None = None,
+        timezone: str = "",
+    ) -> dict[str, Any]:
+        cal = await self._task_calendar(scope, calendar)
+        task = await self._find_task(scope, cal["url"], uid.strip())
+        summary_value = summary.strip() if summary is not None else str(task.get("summary", ""))
+        if not summary_value:
+            raise NextcloudError("Task summary is required.")
+        if due is not None:
+            due_value, due_is_date = self._parse_due(due)
+        else:
+            due_value, due_is_date = _task_due_value(task)
+        description_value = (
+            description.strip() if description is not None else str(task.get("description", ""))
+        )
+        priority_value = priority if priority is not None else task.get("priority")
+        rule_text = (
+            self._parse_rrule_arg(rrule) if rrule is not None else str(task.get("rrule", ""))
+        )
+        tz_name = self._zone_name(timezone or str(task.get("due_tzid", "")))
+        alarm_trigger: str | None = None
+        if update_reminder:
+            if remind_before_minutes is not None and remind_before_minutes > 0:
+                alarm_trigger = f"-PT{remind_before_minutes}M"
+        else:
+            alarms = task.get("alarms", []) or []
+            if alarms and not _is_completed(task):
+                alarm_trigger = str(alarms[0].get("trigger", "")) or None
+        completed = _parse_completed(task)
+        status = str(task.get("status", ""))
+        percent = task.get("percent_complete")
+        ics = build_task_ical(
+            uid=uid.strip(),
+            summary=summary_value,
+            due=due_value,
+            description=description_value,
+            priority=int(priority_value) if priority_value is not None else None,
+            alarm_trigger=alarm_trigger,
+            status=status,
+            percent_complete=int(percent) if percent is not None else None,
+            completed=completed,
+            rrule=rule_text,
+            timezone=tz_name,
+            due_is_date=due_is_date,
+        )
+        await self._client(scope).put_calendar_ics(str(task["url"]), ics)
+        if update_reminder and (remind_before_minutes or 0) <= 0:
+            self.state.targets.pop(
+                self._target_key(scope, str(cal["href"]), uid.strip(), "VTODO"), None
+            )
+        return {
+            "uid": uid.strip(),
+            "summary": summary_value,
+            "due": due_value.isoformat(),
+            "due_is_date": due_is_date,
+            "rrule": rule_text,
+            "remind_before_minutes": remind_before_minutes,
+            "time_fallback": due_is_date
+            and (
+                alarm_trigger is not None or (update_reminder and remind_before_minutes is not None)
+            ),
+        }
+
+    async def complete_task(self, scope: str, uid: str, *, calendar: str = "") -> str:
+        cal = await self._task_calendar(scope, calendar)
+        task = await self._find_task(scope, cal["url"], uid.strip())
+        due_value, due_is_date = _task_due_value(task)
+        ics = build_task_ical(
+            uid=uid.strip(),
+            summary=str(task.get("summary", "")),
+            due=due_value,
+            description=str(task.get("description", "")),
+            priority=int(task["priority"]) if task.get("priority") is not None else None,
+            alarm_trigger=None,
+            status="COMPLETED",
+            percent_complete=100,
+            completed=self.clock(),
+            rrule=str(task.get("rrule", "")),
+            timezone=self._zone_name(str(task.get("due_tzid", ""))),
+            due_is_date=due_is_date,
+        )
+        await self._client(scope).put_calendar_ics(str(task["url"]), ics)
+        self.state.targets.pop(
+            self._target_key(scope, str(cal["href"]), uid.strip(), "VTODO"), None
+        )
+        return uid.strip()
+
+    async def delete_task(self, scope: str, uid: str, *, calendar: str = "") -> str:
+        cal = await self._task_calendar(scope, calendar)
+        await self._client(scope).delete_task(cal["url"], uid.strip())
+        self.state.targets.pop(
+            self._target_key(scope, str(cal["href"]), uid.strip(), "VTODO"), None
+        )
+        return uid.strip()
+
+    async def _find_task(self, scope: str, calendar_url: str, uid: str) -> dict[str, Any]:
+        tasks = await self._client(scope).list_tasks(calendar_url)
+        match = next((item for item in tasks if str(item.get("uid", "")) == uid), None)
+        if match is None:
+            raise NextcloudError(f"Nextcloud task not found: {uid}")
+        return match
+
     @staticmethod
-    def _target_key(scope: str, calendar: str, uid: str) -> str:
-        return f"{scope}|{calendar}|{uid}"
+    def _target_key(scope: str, calendar: str, uid: str, component: str = "VEVENT") -> str:
+        return f"{scope}|{component}|{calendar}|{uid}"
 
     def default_target(self, scope: str) -> dict[str, str]:
         if scope.startswith("room:"):
@@ -600,6 +868,123 @@ class NextcloudService:
             "target_identity": "",
         }
 
+    # -- recurrence expansion and polling ------------------------------
+
+    def _expand_components(
+        self,
+        components: list[dict[str, Any]],
+        component: str,
+        from_dt: datetime,
+        to_dt: datetime,
+        *,
+        include_completed: bool = False,
+    ) -> list[dict[str, Any]]:
+        overrides = {
+            str(item.get("recurrence_id")): item for item in components if item.get("recurrence_id")
+        }
+        used_overrides: set[str] = set()
+        expanded: list[dict[str, Any]] = []
+        for master in components:
+            if master.get("recurrence_id"):
+                continue
+            if not master.get("rrule"):
+                item = dict(master)
+                item.setdefault("occurrence_start", item.get("start", ""))
+                if component == "VTODO" and _is_completed(item) and not include_completed:
+                    continue
+                if self._in_range(item, component, from_dt, to_dt):
+                    expanded.append(item)
+                continue
+            local_start = _local_start(master)
+            rule = parse_rrule(str(master["rrule"]))
+            start_dt = _parse_iso(str(master["start"]))
+            end_dt = _parse_iso(str(master.get("end", master["start"])))
+            duration = end_dt - start_dt
+            occurrences = expand_rrule(local_start, rule, end=to_dt + duration, from_dt=from_dt)
+            occurrence_map = {occurrence.astimezone(UTC): occurrence for occurrence in occurrences}
+            for rdate in master.get("rdates", []) or []:
+                try:
+                    occurrence_map.setdefault(_parse_iso(str(rdate)), _parse_iso(str(rdate)))
+                except NextcloudError:
+                    continue
+            exdates = {str(item) for item in master.get("exdates", []) or []}
+            exdate_dates = {str(item) for item in master.get("exdate_dates", []) or []}
+            zone = local_start.tzinfo or UTC
+            for occ in sorted(occurrence_map):
+                occ_iso = occ.isoformat()
+                if occ_iso in exdates:
+                    continue
+                if occ.astimezone(zone).date().isoformat() in exdate_dates:
+                    continue
+                override = overrides.get(occ_iso)
+                if override is not None:
+                    used_overrides.add(occ_iso)
+                    item = dict(override)
+                    item["occurrence_start"] = occ_iso
+                    item["recurrence_id"] = occ_iso
+                    item["recurring"] = True
+                    if component == "VTODO" and _is_completed(item) and not include_completed:
+                        continue
+                    if self._in_range(item, component, from_dt, to_dt):
+                        expanded.append(item)
+                    continue
+                item = self._occurrence_copy(master, occ, component, duration)
+                if component == "VTODO" and _is_completed(item) and not include_completed:
+                    continue
+                if self._in_range(item, component, from_dt, to_dt):
+                    expanded.append(item)
+        for key, override in overrides.items():
+            if key in used_overrides:
+                continue
+            item = dict(override)
+            item["occurrence_start"] = str(item.get("recurrence_id", ""))
+            item["recurring"] = True
+            if component == "VTODO" and _is_completed(item) and not include_completed:
+                continue
+            if self._in_range(item, component, from_dt, to_dt):
+                expanded.append(item)
+        expanded.sort(key=lambda item: str(item.get("occurrence_start") or item.get("start")))
+        return expanded
+
+    def _occurrence_copy(
+        self,
+        master: dict[str, Any],
+        occurrence: datetime,
+        component: str,
+        duration: timedelta,
+    ) -> dict[str, Any]:
+        item = dict(master)
+        start_dt = _parse_iso(str(master["start"]))
+        delta = occurrence - start_dt
+        item["occurrence_start"] = occurrence.isoformat()
+        item["recurrence_id"] = occurrence.isoformat()
+        item["recurring"] = True
+        item["start"] = occurrence.isoformat()
+        item["end"] = (occurrence + duration).isoformat()
+        if component == "VTODO":
+            due_anchor = _parse_iso(str(master.get("due_anchor", master["start"]))) + delta
+            item["due_anchor"] = due_anchor.isoformat()
+            if master.get("due_is_date"):
+                tzid = str(master.get("due_tzid", "")) or "UTC"
+                zone = zone_from_name(tzid)
+                item["due"] = due_anchor.astimezone(zone).date().isoformat()
+            else:
+                item["due"] = due_anchor.isoformat()
+            anchor = due_anchor
+        else:
+            anchor = occurrence
+        item["reminders"] = compute_reminder_times(master.get("alarms", []) or [], anchor)
+        return item
+
+    @staticmethod
+    def _in_range(item: dict[str, Any], component: str, from_dt: datetime, to_dt: datetime) -> bool:
+        if component == "VTODO":
+            anchor = _parse_iso(str(item.get("due_anchor") or item.get("start") or ""))
+            return from_dt <= anchor < to_dt
+        start = _parse_iso(str(item.get("start", "")))
+        end = _parse_iso(str(item.get("end", item.get("start", ""))))
+        return start < to_dt and end > from_dt
+
     async def poll_once(self, now: datetime | None = None) -> list[str]:
         current = now or self.clock()
         fired: list[str] = []
@@ -617,22 +1002,49 @@ class NextcloudService:
     ) -> None:
         client = self._client(account.scope)
         calendars = await client.list_calendars()
-        selected = next(
-            (item for item in calendars if item["href"] == account.calendar_href),
-            calendars[0] if calendars else None,
+        event_calendars = _calendars_for(calendars, "VEVENT")
+        selected_event = next(
+            (item for item in event_calendars if item["href"] == account.calendar_href),
+            event_calendars[0] if event_calendars else None,
         )
-        if selected is None:
-            return
-        events = await client.list_events(
-            selected["url"], start=now, end=now + timedelta(days=self.lookahead_days)
+        if selected_event is not None:
+            raw_events = await client.list_events(
+                str(selected_event["url"]),
+                start=now,
+                end=now + timedelta(days=self.lookahead_days),
+            )
+            events = self._expand_components(
+                raw_events, "VEVENT", now, now + timedelta(days=self.lookahead_days)
+            )
+            await self._demand_reminders(account, selected_event, events, "VEVENT", now, fired)
+        task_calendars = _calendars_for(calendars, "VTODO")
+        selected_task = next(
+            (item for item in task_calendars if item["href"] == account.task_calendar_href),
+            task_calendars[0] if task_calendars else None,
         )
-        for event in events:
-            if event.get("recurring"):
-                continue
-            uid = str(event.get("uid", ""))
+        if selected_task is not None:
+            raw_tasks = await client.list_tasks(str(selected_task["url"]))
+            tasks = self._expand_components(
+                raw_tasks, "VTODO", now, now + timedelta(days=self.lookahead_days)
+            )
+            await self._demand_reminders(account, selected_task, tasks, "VTODO", now, fired)
+        self.state._flush()
+
+    async def _demand_reminders(
+        self,
+        account: NextcloudAccount,
+        calendar: dict[str, Any],
+        items: list[dict[str, Any]],
+        component: str,
+        now: datetime,
+        fired: list[str],
+    ) -> None:
+        for item in items:
+            uid = str(item.get("uid", ""))
             if not uid:
                 continue
-            for reminder in event.get("reminders", []) or []:
+            occurrence = str(item.get("occurrence_start") or item.get("start") or "")
+            for reminder in item.get("reminders", []) or []:
                 try:
                     trigger = datetime.fromisoformat(str(reminder))
                 except ValueError:
@@ -642,23 +1054,33 @@ class NextcloudService:
                 delay = (now - trigger).total_seconds()
                 if delay < 0 or delay > self.reminder_grace_seconds:
                     continue
-                key = f"{account.scope}|{selected['href']}|{uid}|{trigger.isoformat()}"
+                key = (
+                    f"{account.scope}|{component}|{calendar['href']}|{uid}|"
+                    f"{occurrence}|{trigger.isoformat()}"
+                )
                 if self.state.is_notified(key):
                     continue
                 target = self.state.target_for(
-                    self._target_key(account.scope, selected["href"], uid)
+                    self._target_key(account.scope, str(calendar["href"]), uid, component)
                 ) or self.default_target(account.scope)
                 tr = get_translator()
-                message = tr.t(
-                    "nextcloud.reminder",
-                    summary=str(event.get("summary", "") or "Nextcloud event"),
-                    start=str(event.get("start", "")),
-                )
-                delivered = await self.deliver(target, message, event) if self.deliver else False
+                summary = str(item.get("summary", "") or "Nextcloud event")
+                if component == "VTODO":
+                    message = tr.t(
+                        "nextcloud.task_reminder",
+                        summary=summary,
+                        due=str(item.get("due", item.get("due_anchor", ""))),
+                    )
+                else:
+                    message = tr.t(
+                        "nextcloud.reminder",
+                        summary=summary,
+                        start=str(item.get("start", "")),
+                    )
+                delivered = await self.deliver(target, message, item) if self.deliver else False
                 if delivered:
                     self.state.mark_notified(key, now.isoformat())
                     fired.append(key)
-        self.state._flush()
 
     async def start(self) -> None:
         if self._task is not None:
@@ -683,6 +1105,73 @@ class NextcloudService:
             except Exception:  # noqa: BLE001 - keep the poller alive
                 log.exception("Nextcloud reminder loop failed")
             await asyncio.sleep(self.poll_interval)
+
+
+def _is_completed(task: dict[str, Any]) -> bool:
+    if str(task.get("status", "")).upper() == "COMPLETED":
+        return True
+    percent = task.get("percent_complete")
+    return percent is not None and int(percent) >= 100
+
+
+def _parse_iso(value: str) -> datetime:
+    text = value.strip()
+    if not text:
+        raise NextcloudError("Date/time is empty.")
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise NextcloudError(f"Invalid date/time: {value!r}") from exc
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
+def _local_start(item: dict[str, Any]) -> datetime:
+    local_text = str(item.get("start_local") or item.get("start") or "")
+    if not local_text:
+        raise NextcloudError("Recurring item has no start.")
+    tzid = str(item.get("start_tzid", "") or "UTC")
+    try:
+        parsed = datetime.fromisoformat(local_text)
+    except ValueError as exc:
+        raise NextcloudError(f"Invalid recurrence start: {local_text!r}") from exc
+    if parsed.tzinfo is not None:
+        return parsed
+    return parsed.replace(tzinfo=zone_from_name(tzid))
+
+
+def _task_due_value(task: dict[str, Any]) -> tuple[date | datetime, bool]:
+    if task.get("due_is_date"):
+        due_text = str(task.get("due", "")).strip()
+        try:
+            return date.fromisoformat(due_text), True
+        except ValueError as exc:
+            raise NextcloudError(f"Invalid task due date: {due_text!r}") from exc
+    due_text = str(task.get("due", "")).strip()
+    if not due_text:
+        due_text = str(task.get("due_anchor", "") or task.get("start", "")).strip()
+    return _parse_iso(due_text), False
+
+
+def _parse_completed(task: dict[str, Any]) -> datetime | None:
+    raw = str(task.get("completed", "")).strip()
+    if not raw:
+        return None
+    try:
+        return _parse_iso(raw)
+    except NextcloudError:
+        return None
+
+
+def _calendars_for(calendars: list[dict[str, Any]], component: str) -> list[dict[str, Any]]:
+    return [
+        calendar
+        for calendar in calendars
+        if component.upper() in {str(item).upper() for item in calendar.get("components", [])}
+    ]
 
 
 def _next_birthday(month: int, day: int, today: date) -> date:

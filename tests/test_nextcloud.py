@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import stat
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
@@ -29,12 +29,24 @@ class FakeDavFetcher:
         self.requests: list[tuple[str, str, bytes | None, dict[str, str] | None]] = []
         self.contacts: dict[str, str] = {}
         self.events: dict[str, str] = {}
+        self.tasks: dict[str, str] = {}
         self.fail_status = 0
         self.books = [
             ("contacts", "Contacts", "/remote.php/dav/addressbooks/users/alice/contacts/")
         ]
         self.calendars = [
-            ("personal", "Personal", "/remote.php/dav/calendars/users/alice/personal/")
+            (
+                "personal",
+                "Personal",
+                "/remote.php/dav/calendars/users/alice/personal/",
+                ["VEVENT"],
+            ),
+            (
+                "tasks",
+                "Tasks",
+                "/remote.php/dav/calendars/users/alice/tasks/",
+                ["VTODO"],
+            ),
         ]
 
     async def request(
@@ -55,16 +67,23 @@ class FakeDavFetcher:
         if method == "REPORT" and "/addressbooks/users/alice/" in url:
             return self._result(url, 207, self._contacts_xml())
         if method == "REPORT" and "/calendars/users/alice/" in url:
+            if b"VTODO" in (content or b""):
+                return self._result(url, 207, self._tasks_xml())
             return self._result(url, 207, self._events_xml(content or b""))
         if method == "PUT" and url.endswith(".vcf"):
             self.contacts[url] = (content or b"").decode()
             return self._result(url, 201, b"")
         if method == "PUT" and url.endswith(".ics"):
-            self.events[url] = (content or b"").decode()
+            text = (content or b"").decode()
+            if "BEGIN:VTODO" in text:
+                self.tasks[url] = text
+            else:
+                self.events[url] = text
             return self._result(url, 201, b"")
         if method == "DELETE":
             self.contacts.pop(url, None)
             self.events.pop(url, None)
+            self.tasks.pop(url, None)
             return self._result(url, 204, b"")
         return self._result(url, 404, b"")
 
@@ -88,12 +107,13 @@ class FakeDavFetcher:
 
     def _calendars_xml(self) -> bytes:
         responses = []
-        for _id, name, href in self.calendars:
+        for _id, name, href, components in self.calendars:
+            comps = "".join(f'<cal:comp name="{item}"/>' for item in components)
             responses.append(
                 f"<d:response><d:href>{href}</d:href><d:propstat><d:prop>"
                 f"<d:displayname>{escape(name)}</d:displayname>"
                 "<d:resourcetype><d:collection/><cal:calendar/></d:resourcetype>"
-                '<cal:supported-calendar-component-set><cal:comp name="VEVENT"/>'
+                f"<cal:supported-calendar-component-set>{comps}"
                 "</cal:supported-calendar-component-set>"
                 "</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"
             )
@@ -116,9 +136,9 @@ class FakeDavFetcher:
             'xmlns:c="urn:ietf:params:xml:ns:carddav">' + "".join(responses) + "</d:multistatus>"
         ).encode()
 
-    def _events_xml(self, _request_body: bytes) -> bytes:
+    def _calendar_items_xml(self, items: dict[str, str]) -> bytes:
         responses = []
-        for url, ics in self.events.items():
+        for url, ics in items.items():
             href = "/" + url.split("://", 1)[1].split("/", 1)[1]
             responses.append(
                 f"<d:response><d:href>{href}</d:href><d:propstat><d:prop>"
@@ -129,6 +149,12 @@ class FakeDavFetcher:
             '<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" '
             'xmlns:cal="urn:ietf:params:xml:ns:caldav">' + "".join(responses) + "</d:multistatus>"
         ).encode()
+
+    def _events_xml(self, _request_body: bytes) -> bytes:
+        return self._calendar_items_xml(self.events)
+
+    def _tasks_xml(self) -> bytes:
+        return self._calendar_items_xml(self.tasks)
 
 
 def _service(
@@ -316,6 +342,17 @@ async def test_nextcloud_skill_permissions_and_birthday_reminder(tmp_path: Path)
         dm,
     )
     assert result.ok
+    task_result = await skill.execute(
+        {
+            "action": "add_task",
+            "summary": "Pay bills",
+            "due": "2026-12-10",
+            "remind_before_minutes": 60,
+        },
+        dm,
+    )
+    assert task_result.ok
+    assert "time_fallback" in task_result.content
 
     class FakeScheduling:
         def __init__(self) -> None:
@@ -391,3 +428,260 @@ async def test_safe_fetcher_request_blocks_private_by_default() -> None:
         pass
     finally:
         await fetcher.aclose()
+
+
+def test_recurrence_engine_common_rules() -> None:
+    from agent.nextcloud.errors import NextcloudError
+    from agent.nextcloud.recurrence import expand_rrule, parse_rrule
+
+    start = datetime(2026, 12, 2, 19, 0, tzinfo=UTC)
+    weekly = expand_rrule(
+        start,
+        parse_rrule("FREQ=WEEKLY;BYDAY=WE"),
+        end=datetime(2026, 12, 31, 23, 59, tzinfo=UTC),
+    )
+    assert [item.date().isoformat() for item in weekly] == [
+        "2026-12-02",
+        "2026-12-09",
+        "2026-12-16",
+        "2026-12-23",
+        "2026-12-30",
+    ]
+    assert [
+        item.date().isoformat()
+        for item in expand_rrule(
+            start,
+            parse_rrule("FREQ=WEEKLY;INTERVAL=2;BYDAY=WE"),
+            end=datetime(2026, 12, 31, 23, 59, tzinfo=UTC),
+        )
+    ] == ["2026-12-02", "2026-12-16", "2026-12-30"]
+    weekdays = expand_rrule(
+        start,
+        parse_rrule("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=4"),
+        end=datetime(2026, 12, 31, 23, 59, tzinfo=UTC),
+    )
+    assert [item.date().isoformat() for item in weekdays] == [
+        "2026-12-02",
+        "2026-12-03",
+        "2026-12-04",
+        "2026-12-07",
+    ]
+    monthly = expand_rrule(
+        datetime(2026, 12, 1, 9, 0, tzinfo=UTC),
+        parse_rrule("FREQ=MONTHLY;BYMONTHDAY=1"),
+        end=datetime(2027, 2, 2, 0, 0, tzinfo=UTC),
+    )
+    assert [item.date().isoformat() for item in monthly] == [
+        "2026-12-01",
+        "2027-01-01",
+        "2027-02-01",
+    ]
+    yearly = expand_rrule(
+        datetime(2026, 5, 15, 9, 0, tzinfo=UTC),
+        parse_rrule("FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=15"),
+        end=datetime(2028, 1, 1, 0, 0, tzinfo=UTC),
+    )
+    assert [item.date().isoformat() for item in yearly] == ["2026-05-15", "2027-05-15"]
+    last_friday = expand_rrule(
+        datetime(2026, 12, 1, 9, 0, tzinfo=UTC),
+        parse_rrule("FREQ=MONTHLY;BYDAY=-1FR"),
+        end=datetime(2027, 2, 1, 0, 0, tzinfo=UTC),
+    )
+    assert [item.date().isoformat() for item in last_friday] == [
+        "2026-12-25",
+        "2027-01-29",
+    ]
+    try:
+        parse_rrule("FREQ=MONTHLY;BYSETPOS=-1;BYDAY=FR")
+        raise AssertionError("expected NextcloudError")
+    except NextcloudError:
+        pass
+
+
+def test_recurrence_preserves_local_time_across_dst() -> None:
+    from zoneinfo import ZoneInfo
+
+    from agent.nextcloud.recurrence import expand_rrule, parse_rrule
+
+    zone = ZoneInfo("America/New_York")
+    start = datetime(2026, 3, 1, 9, 0, tzinfo=zone)
+    occurrences = expand_rrule(
+        start,
+        parse_rrule("FREQ=WEEKLY;BYDAY=SU"),
+        end=datetime(2026, 3, 20, 0, 0, tzinfo=UTC),
+    )
+    assert [item.isoformat() for item in occurrences] == [
+        "2026-03-01T14:00:00+00:00",
+        "2026-03-08T13:00:00+00:00",
+        "2026-03-15T13:00:00+00:00",
+    ]
+
+
+async def test_nextcloud_vtodo_crud_complete_and_time_fallback(tmp_path: Path) -> None:
+    fetcher = FakeDavFetcher()
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    service, accounts, _, _ = _service(tmp_path, fetcher, now=now)
+    scope = await _connect(service)
+    assert accounts.get(scope).task_calendar_name == "Tasks"
+    calendars = await service.list_task_calendars(scope)
+    assert [item["name"] for item in calendars] == ["Tasks"]
+
+    created = await service.add_task(
+        scope,
+        summary="Pay bills",
+        due="2026-12-10",
+        remind_before_minutes=60,
+    )
+    assert created["time_fallback"] is True
+    assert created["due_is_date"] is True
+    tasks = await service.list_tasks(
+        scope, start="2026-12-01T00:00:00Z", end="2026-12-11T00:00:00Z"
+    )
+    assert len(tasks) == 1
+    assert tasks[0]["summary"] == "Pay bills"
+    assert tasks[0]["due"] == "2026-12-10"
+    assert tasks[0]["reminders"] == ["2026-12-10T08:00:00+00:00"]
+
+    updated = await service.update_task(
+        scope,
+        created["uid"],
+        due="2026-12-10T17:00:00Z",
+        description="Updated",
+        priority=2,
+        remind_before_minutes=120,
+        update_reminder=True,
+    )
+    assert updated["due_is_date"] is False
+    tasks = await service.list_tasks(
+        scope, start="2026-12-01T00:00:00Z", end="2026-12-11T00:00:00Z"
+    )
+    assert tasks[0]["description"] == "Updated"
+    assert tasks[0]["priority"] == 2
+    assert tasks[0]["reminders"] == ["2026-12-10T15:00:00+00:00"]
+
+    done = await service.complete_task(scope, created["uid"])
+    assert done == created["uid"]
+    assert (
+        await service.list_tasks(scope, start="2026-12-01T00:00:00Z", end="2026-12-11T00:00:00Z")
+        == []
+    )
+    completed = await service.list_tasks(
+        scope,
+        start="2026-12-01T00:00:00Z",
+        end="2026-12-11T00:00:00Z",
+        include_completed=True,
+    )
+    assert completed[0]["status"] == "COMPLETED"
+    assert completed[0]["percent_complete"] == 100
+    await service.delete_task(scope, created["uid"])
+    assert (
+        await service.list_tasks(
+            scope,
+            start="2026-12-01T00:00:00Z",
+            end="2026-12-11T00:00:00Z",
+            include_completed=True,
+        )
+        == []
+    )
+
+
+async def test_nextcloud_recurring_event_polling_and_expansion(tmp_path: Path) -> None:
+    fetcher = FakeDavFetcher()
+    now = datetime(2026, 12, 2, 18, 0, tzinfo=UTC)
+    delivered: list[tuple[dict[str, str], str, dict[str, Any]]] = []
+
+    async def deliver(target, message, event):
+        delivered.append((target, message, event))
+        return True
+
+    service, _, _, _ = _service(tmp_path, fetcher, deliver=deliver, now=now)
+    scope = await _connect(service)
+    created = await service.add_event(
+        scope,
+        summary="Weekly sync",
+        start="2026-12-02T19:00:00Z",
+        end="2026-12-02T20:00:00Z",
+        remind_before_minutes=60,
+        rrule="FREQ=WEEKLY;BYDAY=WE",
+    )
+    assert created["rrule"] == "FREQ=WEEKLY;BYDAY=WE"
+    assert await service.poll_once(now) == [
+        f"{scope}|VEVENT|{CAL_HREF}|{created['uid']}|2026-12-02T19:00:00+00:00|2026-12-02T18:00:00+00:00"
+    ]
+    assert await service.poll_once(now) == []
+    assert len(delivered) == 1
+    assert await service.poll_once(now + timedelta(days=7)) == [
+        f"{scope}|VEVENT|{CAL_HREF}|{created['uid']}|2026-12-09T19:00:00+00:00|2026-12-09T18:00:00+00:00"
+    ]
+    assert len(delivered) == 2
+    events = await service.list_events(
+        scope, start="2026-12-01T00:00:00Z", end="2026-12-31T23:59:00Z"
+    )
+    assert [item["occurrence_start"] for item in events] == [
+        "2026-12-02T19:00:00+00:00",
+        "2026-12-09T19:00:00+00:00",
+        "2026-12-16T19:00:00+00:00",
+        "2026-12-23T19:00:00+00:00",
+        "2026-12-30T19:00:00+00:00",
+    ]
+
+
+async def test_nextcloud_recurring_task_and_exceptions(tmp_path: Path) -> None:
+    fetcher = FakeDavFetcher()
+    now = datetime(2026, 12, 2, 16, 0, tzinfo=UTC)
+    delivered: list[str] = []
+
+    async def deliver(_target, message, _item):
+        delivered.append(message)
+        return True
+
+    service, _, _, _ = _service(tmp_path, fetcher, deliver=deliver, now=now)
+    scope = await _connect(service)
+    await service.add_task(
+        scope,
+        summary="Weekly report",
+        due="2026-12-02T17:00:00Z",
+        remind_before_minutes=60,
+        rrule="FREQ=WEEKLY;BYDAY=WE",
+    )
+    tasks = await service.list_tasks(
+        scope, start="2026-12-01T00:00:00Z", end="2026-12-10T00:00:00Z"
+    )
+    assert [item["due_anchor"] for item in tasks] == [
+        "2026-12-02T17:00:00+00:00",
+        "2026-12-09T17:00:00+00:00",
+    ]
+    assert len(await service.poll_once(now)) == 1
+    assert len(delivered) == 1
+
+    fetcher.events[f"{BASE}{CAL_HREF}master.ics"] = build_event_ical(
+        uid="master-uid",
+        summary="Series",
+        start=datetime(2026, 12, 2, 19, 0, tzinfo=UTC),
+        end=datetime(2026, 12, 2, 20, 0, tzinfo=UTC),
+        rrule="FREQ=WEEKLY;BYDAY=WE",
+    ).replace(
+        "END:VEVENT",
+        "EXDATE:20261209T190000Z\r\nEND:VEVENT",
+    )
+    fetcher.events[f"{BASE}{CAL_HREF}override.ics"] = build_event_ical(
+        uid="master-uid",
+        summary="Series moved",
+        start=datetime(2026, 12, 16, 20, 0, tzinfo=UTC),
+        end=datetime(2026, 12, 16, 21, 0, tzinfo=UTC),
+    ).replace(
+        "SUMMARY:Series moved",
+        "RECURRENCE-ID:20261216T190000Z\r\nSUMMARY:Series moved",
+    )
+    events = await service.list_events(
+        scope, start="2026-12-01T00:00:00Z", end="2026-12-31T23:59:00Z"
+    )
+    series = [item for item in events if item["uid"] == "master-uid"]
+    assert [item["occurrence_start"] for item in series] == [
+        "2026-12-02T19:00:00+00:00",
+        "2026-12-16T19:00:00+00:00",
+        "2026-12-23T19:00:00+00:00",
+        "2026-12-30T19:00:00+00:00",
+    ]
+    assert series[1]["summary"] == "Series moved"
+    assert series[1]["start"] == "2026-12-16T20:00:00+00:00"

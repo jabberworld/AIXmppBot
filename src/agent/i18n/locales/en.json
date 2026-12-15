@@ -244,5 +244,12 @@
   "nextcloud.start_required": "start is required.",
   "nextcloud.remind_invalid": "remind_before_minutes must be a positive integer.",
   "nextcloud.deliver_room": "In a room event, deliver must be room or pm.",
-  "nextcloud.reminder": "Reminder: {summary} — {start}"
+  "nextcloud.reminder": "Reminder: {summary} — {start}",
+  "nextcloud.task_calendar_required": "calendar is required.",
+  "nextcloud.task_calendar_set": "Default task calendar set to {name}.",
+  "nextcloud.task_deleted": "Task deleted: {uid}",
+  "nextcloud.task_completed": "Task completed: {uid}",
+  "nextcloud.due_required": "due is required.",
+  "nextcloud.time_fallback_note": "Due time was not specified; 09:00 local time is used as a fallback. Set an explicit time if needed.",
+  "nextcloud.task_reminder": "Task reminder: {summary} — due {due}"
 }

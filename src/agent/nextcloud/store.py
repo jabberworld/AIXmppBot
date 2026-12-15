@@ -32,6 +32,8 @@ class NextcloudAccount:
     addressbook_name: str = ""
     calendar_href: str = ""
     calendar_name: str = ""
+    task_calendar_href: str = ""
+    task_calendar_name: str = ""
     created_at: str = ""
     updated_at: str = ""
 
@@ -45,6 +47,8 @@ class NextcloudAccount:
             "addressbook_name": self.addressbook_name,
             "calendar_href": self.calendar_href,
             "calendar_name": self.calendar_name,
+            "task_calendar_href": self.task_calendar_href,
+            "task_calendar_name": self.task_calendar_name,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -60,6 +64,8 @@ class NextcloudAccount:
             addressbook_name=str(data.get("addressbook_name", "")),
             calendar_href=str(data.get("calendar_href", "")),
             calendar_name=str(data.get("calendar_name", "")),
+            task_calendar_href=str(data.get("task_calendar_href", "")),
+            task_calendar_name=str(data.get("task_calendar_name", "")),
             created_at=str(data.get("created_at", "")),
             updated_at=str(data.get("updated_at", "")),
         )

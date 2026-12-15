@@ -199,11 +199,13 @@ errors, so regressions should be treated as failures.
   per-room (PM) accounts in `data/state/nextcloud_accounts.json` (0600); the app
   password follows the same pending-secret interception and `Redactor`
   registration as TTRSS. CardDAV covers contacts and contact `BDAY` reminders
-  (scheduled via `ScheduleService`); CalDAV covers `VEVENT` CRUD only. The
-  reminder poller notifies only events with an explicit `VALARM` (or
-  `remind_before_minutes` on bot-created events), deduplicates in
-  `data/state/nextcloud_reminder_state.json` and ignores RRULE/VTODO until a
-  later phase. `MANAGE_NEXTCLOUD` defaults to owner+admin.
+  (scheduled via `ScheduleService`); CalDAV covers `VEVENT` and `VTODO` CRUD,
+  separate task calendars and RRULE (with EXDATE/RDATE/RECURRENCE-ID). The
+  reminder poller notifies only items with an explicit `VALARM` (or
+  `remind_before_minutes` on bot-created items), expands recurrences, skips
+  completed VTODOs, deduplicates in `data/state/nextcloud_reminder_state.json`
+  and uses 09:00 local fallback for date-only due reminders.
+  `MANAGE_NEXTCLOUD` defaults to owner+admin.
 - Runtime room permission overrides live in `data/state/room_permissions.json`.
   `manage_triggers` and `manage_public_tasks` default owner+admin;
   `change_permissions` is owner-only and cannot be changed via runtime commands.

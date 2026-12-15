@@ -244,5 +244,12 @@
   "nextcloud.start_required": "Нужен start.",
   "nextcloud.remind_invalid": "remind_before_minutes должен быть положительным целым.",
   "nextcloud.deliver_room": "Для события комнаты deliver должен быть room или pm.",
-  "nextcloud.reminder": "Напоминание: {summary} — {start}"
+  "nextcloud.reminder": "Напоминание: {summary} — {start}",
+  "nextcloud.task_calendar_required": "Нужен calendar.",
+  "nextcloud.task_calendar_set": "Календарь задач по умолчанию: {name}.",
+  "nextcloud.task_deleted": "Задача удалена: {uid}",
+  "nextcloud.task_completed": "Задача выполнена: {uid}",
+  "nextcloud.due_required": "Нужен due.",
+  "nextcloud.time_fallback_note": "Время срока не указано; используется 09:00 локального времени как fallback. При необходимости укажи точное время.",
+  "nextcloud.task_reminder": "Напоминание о задаче: {summary} — срок {due}"
 }

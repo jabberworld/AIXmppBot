@@ -114,8 +114,8 @@ loop with tools, and persists per-user / per-room history and memory.
   current room.
 - **Nextcloud**: per-user DM and per-room PM CardDAV/CalDAV connections with
   secure app-password onboarding, contact CRUD, contact-birthday reminders via
-  the scheduler, `VEVENT` calendar CRUD and polling reminders for events with
-  explicit `VALARM` (`[skills.nextcloud]`).
+  the scheduler, `VEVENT`/`VTODO` CRUD, RRULE recurrence and polling reminders
+  for items with explicit `VALARM` (`[skills.nextcloud]`).
 - **Deferred delivery**: proactive messages that fail while XMPP is offline are
   retried from `data/state/deferred.json` with exponential backoff.
 - **Webhooks**: optional `POST /webhook/<id>` with HMAC-SHA256, body/rate

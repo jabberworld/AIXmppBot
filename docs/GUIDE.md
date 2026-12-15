@@ -157,7 +157,7 @@ runtime/       авторизация → сессии → команды → ag
 | web_search, url_fetch | ✅ | `[skills.web_search]` |
 | GitHub read-only | ✅ | `[skills.github]` |
 | TTRSS | ✅ | `[skills.ttrss]` |
-| Nextcloud CardDAV/CalDAV (`VEVENT`) | ✅ | `[skills.nextcloud]` |
+| Nextcloud CardDAV/CalDAV (`VEVENT`, `VTODO`, RRULE) | ✅ | `[skills.nextcloud]` |
 | Declarative REST (GET) | ✅ | `[skills.rest.<id>]` |
 | Capabilities + confirmations | ✅ | `[skills.capabilities.*]`, `[security.confirmations]` |
 | Prompt-injection hardening | ✅ | — |
@@ -917,7 +917,7 @@ min_poll_interval = 300
 
 ### Nextcloud
 
-Статус: ✅ (CardDAV-контакты, `VEVENT`-календарь, напоминания с `VALARM`).
+Статус: ✅ (CardDAV-контакты, `VEVENT`/`VTODO`, RRULE, напоминания с `VALARM`).
 
 ```toml
 [skills.nextcloud]
@@ -946,11 +946,25 @@ lookahead_days = 7
 - Календарь: `list_events`/`add_event`/`delete_event` для `VEVENT`.
   `add_event` без `remind_before_minutes` не создаёт `VALARM`; при указании
   добавляет `VALARM TRIGGER:-PT<N>M`.
-- Polling worker уведомляет только о событиях с явным `VALARM` (включая
-  созданные ботом), дедуплицирует по календарю/UID/времени срабатывания и
+- Задачи (Nextcloud Tasks): отдельный `task_calendar` (первый календарь с
+  `VTODO`, переключение `list_task_calendars`/`set_task_calendar`).
+  Действия: `list_tasks`, `add_task`, `update_task`, `complete_task`,
+  `delete_task`. Завершённые задачи скрыты из списка по умолчанию и не
+  уведомляют. `complete_task` завершает всю серию RRULE.
+- Date-only `DUE` с напоминанием: `DUE` остаётся date-only, напоминание
+  считается от fallback `09:00` локального времени; ответ содержит
+  `time_fallback=true` и подсказку установить точное время.
+- RRULE: `FREQ` (`DAILY`/`WEEKLY`/`MONTHLY`/`YEARLY`), `INTERVAL`, `COUNT`,
+  `UNTIL`, `BYDAY` (включая `1FR`/`-1FR`), `BYMONTHDAY`, `BYMONTH`, `WKST`;
+  также `EXDATE`, `RDATE`, `RECURRENCE-ID`. Неподдерживаемые части
+  (`BYSETPOS`, `BYHOUR`, `BYMINUTE`, `BYSECOND`) отклоняются. Время
+  разворачивается в локальной timezone с пересчётом в UTC.
+- Polling worker уведомляет только о событиях/задачах с явным `VALARM` (включая
+  созданные ботом), разворачивает RRULE-вхождения, пропускает completed
+  VTODO, дедуплицирует по component/календарю/UID/вхождению/времени и
   доставляет в сохранённый канал (room/pm/dm) или default scope. События из
-  UI с настроенным напоминанием тоже поддерживаются. RRULE и VTODO пока не
-  поддерживаются; календарные события-ДР не дублируют contact `BDAY`.
+  UI с настроенным напоминанием тоже поддерживаются; календарные
+  события-ДР не дублируют contact `BDAY`.
 - State: `data/state/nextcloud_accounts.json` (0600),
   `data/state/nextcloud_reminder_state.json`.
 

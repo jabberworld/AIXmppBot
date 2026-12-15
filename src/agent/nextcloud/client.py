@@ -11,20 +11,17 @@ from datetime import UTC, date, datetime, timedelta
 from datetime import timezone as _timezone
 from typing import Any, Protocol
 from urllib.parse import quote, urljoin, urlsplit, urlunsplit
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from agent.errors import SecurityError
 from agent.net.fetch import FetchResult
+from agent.nextcloud.errors import NextcloudError
+from agent.nextcloud.recurrence import zone_from_name
 
 log = logging.getLogger(__name__)
 
 _DAV = "DAV:"
 _CARD = "urn:ietf:params:xml:ns:carddav"
 _CAL = "urn:ietf:params:xml:ns:caldav"
-
-
-class NextcloudError(Exception):
-    """Safe, user-facing Nextcloud error."""
 
 
 class DavFetcher(Protocol):
@@ -246,45 +243,72 @@ def contact_to_vcard(contact: dict[str, Any]) -> str:
     return "\r\n".join(_fold(line) for line in lines) + "\r\n"
 
 
-def _parse_ical_datetime(value: str, params: dict[str, str]) -> datetime | None:
+def _parse_datetime_info(value: str, params: dict[str, str]) -> dict[str, Any] | None:
     raw = value.strip()
     if not raw:
         return None
     fmt = "%Y%m%dT%H%M%S"
+    tzid = params.get("TZID", "")
     try:
         if len(raw) == 8 and raw.isdigit():
             parsed_date = date(int(raw[:4]), int(raw[4:6]), int(raw[6:8]))
-            tz: Any = UTC
-            tzid = params.get("TZID", "")
-            if tzid:
-                try:
-                    tz = ZoneInfo(tzid)
-                except ZoneInfoNotFoundError:
-                    tz = UTC
-            return datetime(
-                parsed_date.year, parsed_date.month, parsed_date.day, tzinfo=tz
-            ).astimezone(UTC)
+            tz = zone_from_name(tzid) if tzid else UTC
+            local = datetime(parsed_date.year, parsed_date.month, parsed_date.day, tzinfo=tz)
+            return {
+                "dt": local.astimezone(UTC),
+                "local": local.strftime("%Y-%m-%dT%H:%M:%S"),
+                "tzid": tzid or "UTC",
+                "is_date": True,
+                "date": parsed_date.isoformat(),
+            }
         if raw.endswith("Z"):
-            return datetime.strptime(raw[:-1], fmt).replace(tzinfo=UTC)
+            parsed = datetime.strptime(raw[:-1], fmt).replace(tzinfo=UTC)
+            return {
+                "dt": parsed,
+                "local": parsed.strftime("%Y-%m-%dT%H:%M:%S"),
+                "tzid": "UTC",
+                "is_date": False,
+                "date": parsed.date().isoformat(),
+            }
         match = re.fullmatch(r"(\d{8}T\d{6})([+-])(\d{2})(\d{2})", raw)
         if match:
             sign = 1 if match.group(2) == "+" else -1
             offset = timedelta(hours=int(match.group(3)), minutes=int(match.group(4))) * sign
-            return (
-                datetime.strptime(match.group(1), fmt)
-                .replace(tzinfo=_timezone(offset))
-                .astimezone(UTC)
-            )
-        tzid = params.get("TZID", "")
-        tz = UTC
-        if tzid:
-            try:
-                tz = ZoneInfo(tzid)
-            except ZoneInfoNotFoundError:
-                log.warning("Unknown iCalendar TZID %s; falling back to UTC", tzid)
-                tz = UTC
-        return datetime.strptime(raw, fmt).replace(tzinfo=tz).astimezone(UTC)
-    except ValueError:
+            parsed = datetime.strptime(match.group(1), fmt).replace(tzinfo=_timezone(offset))
+            return {
+                "dt": parsed.astimezone(UTC),
+                "local": parsed.isoformat(),
+                "tzid": "",
+                "is_date": False,
+                "date": parsed.date().isoformat(),
+            }
+        tz = zone_from_name(tzid) if tzid else UTC
+        parsed = datetime.strptime(raw, fmt).replace(tzinfo=tz)
+        return {
+            "dt": parsed.astimezone(UTC),
+            "local": parsed.strftime("%Y-%m-%dT%H:%M:%S") if tzid else parsed.isoformat(),
+            "tzid": tzid or "UTC",
+            "is_date": False,
+            "date": parsed.date().isoformat(),
+        }
+    except (ValueError, NextcloudError):
+        return None
+
+
+def _parse_ical_datetime(value: str, params: dict[str, str]) -> datetime | None:
+    info = _parse_datetime_info(value, params)
+    return info["dt"] if info else None
+
+
+def _date_only_anchor_local(value: str, params: dict[str, str], hour: int = 9) -> datetime | None:
+    raw = value.strip()
+    if len(raw) != 8 or not raw.isdigit():
+        return None
+    tzid = params.get("TZID", "")
+    try:
+        tz = zone_from_name(tzid) if tzid else UTC
+        return datetime(int(raw[:4]), int(raw[4:6]), int(raw[6:8]), hour, 0, 0, tzinfo=tz)
+    except (ValueError, NextcloudError):
         return None
 
 
@@ -300,34 +324,47 @@ def _parse_duration(raw: str) -> timedelta | None:
     return delta * sign
 
 
-def _parse_trigger(raw: str, start: datetime) -> datetime | None:
+def _parse_trigger(
+    raw: str, anchor: datetime, params: dict[str, str] | None = None
+) -> datetime | None:
     value = raw.strip()
     if not value:
         return None
     delta = _parse_duration(value)
     if delta is not None:
-        return start + delta
-    return _parse_ical_datetime(value, {})
+        return anchor + delta
+    return _parse_ical_datetime(value, params or {})
 
 
-def parse_ical_events(text: str) -> list[dict[str, Any]]:
-    events: list[dict[str, Any]] = []
+def _parse_ical_components(text: str, component: str) -> list[dict[str, Any]]:
+    components: list[dict[str, Any]] = []
     current: dict[str, Any] | None = None
-    alarm: dict[str, str] | None = None
+    alarm: dict[str, Any] | None = None
     in_alarm = False
     for line in _unfold(text):
         name, params, value = _split_prop(line)
-        if name == "BEGIN" and value.upper() == "VEVENT":
+        if name == "BEGIN" and value.upper() == component:
             current = {
                 "uid": "",
                 "summary": "",
                 "description": "",
                 "dtstart": "",
-                "dtend": "",
                 "start_params": {},
+                "dtend": "",
                 "end_params": {},
+                "due": "",
+                "due_params": {},
+                "status": "",
+                "percent_complete": None,
+                "completed": "",
+                "priority": None,
+                "rrule": "",
+                "exdates": [],
+                "rdates": [],
+                "recurrence_id": "",
+                "recurrence_id_params": {},
+                "fallback_tzid": "",
                 "alarms": [],
-                "recurring": False,
             }
             continue
         if name == "BEGIN" and value.upper() == "VALARM":
@@ -340,9 +377,9 @@ def parse_ical_events(text: str) -> list[dict[str, Any]]:
             in_alarm = False
             alarm = None
             continue
-        if name == "END" and value.upper() == "VEVENT":
+        if name == "END" and value.upper() == component:
             if current is not None:
-                events.append(_finalize_event(current))
+                components.append(_finalize_component(current, component))
             current = None
             continue
         if current is None:
@@ -350,6 +387,7 @@ def parse_ical_events(text: str) -> list[dict[str, Any]]:
         if in_alarm and alarm is not None:
             if name == "TRIGGER":
                 alarm["trigger"] = value.strip()
+                alarm["params"] = params
             continue
         if name == "UID":
             current["uid"] = value.strip()
@@ -363,32 +401,170 @@ def parse_ical_events(text: str) -> list[dict[str, Any]]:
         elif name == "DTEND":
             current["dtend"] = value.strip()
             current["end_params"] = params
+        elif name == "DUE":
+            current["due"] = value.strip()
+            current["due_params"] = params
+        elif name == "STATUS":
+            current["status"] = value.strip().upper()
+        elif name == "PERCENT-COMPLETE":
+            try:
+                current["percent_complete"] = int(value.strip())
+            except ValueError:
+                current["percent_complete"] = None
+        elif name == "COMPLETED":
+            current["completed"] = value.strip()
+        elif name == "PRIORITY":
+            try:
+                current["priority"] = int(value.strip())
+            except ValueError:
+                current["priority"] = None
         elif name == "RRULE":
-            current["recurring"] = True
-    return events
+            current["rrule"] = value.strip()
+        elif name in {"EXDATE", "RDATE"}:
+            key = "exdates" if name == "EXDATE" else "rdates"
+            for item in value.split(","):
+                if item.strip():
+                    current[key].append((item.strip(), params))
+        elif name == "RECURRENCE-ID":
+            current["recurrence_id"] = value.strip()
+            current["recurrence_id_params"] = params
+        elif name == "X-AIXMPPBOT-TZID":
+            current["fallback_tzid"] = value.strip()
+    return components
 
 
-def _finalize_event(raw: dict[str, Any]) -> dict[str, Any]:
-    start = _parse_ical_datetime(str(raw.get("dtstart", "")), raw.get("start_params", {}))
-    end = _parse_ical_datetime(str(raw.get("dtend", "")), raw.get("end_params", {}))
-    if start is None:
-        start = datetime.now(UTC)
-    if end is None:
-        end = start + timedelta(hours=1)
+def _finalize_component(raw: dict[str, Any], component: str) -> dict[str, Any]:
+    start_info = _parse_datetime_info(str(raw.get("dtstart", "")), raw.get("start_params", {}))
+    due_params = dict(raw.get("due_params", {}))
+    fallback_tzid = str(raw.get("fallback_tzid", "") or "")
+    if fallback_tzid and "TZID" not in due_params:
+        due_params["TZID"] = fallback_tzid
+    due_info = _parse_datetime_info(str(raw.get("due", "")), due_params)
+    due_anchor: datetime | None = None
+    if due_info:
+        if due_info["is_date"]:
+            anchor = _date_only_anchor_local(str(raw.get("due", "")), due_params)
+            due_anchor = anchor.astimezone(UTC) if anchor else due_info["dt"]
+        else:
+            due_anchor = due_info["dt"]
+    start_dt = start_info["dt"] if start_info else None
+    if component == "VTODO" and start_dt is None and due_anchor is not None:
+        start_dt = due_anchor
+        if due_info and due_info["is_date"]:
+            anchor = _date_only_anchor_local(str(raw.get("due", "")), due_params)
+            if anchor:
+                start_info = {
+                    "dt": anchor.astimezone(UTC),
+                    "local": anchor.strftime("%Y-%m-%dT%H:%M:%S"),
+                    "tzid": due_info["tzid"],
+                    "is_date": True,
+                    "date": due_info["date"],
+                }
+        elif due_info:
+            start_info = {**due_info}
+    if start_dt is None:
+        start_dt = datetime.now(UTC)
+    if component == "VEVENT":
+        end_dt = _parse_ical_datetime(str(raw.get("dtend", "")), raw.get("end_params", {}))
+        if end_dt is None:
+            end_dt = start_dt + timedelta(hours=1)
+    else:
+        end_dt = due_anchor or start_dt + timedelta(hours=1)
+    if due_anchor is None:
+        due_anchor = start_dt
+    if not start_info:
+        start_info = {
+            "dt": start_dt,
+            "local": start_dt.strftime("%Y-%m-%dT%H:%M:%S"),
+            "tzid": "UTC",
+            "is_date": False,
+            "date": start_dt.date().isoformat(),
+        }
+    anchor = due_anchor if component == "VTODO" else start_dt
     reminders: list[str] = []
     for alarm in raw.get("alarms", []):
-        trigger = _parse_trigger(str(alarm.get("trigger", "")), start)
+        trigger = _parse_trigger(str(alarm.get("trigger", "")), anchor, alarm.get("params", {}))
         if trigger is not None:
             reminders.append(trigger.isoformat())
-    return {
+    exdates: list[str] = []
+    exdate_dates: list[str] = []
+    for item_value, item_params in raw.get("exdates", []):
+        info = _parse_datetime_info(item_value, item_params)
+        if info:
+            if info["is_date"]:
+                exdate_dates.append(str(info["date"]))
+            else:
+                exdates.append(info["dt"].isoformat())
+    rdates: list[str] = []
+    for item_value, item_params in raw.get("rdates", []):
+        info = _parse_datetime_info(item_value, item_params)
+        if info:
+            rdates.append(info["dt"].isoformat())
+    recurrence_id = ""
+    if raw.get("recurrence_id"):
+        rec_info = _parse_datetime_info(
+            str(raw["recurrence_id"]), raw.get("recurrence_id_params", {})
+        )
+        if rec_info:
+            recurrence_id = rec_info["dt"].isoformat()
+    result: dict[str, Any] = {
+        "component": component,
         "uid": str(raw.get("uid", "") or uuid.uuid4().hex),
         "summary": str(raw.get("summary", "")),
         "description": str(raw.get("description", "")),
-        "start": start.isoformat(),
-        "end": end.isoformat(),
+        "start": start_dt.isoformat(),
+        "start_local": str(start_info["local"]),
+        "start_tzid": str(start_info["tzid"]),
+        "start_is_date": bool(start_info["is_date"]),
+        "end": end_dt.isoformat(),
+        "due": str(
+            due_info["date"]
+            if due_info and due_info["is_date"]
+            else (due_info["dt"].isoformat() if due_info else "")
+        ),
+        "due_anchor": due_anchor.isoformat(),
+        "due_local": str(due_info["local"]) if due_info else "",
+        "due_tzid": str(due_info["tzid"]) if due_info else "",
+        "due_is_date": bool(due_info and due_info["is_date"]),
         "reminders": reminders,
-        "recurring": bool(raw.get("recurring", False)),
+        "alarms": raw.get("alarms", []),
+        "recurring": bool(raw.get("rrule")),
+        "rrule": str(raw.get("rrule", "")),
+        "exdates": exdates,
+        "exdate_dates": exdate_dates,
+        "rdates": rdates,
+        "recurrence_id": recurrence_id,
+        "status": str(raw.get("status", "")),
+        "percent_complete": raw.get("percent_complete"),
+        "completed": str(raw.get("completed", "")),
+        "priority": raw.get("priority"),
     }
+    return result
+
+
+def compute_reminder_times(alarms: list[dict[str, Any]], anchor: datetime) -> list[str]:
+    reminders: list[str] = []
+    for alarm in alarms:
+        trigger = _parse_trigger(str(alarm.get("trigger", "")), anchor, alarm.get("params", {}))
+        if trigger is not None:
+            reminders.append(trigger.isoformat())
+    return reminders
+
+
+def parse_ical_events(text: str) -> list[dict[str, Any]]:
+    return _parse_ical_components(text, "VEVENT")
+
+
+def parse_ical_todos(text: str) -> list[dict[str, Any]]:
+    return _parse_ical_components(text, "VTODO")
+
+
+def _format_dt_property(name: str, value: datetime, timezone_name: str) -> str:
+    if timezone_name:
+        zone = zone_from_name(timezone_name)
+        local = value.astimezone(zone)
+        return f"{name};TZID={timezone_name}:{local.strftime('%Y%m%dT%H%M%S')}"
+    return f"{name}:{_ical_dt(value)}"
 
 
 def build_event_ical(
@@ -399,6 +575,8 @@ def build_event_ical(
     end: datetime,
     description: str = "",
     remind_before_minutes: int | None = None,
+    rrule: str = "",
+    timezone: str = "",
 ) -> str:
     now = datetime.now(UTC)
     lines = [
@@ -408,12 +586,14 @@ def build_event_ical(
         "BEGIN:VEVENT",
         f"UID:{_escape_text(uid)}",
         f"DTSTAMP:{_ical_dt(now)}",
-        f"DTSTART:{_ical_dt(start)}",
-        f"DTEND:{_ical_dt(end)}",
+        _format_dt_property("DTSTART", start, timezone),
+        _format_dt_property("DTEND", end, timezone),
         f"SUMMARY:{_escape_text(summary)}",
     ]
     if description:
         lines.append(f"DESCRIPTION:{_escape_text(description)}")
+    if rrule:
+        lines.append(f"RRULE:{rrule}")
     if remind_before_minutes is not None and remind_before_minutes > 0:
         lines.extend(
             [
@@ -425,6 +605,69 @@ def build_event_ical(
             ]
         )
     lines.extend(["END:VEVENT", "END:VCALENDAR"])
+    return "\r\n".join(_fold(line) for line in lines) + "\r\n"
+
+
+def build_task_ical(
+    *,
+    uid: str,
+    summary: str,
+    due: datetime | date,
+    description: str = "",
+    priority: int | None = None,
+    remind_before_minutes: int | None = None,
+    alarm_trigger: str | None = None,
+    status: str = "",
+    percent_complete: int | None = None,
+    completed: datetime | None = None,
+    rrule: str = "",
+    timezone: str = "",
+    due_is_date: bool = False,
+) -> str:
+    now = datetime.now(UTC)
+    lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//AIXmppBot//Nextcloud//EN",
+        "BEGIN:VTODO",
+        f"UID:{_escape_text(uid)}",
+        f"DTSTAMP:{_ical_dt(now)}",
+        f"SUMMARY:{_escape_text(summary)}",
+    ]
+    if isinstance(due, date) and not isinstance(due, datetime) or due_is_date:
+        due_date = due if isinstance(due, date) and not isinstance(due, datetime) else due.date()
+        lines.append(f"DUE;VALUE=DATE:{due_date.strftime('%Y%m%d')}")
+        if timezone:
+            lines.append(f"X-AIXMPPBOT-TZID:{timezone}")
+    else:
+        assert isinstance(due, datetime)
+        lines.append(_format_dt_property("DUE", due, timezone))
+    if description:
+        lines.append(f"DESCRIPTION:{_escape_text(description)}")
+    if priority is not None:
+        lines.append(f"PRIORITY:{max(0, min(9, priority))}")
+    if status:
+        lines.append(f"STATUS:{status.upper()}")
+    if percent_complete is not None:
+        lines.append(f"PERCENT-COMPLETE:{max(0, min(100, percent_complete))}")
+    if completed is not None:
+        lines.append(f"COMPLETED:{_ical_dt(completed)}")
+    if rrule:
+        lines.append(f"RRULE:{rrule}")
+    trigger = alarm_trigger
+    if trigger is None and remind_before_minutes is not None and remind_before_minutes > 0:
+        trigger = f"-PT{remind_before_minutes}M"
+    if trigger and status.upper() != "COMPLETED":
+        lines.extend(
+            [
+                "BEGIN:VALARM",
+                "ACTION:DISPLAY",
+                "DESCRIPTION:Reminder",
+                f"TRIGGER:{trigger}",
+                "END:VALARM",
+            ]
+        )
+    lines.extend(["END:VTODO", "END:VCALENDAR"])
     return "\r\n".join(_fold(line) for line in lines) + "\r\n"
 
 
@@ -550,22 +793,30 @@ class NextcloudClient:
             books.append({"href": href, "url": self._resolve_href(href), "name": name})
         return books
 
-    async def list_calendars(self) -> list[dict[str, str]]:
+    async def list_calendars(self) -> list[dict[str, Any]]:
         root = await self._propfind(self._calendar_home())
-        calendars: list[dict[str, str]] = []
+        calendars: list[dict[str, Any]] = []
         for href, prop in self._responses(root):
             resourcetype = prop.find(f"{{{_DAV}}}resourcetype")
             if resourcetype is None or resourcetype.find(f"{{{_CAL}}}calendar") is None:
                 continue
             components = prop.find(f"{{{_CAL}}}supported-calendar-component-set")
+            names: set[str] = set()
             if components is not None:
                 names = {str(elem.get("name", "")).upper() for elem in components}
-                if "VEVENT" not in names:
-                    continue
+            if not names:
+                names = {"VEVENT"}
             name = (prop.findtext(f"{{{_DAV}}}displayname") or "").strip()
             if not name:
                 name = href.rstrip("/").rsplit("/", 1)[-1]
-            calendars.append({"href": href, "url": self._resolve_href(href), "name": name})
+            calendars.append(
+                {
+                    "href": href,
+                    "url": self._resolve_href(href),
+                    "name": name,
+                    "components": sorted(names),
+                }
+            )
         return calendars
 
     async def list_contacts(self, addressbook_url: str) -> list[dict[str, Any]]:
@@ -651,6 +902,8 @@ class NextcloudClient:
         end: datetime,
         description: str = "",
         remind_before_minutes: int | None = None,
+        rrule: str = "",
+        timezone: str = "",
     ) -> dict[str, str]:
         uid = uuid.uuid4().hex
         href = calendar_url.rstrip("/") + "/" + quote(f"{uid}.ics")
@@ -661,6 +914,8 @@ class NextcloudClient:
             end=end,
             description=description,
             remind_before_minutes=remind_before_minutes,
+            rrule=rrule,
+            timezone=timezone,
         )
         result = await self._request(
             "PUT",
@@ -677,4 +932,79 @@ class NextcloudClient:
         match = next((event for event in events if str(event.get("uid", "")) == uid), None)
         if match is None:
             raise NextcloudError(f"Nextcloud event not found: {uid}")
+        await self.delete_href(str(match["url"]))
+
+    async def list_tasks(self, calendar_url: str) -> list[dict[str, Any]]:
+        body = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
+            "<d:prop><d:getetag/><c:calendar-data/></d:prop>"
+            '<c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VTODO"/>'
+            "</c:comp-filter></c:filter></c:calendar-query>"
+        )
+        root = await self._report(calendar_url, body)
+        tasks: list[dict[str, Any]] = []
+        for href, prop in self._responses(root):
+            data_element = prop.find(f"{{{_CAL}}}calendar-data")
+            if data_element is None:
+                continue
+            data = "".join(data_element.itertext())
+            for task in parse_ical_todos(data):
+                task["href"] = href
+                task["url"] = self._resolve_href(href)
+                task["calendar"] = calendar_url
+                tasks.append(task)
+        return tasks
+
+    async def add_task(
+        self,
+        calendar_url: str,
+        *,
+        summary: str,
+        due: datetime | date,
+        description: str = "",
+        priority: int | None = None,
+        remind_before_minutes: int | None = None,
+        rrule: str = "",
+        timezone: str = "",
+        due_is_date: bool = False,
+    ) -> dict[str, str]:
+        uid = uuid.uuid4().hex
+        href = calendar_url.rstrip("/") + "/" + quote(f"{uid}.ics")
+        body = build_task_ical(
+            uid=uid,
+            summary=summary,
+            due=due,
+            description=description,
+            priority=priority,
+            remind_before_minutes=remind_before_minutes,
+            rrule=rrule,
+            timezone=timezone,
+            due_is_date=due_is_date,
+        )
+        result = await self._request(
+            "PUT",
+            href,
+            body=body.encode("utf-8"),
+            headers={"Content-Type": "text/calendar; charset=utf-8", "If-None-Match": "*"},
+        )
+        if result.status_code not in {200, 201, 204}:
+            raise NextcloudError(f"Nextcloud returned HTTP {result.status_code}.")
+        return {"uid": uid, "href": href, "calendar": calendar_url}
+
+    async def put_calendar_ics(self, url: str, ics: str) -> None:
+        result = await self._request(
+            "PUT",
+            url,
+            body=ics.encode("utf-8"),
+            headers={"Content-Type": "text/calendar; charset=utf-8"},
+        )
+        if result.status_code not in {200, 201, 204}:
+            raise NextcloudError(f"Nextcloud returned HTTP {result.status_code}.")
+
+    async def delete_task(self, calendar_url: str, uid: str) -> None:
+        tasks = await self.list_tasks(calendar_url)
+        match = next((task for task in tasks if str(task.get("uid", "")) == uid), None)
+        if match is None:
+            raise NextcloudError(f"Nextcloud task not found: {uid}")
         await self.delete_href(str(match["url"]))
