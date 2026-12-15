@@ -88,7 +88,23 @@ class NextcloudService:
             username=user,
             expires_at=self.clock() + timedelta(minutes=10),
         )
-        return str(tr.t("nextcloud.setup.password_prompt"))
+        log.info("Nextcloud setup started for %s at %s as %s", scope, base, user)
+        return str(
+            tr.t(
+                "nextcloud.setup.password_prompt",
+                username=user,
+                url=base,
+            )
+        )
+
+    def has_pending(self, scope: str) -> bool:
+        pending = self._pending.get(scope)
+        if pending is None:
+            return False
+        if pending.expires_at <= self.clock():
+            self._pending.pop(scope, None)
+            return False
+        return True
 
     async def handle_secret(self, scope: str, text: str) -> str | None:
         tr = get_translator()
@@ -116,15 +132,40 @@ class NextcloudService:
             )
         except NextcloudError as exc:
             log.warning(
-                "Nextcloud setup failed for %s at %s: %s",
+                "Nextcloud setup failed for %s at %s as %s: %s",
                 scope,
                 pending.base_url,
+                pending.username,
                 exc,
             )
-            return str(tr.t("nextcloud.setup.failed", error=exc))
+            if exc.status_code == 404:
+                self._pending.pop(scope, None)
+                return str(
+                    tr.t(
+                        "nextcloud.setup.not_found",
+                        username=pending.username,
+                        url=pending.base_url,
+                        error=exc,
+                    )
+                )
+            return str(
+                tr.t(
+                    "nextcloud.setup.failed",
+                    username=pending.username,
+                    url=pending.base_url,
+                    error=exc,
+                )
+            )
         except Exception as exc:  # noqa: BLE001 - setup must not crash the handler
-            log.warning("Nextcloud setup failed for %s: %s", scope, exc)
-            return str(tr.t("nextcloud.setup.failed", error="could not save connection"))
+            log.warning("Nextcloud setup failed for %s as %s: %s", scope, pending.username, exc)
+            return str(
+                tr.t(
+                    "nextcloud.setup.failed",
+                    username=pending.username,
+                    url=pending.base_url,
+                    error="could not save connection",
+                )
+            )
         self._pending.pop(scope, None)
         return str(
             tr.t(

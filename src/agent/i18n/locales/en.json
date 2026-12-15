@@ -221,11 +221,11 @@
   "nextcloud.setup.usage": "Nextcloud setup requires base_url and username.",
   "nextcloud.removed": "Nextcloud connection removed.",
   "nextcloud.not_configured": "Nextcloud is not configured for this scope.",
-  "nextcloud.setup.password_prompt": "Send the Nextcloud app password in your next message (or /cancel).",
+  "nextcloud.setup.password_prompt": "Connecting Nextcloud {url} as user {username}. Send the Nextcloud app password in your next message, or /cancel to change the URL/login.",
   "nextcloud.setup.cancel": "Nextcloud setup cancelled.",
   "nextcloud.setup.expired": "Nextcloud setup expired. Start configuration again.",
   "nextcloud.setup.password_repeat": "Nextcloud password is empty; send it again or /cancel.",
-  "nextcloud.setup.failed": "Nextcloud setup failed: {error}. Send the password again or /cancel.",
+  "nextcloud.setup.failed": "Nextcloud setup failed for {username} at {url}: {error}. Send the password again or /cancel.",
   "nextcloud.setup.connected": "Nextcloud connected for {username} at {url}.",
   "nextcloud.updated": "Nextcloud parameters updated for {username} at {url}.",
   "nextcloud.addressbook_required": "addressbook is required.",
@@ -251,5 +251,6 @@
   "nextcloud.task_completed": "Task completed: {uid}",
   "nextcloud.due_required": "due is required.",
   "nextcloud.time_fallback_note": "Due time was not specified; 09:00 local time is used as a fallback. Set an explicit time if needed.",
-  "nextcloud.task_reminder": "Task reminder: {summary} — due {due}"
+  "nextcloud.task_reminder": "Task reminder: {summary} — due {due}",
+  "nextcloud.setup.not_found": "Nextcloud user or DAV endpoint not found for {username} at {url}: {error}. Check the login and base URL, then configure Nextcloud again."
 }

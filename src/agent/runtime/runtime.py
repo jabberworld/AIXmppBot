@@ -221,6 +221,24 @@ class AgentRuntime:
             data=data,
         )
 
+    def has_pending_secret(self, jid: str, *, room_jid: str | None = None) -> bool:
+        """Whether a service is waiting for a secret in this DM/room scope."""
+        for service in (self.ttrss_service, self.nextcloud_service):
+            if service is None:
+                continue
+            checker = getattr(service, "has_pending", None)
+            if not callable(checker):
+                continue
+            if room_jid:
+                scope_getter = getattr(service, "room_scope", None)
+                scope = scope_getter(room_jid) if callable(scope_getter) else ""
+            else:
+                scope_getter = getattr(service, "user_scope", None)
+                scope = scope_getter(jid) if callable(scope_getter) else ""
+            if scope and checker(scope):
+                return True
+        return False
+
     # -- DM handling -----------------------------------------------------
 
     async def handle_dm(

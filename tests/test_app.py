@@ -443,6 +443,58 @@ async def test_unknown_slash_does_not_send_chat_state(tmp_path, monkeypatch) -> 
     assert fake.chat_states == []
 
 
+async def test_pending_secret_allows_cancel_slash_in_dm(tmp_path, monkeypatch) -> None:
+    app = _app(tmp_path)
+    fake = FakeTransport()
+    app.transport = fake
+    calls: list[tuple[str, str]] = []
+
+    async def fake_handle_dm(jid, text, *, message_id=None, attachment_urls=None):
+        calls.append((jid, text))
+        return "Nextcloud setup cancelled."
+
+    monkeypatch.setattr(app.runtime, "handle_dm", fake_handle_dm)
+    monkeypatch.setattr(
+        app.runtime,
+        "has_pending_secret",
+        lambda jid, *, room_jid=None: True,
+    )
+    await app._handle_dm(MessageEvent(sender_jid="alice@example.com", text="/cancel"))
+    assert calls == [("alice@example.com", "/cancel")]
+    assert fake.sent[-1] == ("dm", "alice@example.com", "Nextcloud setup cancelled.")
+
+
+async def test_pending_secret_allows_cancel_slash_in_muc_pm(tmp_path, monkeypatch) -> None:
+    app = _app(tmp_path)
+    fake = FakeTransport()
+    app.transport = fake
+    room = RoomConfig(jid="room@conference.example.com", nick="Agent")
+    fake.register_room(room)
+    calls: list[str] = []
+
+    async def fake_handle_pm(room_arg, jid, text, **kwargs):
+        calls.append(text)
+        return "Nextcloud setup cancelled."
+
+    monkeypatch.setattr(app.runtime, "handle_muc_pm", fake_handle_pm)
+    monkeypatch.setattr(
+        app.runtime,
+        "has_pending_secret",
+        lambda jid, *, room_jid=None: True,
+    )
+    event = MUCPrivateMessageEvent(
+        room_jid=room.jid,
+        sender_jid=f"{room.jid}/Alice",
+        nick="Alice",
+        text="/cancel",
+        real_jid="alice@example.com",
+        affiliation="member",
+    )
+    await app._handle_muc_pm(room, event)
+    assert calls == ["/cancel"]
+    assert fake.pm[-1] == (room.jid, "Alice", "Nextcloud setup cancelled.")
+
+
 async def test_unauthorized_dm_never_reaches_runtime(tmp_path) -> None:
     app = _app(tmp_path)
     fake = FakeTransport()

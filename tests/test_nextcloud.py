@@ -194,6 +194,8 @@ async def test_nextcloud_setup_status_and_redaction(tmp_path: Path) -> None:
     scope = "user:alice@example.com"
     prompt = service.begin_setup(scope, base_url="https://cloud.example/", username="alice")
     assert "password" in prompt.lower()
+    assert "alice" in prompt
+    assert "cloud.example" in prompt
     reply = await service.handle_secret(scope, "app-password")
     assert reply is not None and "connected" in reply.lower()
     account = accounts.get(scope)
@@ -221,6 +223,26 @@ async def test_nextcloud_failed_setup_keeps_pending_and_hides_password(tmp_path:
     retried = await service.handle_secret(scope, "good-password")
     assert retried is not None and "connected" in retried.lower()
     assert accounts.get(scope) is not None
+
+
+async def test_nextcloud_not_found_clears_pending_and_names_username(tmp_path: Path) -> None:
+    fetcher = FakeDavFetcher()
+    fetcher.fail_status = 404
+    service, accounts, _, _ = _service(tmp_path, fetcher)
+    scope = "user:rain@jabberworld.info"
+    prompt = service.begin_setup(
+        scope, base_url="https://nc.example", username="rain@jabberworld.info"
+    )
+    assert "rain@jabberworld.info" in prompt
+    assert "nc.example" in prompt
+    failed = await service.handle_secret(scope, "wrong-or-right-password")
+    assert failed is not None
+    assert "rain@jabberworld.info" in failed
+    assert "nc.example" in failed
+    assert "not found" in failed.lower()
+    assert accounts.get(scope) is None
+    # 404 clears pending, so the next message is no longer consumed as a password.
+    assert await service.handle_secret(scope, "another-message") is None
 
 
 async def test_nextcloud_contact_crud_addressbook_switch_and_birthdays(tmp_path: Path) -> None:

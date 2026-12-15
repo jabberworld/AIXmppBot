@@ -905,7 +905,7 @@ class AgentApplication:
             log.info("Dropping unauthorized DM from %s", jid)
             return
 
-        if is_unknown_slash_command(event.text):
+        if is_unknown_slash_command(event.text) and not self.runtime.has_pending_secret(jid):
             log.debug("Ignoring unknown slash message from %s", jid)
             return
         is_command = parse_command(event.text) is not None
@@ -971,7 +971,9 @@ class AgentApplication:
             await self._send_muc(room.jid, reply)
 
     async def _handle_muc_pm(self, room: RoomConfig, event: MUCPrivateMessageEvent) -> None:
-        if is_unknown_slash_command(event.text):
+        if is_unknown_slash_command(event.text) and not self.runtime.has_pending_secret(
+            "", room_jid=room.jid
+        ):
             log.debug("Ignoring unknown slash PM from %s in %s", event.sender_jid, room.jid)
             return
         self.room_presence.update(

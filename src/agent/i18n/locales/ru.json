@@ -221,11 +221,11 @@
   "nextcloud.setup.usage": "Для настройки Nextcloud нужны base_url и username.",
   "nextcloud.removed": "Подключение Nextcloud удалено.",
   "nextcloud.not_configured": "Nextcloud для этого scope не настроен.",
-  "nextcloud.setup.password_prompt": "Отправьте app-пароль Nextcloud следующим сообщением (или /cancel).",
+  "nextcloud.setup.password_prompt": "Подключаю Nextcloud {url} как пользователь {username}. Отправьте app-пароль следующим сообщением или /cancel, чтобы изменить URL/логин.",
   "nextcloud.setup.cancel": "Настройка Nextcloud отменена.",
   "nextcloud.setup.expired": "Сессия настройки Nextcloud истекла. Начните настройку заново.",
   "nextcloud.setup.password_repeat": "Пароль Nextcloud пуст; отправьте его снова или /cancel.",
-  "nextcloud.setup.failed": "Ошибка настройки Nextcloud: {error}. Отправьте пароль ещё раз или /cancel.",
+  "nextcloud.setup.failed": "Ошибка настройки Nextcloud для {username} на {url}: {error}. Отправьте пароль ещё раз или /cancel.",
   "nextcloud.setup.connected": "Nextcloud подключён: {username}, {url}.",
   "nextcloud.updated": "Параметры Nextcloud обновлены: {username}, {url}.",
   "nextcloud.addressbook_required": "Нужен addressbook.",
@@ -251,5 +251,6 @@
   "nextcloud.task_completed": "Задача выполнена: {uid}",
   "nextcloud.due_required": "Нужен due.",
   "nextcloud.time_fallback_note": "Время срока не указано; используется 09:00 локального времени как fallback. При необходимости укажи точное время.",
-  "nextcloud.task_reminder": "Напоминание о задаче: {summary} — срок {due}"
+  "nextcloud.task_reminder": "Напоминание о задаче: {summary} — срок {due}",
+  "nextcloud.setup.not_found": "Пользователь Nextcloud или DAV-путь не найдены для {username} на {url}: {error}. Проверьте логин и базовый URL и настройте Nextcloud заново."
 }

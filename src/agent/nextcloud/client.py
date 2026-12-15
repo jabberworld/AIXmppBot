@@ -737,7 +737,10 @@ class NextcloudClient:
         except Exception as exc:  # noqa: BLE001 - transport failures
             raise NextcloudError(f"Nextcloud request failed: {exc}") from exc
         if result.status_code >= 400:
-            raise NextcloudError(f"Nextcloud returned HTTP {result.status_code}.")
+            raise NextcloudError(
+                f"Nextcloud returned HTTP {result.status_code}.",
+                status_code=result.status_code,
+            )
         return result
 
     async def _propfind(self, url: str) -> ET.Element:

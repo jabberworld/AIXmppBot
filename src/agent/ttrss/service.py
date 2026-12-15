@@ -77,6 +77,15 @@ class TtrssService:
         )
         return str(tr.t("ttrss.setup.password_prompt"))
 
+    def has_pending(self, scope: str) -> bool:
+        pending = self._pending.get(scope)
+        if pending is None:
+            return False
+        if pending.expires_at <= self.clock():
+            self._pending.pop(scope, None)
+            return False
+        return True
+
     async def handle_secret(self, scope: str, text: str) -> str | None:
         tr = get_translator()
         pending = self._pending.get(scope)
