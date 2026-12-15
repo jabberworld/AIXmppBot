@@ -705,7 +705,7 @@ class NextcloudClient:
         return self._dav_url(f"addressbooks/users/{quote(self.username, safe='')}/")
 
     def _calendar_home(self) -> str:
-        return self._dav_url(f"calendars/users/{quote(self.username, safe='')}/")
+        return self._dav_url(f"calendars/{quote(self.username, safe='')}/")
 
     def _resolve_href(self, href: str) -> str:
         if href.startswith(("http://", "https://")):

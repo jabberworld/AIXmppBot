@@ -21,7 +21,7 @@ from agent.skills.nextcloud import NextcloudSkill
 
 BASE = "https://cloud.example"
 BOOK_HREF = "/remote.php/dav/addressbooks/users/alice/contacts/"
-CAL_HREF = "/remote.php/dav/calendars/users/alice/personal/"
+CAL_HREF = "/remote.php/dav/calendars/alice/personal/"
 
 
 class FakeDavFetcher:
@@ -38,13 +38,13 @@ class FakeDavFetcher:
             (
                 "personal",
                 "Personal",
-                "/remote.php/dav/calendars/users/alice/personal/",
+                "/remote.php/dav/calendars/alice/personal/",
                 ["VEVENT"],
             ),
             (
                 "tasks",
                 "Tasks",
-                "/remote.php/dav/calendars/users/alice/tasks/",
+                "/remote.php/dav/calendars/alice/tasks/",
                 ["VTODO"],
             ),
         ]
@@ -62,11 +62,11 @@ class FakeDavFetcher:
             return self._result(url, self.fail_status, b"")
         if method == "PROPFIND" and url.endswith("/addressbooks/users/alice/"):
             return self._result(url, 207, self._books_xml())
-        if method == "PROPFIND" and url.endswith("/calendars/users/alice/"):
+        if method == "PROPFIND" and url.endswith("/calendars/alice/"):
             return self._result(url, 207, self._calendars_xml())
         if method == "REPORT" and "/addressbooks/users/alice/" in url:
             return self._result(url, 207, self._contacts_xml())
-        if method == "REPORT" and "/calendars/users/alice/" in url:
+        if method == "REPORT" and "/calendars/alice/" in url:
             if b"VTODO" in (content or b""):
                 return self._result(url, 207, self._tasks_xml())
             return self._result(url, 207, self._events_xml(content or b""))
@@ -207,6 +207,16 @@ async def test_nextcloud_setup_status_and_redaction(tmp_path: Path) -> None:
     status = await service.status(scope)
     assert status["connected"] is True
     assert "app-password" not in json.dumps(status)
+
+
+async def test_nextcloud_calendar_discovery_uses_user_path_without_users(tmp_path: Path) -> None:
+    fetcher = FakeDavFetcher()
+    service, _, _, _ = _service(tmp_path, fetcher)
+    await _connect(service)
+    propfinds = [url for method, url, _, _ in fetcher.requests if method == "PROPFIND"]
+    assert "https://cloud.example/remote.php/dav/calendars/alice/" in propfinds
+    assert not any("/calendars/users/" in url for url in propfinds)
+    assert "https://cloud.example/remote.php/dav/addressbooks/users/alice/" in propfinds
 
 
 async def test_nextcloud_failed_setup_keeps_pending_and_hides_password(tmp_path: Path) -> None:
