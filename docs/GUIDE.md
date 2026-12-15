@@ -156,6 +156,8 @@ runtime/       авторизация → сессии → команды → ag
 | Tiers / vision | ✅ | `[llm.tiers]` |
 | web_search, url_fetch | ✅ | `[skills.web_search]` |
 | GitHub read-only | ✅ | `[skills.github]` |
+| TTRSS | ✅ | `[skills.ttrss]` |
+| Nextcloud CardDAV/CalDAV (`VEVENT`) | ✅ | `[skills.nextcloud]` |
 | Declarative REST (GET) | ✅ | `[skills.rest.<id>]` |
 | Capabilities + confirmations | ✅ | `[skills.capabilities.*]`, `[security.confirmations]` |
 | Prompt-injection hardening | ✅ | — |
@@ -411,6 +413,8 @@ recall_limit = 200
 | `data/state/room_permissions.json` | runtime-overrides прав комнат |
 | `data/state/ttrss_accounts.json` | TTRSS-подключения (0600, секреты) |
 | `data/state/ttrss_watches.json` | TTRSS watches/состояние polling |
+| `data/state/nextcloud_accounts.json` | Nextcloud-подключения (0600, секреты) |
+| `data/state/nextcloud_reminder_state.json` | Nextcloud reminder dedupe/state и target доставки |
 | `data/state/missed_reminders.json` | очередь missed-уведомлений |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/ignored.json` | ignore-list |
@@ -911,6 +915,45 @@ min_poll_interval = 300
   `deliver="pm"` — в PM создателя через `room/nick`.
 - State: `data/state/ttrss_accounts.json`, `data/state/ttrss_watches.json`.
 
+### Nextcloud
+
+Статус: ✅ (CardDAV-контакты, `VEVENT`-календарь, напоминания с `VALARM`).
+
+```toml
+[skills.nextcloud]
+enabled = true
+allow_private = false   # true для LAN/self-hosted
+timeout = 20.0
+poll_interval = 60
+lookahead_days = 7
+```
+
+- Подключение настраивается через tool `nextcloud` в DM (личный scope) или в PM
+  конференции (scope комнаты). В PM писать/удалять/менять можно только
+  owner/admin (`manage_nextcloud`); читать контакты, календарь, ДР и события
+  может любой авторизованный участник. В публичной комнате tool недоступен.
+- Пароль — app password, вводится следующим сообщением, перехватывается до
+  LLM/сессии, хранится в `data/state/nextcloud_accounts.json` (`0600`) и
+  регистрируется в `Redactor`.
+- При подключении выбираются первая адресная книга и первый календарь с
+  `VEVENT`; `list_addressbooks`/`set_addressbook` и
+  `list_calendars`/`set_calendar` позволяют переключать их.
+- Контакты: `list_contacts`/`get_contact`/`add_contact`/`update_contact`/
+  `delete_contact`; `BDAY` поддерживает `YYYY-MM-DD` и `--MM-DD`.
+  `birthdays` показывает ближайшие ДР, `remind_birthday` создаёт ежегодную
+  задачу через `ScheduleService` в текущем канале (по умолчанию 09:00;
+  29 февраля — 28 февраля).
+- Календарь: `list_events`/`add_event`/`delete_event` для `VEVENT`.
+  `add_event` без `remind_before_minutes` не создаёт `VALARM`; при указании
+  добавляет `VALARM TRIGGER:-PT<N>M`.
+- Polling worker уведомляет только о событиях с явным `VALARM` (включая
+  созданные ботом), дедуплицирует по календарю/UID/времени срабатывания и
+  доставляет в сохранённый канал (room/pm/dm) или default scope. События из
+  UI с настроенным напоминанием тоже поддерживаются. RRULE и VTODO пока не
+  поддерживаются; календарные события-ДР не дублируют contact `BDAY`.
+- State: `data/state/nextcloud_accounts.json` (0600),
+  `data/state/nextcloud_reminder_state.json`.
+
 ### Личные сообщения в конференции (MUC PM)
 
 Статус: ✅.
@@ -1309,10 +1352,10 @@ description.
 
 `[rooms.permissions]`: `reset_session`, `clear_memory`, `manage_persona`,
 `change_mode`, `change_access`, `manage_triggers`, `manage_public_tasks`,
-`manage_ttrss`, `change_permissions`,
+`manage_ttrss`, `manage_nextcloud`, `change_permissions`,
 `ignore_nicks`, `set_subject`, `invite`, `schedule_tasks`.
 Значения — роли `owner`, `admin`, `member`; по умолчанию только `owner`
-(кроме `schedule_tasks`, `manage_triggers`, `manage_public_tasks` и `manage_ttrss` — owner + admin);
+(кроме `schedule_tasks`, `manage_triggers`, `manage_public_tasks`, `manage_ttrss` и `manage_nextcloud` — owner + admin);
 ботадмины всегда.
 Runtime-изменения прав хранятся в `data/state/room_permissions.json`; сам
 `change_permissions` через `/permission` не меняется.
@@ -1380,6 +1423,8 @@ Runtime-изменения прав хранятся в `data/state/room_permiss
 | `data/state/room_permissions.json` | runtime-overrides прав комнат |
 | `data/state/ttrss_accounts.json` | TTRSS-подключения (0600, секреты) |
 | `data/state/ttrss_watches.json` | TTRSS watches/состояние polling |
+| `data/state/nextcloud_accounts.json` | Nextcloud-подключения (0600, секреты) |
+| `data/state/nextcloud_reminder_state.json` | Nextcloud reminder dedupe/state и target доставки |
 | `data/state/missed_reminders.json` | очередь missed-уведомлений |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/agent.db` | sessions, memory, usage, scheduler, dynamic tasks и deferred при `backend="sqlite"` |
@@ -1459,6 +1504,8 @@ State-файлы:
 | `data/state/room_permissions.json` | runtime-overrides прав комнат |
 | `data/state/ttrss_accounts.json` | TTRSS-подключения (0600, секреты) |
 | `data/state/ttrss_watches.json` | TTRSS watches/состояние polling |
+| `data/state/nextcloud_accounts.json` | Nextcloud-подключения (0600, секреты) |
+| `data/state/nextcloud_reminder_state.json` | Nextcloud reminder dedupe/state и target доставки |
 | `data/state/missed_reminders.json` | очередь missed-уведомлений |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/agent.db` | sessions, memory, usage, scheduler, dynamic tasks и deferred при `backend="sqlite"` |

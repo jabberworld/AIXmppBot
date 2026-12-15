@@ -195,6 +195,15 @@ errors, so regressions should be treated as failures.
   and registered in `Redactor`. `allow_private` is an explicit admin flag for
   self-hosted instances; all API POSTs go through `SafeFetcher.post_json`.
   Watches poll TTRSS and deliver to the same room/PM/DM channel.
+- Nextcloud (`agent/nextcloud/`, `skills/nextcloud.py`) stores per-user (DM) and
+  per-room (PM) accounts in `data/state/nextcloud_accounts.json` (0600); the app
+  password follows the same pending-secret interception and `Redactor`
+  registration as TTRSS. CardDAV covers contacts and contact `BDAY` reminders
+  (scheduled via `ScheduleService`); CalDAV covers `VEVENT` CRUD only. The
+  reminder poller notifies only events with an explicit `VALARM` (or
+  `remind_before_minutes` on bot-created events), deduplicates in
+  `data/state/nextcloud_reminder_state.json` and ignores RRULE/VTODO until a
+  later phase. `MANAGE_NEXTCLOUD` defaults to owner+admin.
 - Runtime room permission overrides live in `data/state/room_permissions.json`.
   `manage_triggers` and `manage_public_tasks` default owner+admin;
   `change_permissions` is owner-only and cannot be changed via runtime commands.

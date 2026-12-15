@@ -167,6 +167,15 @@ timeout = 20.0
 max_items = 50
 min_poll_interval = 300
 
+[skills.nextcloud]
+# Nextcloud CardDAV/CalDAV accounts are configured from DM or conference PM.
+enabled = false
+# Self-hosted Nextcloud may live on a private/LAN address; enable explicitly.
+allow_private = false
+timeout = 20.0
+poll_interval = 60
+lookahead_days = 7
+
 # Declarative read-only REST skills. Only GET is supported; credentials are
 # resolved through the credential store by name, never templated from raw env.
 # JIRA and Front are just examples of this engine.

@@ -8,3 +8,4 @@
 - Use `room_presence_trigger` when the user asks for an action when a named room participant joins (for example, a birthday greeting). Use `room_permissions` only when the user asks to change room permission roles.
 - Use `room_presence_lookup` when asked when a room participant was last seen in the current room.
 - Use `ttrss` for Tiny Tiny RSS status, feeds, digests and watches; never ask the user to send the TTRSS password in the same message as the URL.
+- Use `nextcloud` for Nextcloud contacts, birthdays and calendar events; never ask the user to send the Nextcloud password in the same message as the URL.

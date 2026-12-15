@@ -94,6 +94,8 @@ class SkillContext:
     room_presence_lookup: Any | None = None
     #: TTRSS account/watch service for ``ttrss``.
     ttrss: Any | None = None
+    #: Nextcloud CardDAV/CalDAV service for ``nextcloud``.
+    nextcloud: Any | None = None
     #: Private MUC conversation identity/nick for PM handling.
     pm_identity: str = ""
     pm_nick: str = ""

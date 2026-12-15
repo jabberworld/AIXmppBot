@@ -34,6 +34,7 @@ class RoomAction(StrEnum):
     MANAGE_TRIGGERS = "manage_triggers"
     MANAGE_PUBLIC_TASKS = "manage_public_tasks"
     MANAGE_TTRSS = "manage_ttrss"
+    MANAGE_NEXTCLOUD = "manage_nextcloud"
     CHANGE_PERMISSIONS = "change_permissions"
 
 
@@ -48,6 +49,7 @@ _DEFAULT_ROOM_ROLES[RoomAction.SCHEDULE_TASKS] = frozenset({"owner", "admin"})
 _DEFAULT_ROOM_ROLES[RoomAction.MANAGE_TRIGGERS] = frozenset({"owner", "admin"})
 _DEFAULT_ROOM_ROLES[RoomAction.MANAGE_PUBLIC_TASKS] = frozenset({"owner", "admin"})
 _DEFAULT_ROOM_ROLES[RoomAction.MANAGE_TTRSS] = frozenset({"owner", "admin"})
+_DEFAULT_ROOM_ROLES[RoomAction.MANAGE_NEXTCLOUD] = frozenset({"owner", "admin"})
 
 
 @dataclass(frozen=True)

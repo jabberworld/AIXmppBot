@@ -1,0 +1,1 @@
+"""Nextcloud CardDAV/CalDAV integration."""

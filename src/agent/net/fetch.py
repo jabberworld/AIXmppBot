@@ -98,6 +98,28 @@ class SafeFetcher:
                 ) from exc
         raise SecurityError(f"Too many redirects while fetching {url}")
 
+    async def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: dict[str, str] | None = None,
+        content: bytes | None = None,
+    ) -> FetchResult:
+        """Perform a WebDAV/API request with SSRF checks and no redirects."""
+        validated = validate_public_url(url, allow_private=self.allow_private)
+        if "@" in url.split("://", 1)[-1].split("?", 1)[0]:
+            raise SecurityError("URLs with embedded credentials are not allowed")
+        try:
+            async with self._client.stream(
+                method.upper(), validated.url, headers=headers, content=content
+            ) as response:
+                if response.is_redirect:
+                    raise SecurityError("Redirects are not allowed for API requests")
+                return await self._read(response, validated.url)
+        except httpx.HTTPError as exc:
+            raise SecurityError(self._safe_message(f"Failed to request {url}: {exc}")) from exc
+
     async def post_json(
         self,
         url: str,

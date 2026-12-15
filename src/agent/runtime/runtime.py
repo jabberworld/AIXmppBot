@@ -112,6 +112,7 @@ class AgentRuntime:
         self.room_presence_lookup_service: object | None = None
         self.room_presence_store: object | None = None
         self.ttrss_service: Any | None = None
+        self.nextcloud_service: Any | None = None
         self.authorizer = Authorizer(config.security, ignore_store=ignore_store)
         self.commands = CommandHandler(config, translator=self.translator)
 
@@ -214,6 +215,7 @@ class AgentRuntime:
             room_permissions=getattr(self, "room_permissions_service", None),
             room_presence_lookup=getattr(self, "room_presence_lookup_service", None),
             ttrss=getattr(self, "ttrss_service", None),
+            nextcloud=getattr(self, "nextcloud_service", None),
             agent_depth=agent_depth,
             allowed_skills=allowed_skills,
             data=data,
@@ -237,6 +239,12 @@ class AgentRuntime:
         if self.ttrss_service is not None:
             secret_reply = await self.ttrss_service.handle_secret(
                 self.ttrss_service.user_scope(jid), text
+            )
+            if secret_reply is not None:
+                return str(secret_reply)
+        if self.nextcloud_service is not None:
+            secret_reply = await self.nextcloud_service.handle_secret(
+                self.nextcloud_service.user_scope(jid), text
             )
             if secret_reply is not None:
                 return str(secret_reply)
@@ -426,6 +434,12 @@ class AgentRuntime:
         if self.ttrss_service is not None:
             secret_reply = await self.ttrss_service.handle_secret(
                 self.ttrss_service.room_scope(room.jid), text
+            )
+            if secret_reply is not None:
+                return str(secret_reply)
+        if self.nextcloud_service is not None:
+            secret_reply = await self.nextcloud_service.handle_secret(
+                self.nextcloud_service.room_scope(room.jid), text
             )
             if secret_reply is not None:
                 return str(secret_reply)

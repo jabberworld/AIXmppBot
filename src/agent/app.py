@@ -28,6 +28,8 @@ from agent.memory.store import DataLayout, MemoryStore
 from agent.memory.summarize import Compactor
 from agent.net.attachments import AttachmentHandler
 from agent.net.fetch import SafeFetcher
+from agent.nextcloud.service import NextcloudService
+from agent.nextcloud.store import NextcloudAccountStore, NextcloudStateStore
 from agent.personas.manager import PersonaManager
 from agent.quotas.cost import CostCalculator
 from agent.quotas.manager import QuotaManager
@@ -106,6 +108,8 @@ class AgentApplication:
         self.storage = build_storage(config, layout)
         self.ttrss: TtrssService | None = None
         self.ttrss_fetcher: SafeFetcher | None = None
+        self.nextcloud: NextcloudService | None = None
+        self.nextcloud_fetcher: SafeFetcher | None = None
         store = self.storage.sessions
         router = LLMRouter(config.llm)
         policy = CapabilityPolicy.from_config(config.skills.capabilities)
@@ -257,6 +261,42 @@ class AgentApplication:
             )
             if "ttrss" in self.skill_state.disabled:
                 self.skills.set_enabled("ttrss", False)
+        nextcloud_config = self.config.skills.nextcloud
+        if nextcloud_config.get("enabled"):
+            self.nextcloud_fetcher = SafeFetcher(
+                max_bytes=_max_fetch_bytes(config),
+                timeout=float(nextcloud_config.get("timeout", 20.0) or 20.0),
+                allow_private=bool(nextcloud_config.get("allow_private", False)),
+            )
+            nc_accounts = NextcloudAccountStore(
+                layout.state_dir / "nextcloud_accounts.json", redactor=self.redactor
+            ).load()
+            nc_state = NextcloudStateStore(
+                layout.state_dir / "nextcloud_reminder_state.json"
+            ).load()
+            self.nextcloud = NextcloudService(
+                nc_accounts,
+                nc_state,
+                self.nextcloud_fetcher,
+                self.redactor,
+                nextcloud_config,
+                deliver=self._deliver_nextcloud_reminder,
+                timezone=self.timezone,
+            )
+            self.runtime.nextcloud_service = self.nextcloud
+            from agent.skills.nextcloud import NextcloudSkill
+
+            self._register_with_defaults(
+                self.skills,
+                NextcloudSkill(self.nextcloud),
+                [
+                    CapabilityGrant.parse("network"),
+                    CapabilityGrant.parse("state"),
+                    CapabilityGrant.parse("schedule"),
+                ],
+            )
+            if "nextcloud" in self.skill_state.disabled:
+                self.skills.set_enabled("nextcloud", False)
         from agent.skills.schedule import ScheduleTaskSkill
 
         self.skills.register(
@@ -490,6 +530,8 @@ class AgentApplication:
         await self.scheduler.start()
         if self.ttrss is not None:
             await self.ttrss.start()
+        if self.nextcloud is not None:
+            await self.nextcloud.start()
         await self.deferred_worker.start()
         if self.config.webhooks.enabled:
             try:
@@ -515,6 +557,8 @@ class AgentApplication:
         await self.scheduler.stop()
         if self.ttrss is not None:
             await self.ttrss.stop()
+        if self.nextcloud is not None:
+            await self.nextcloud.stop()
         await self.deferred_worker.stop()
         try:
             await self.transport.disconnect()
@@ -525,6 +569,8 @@ class AgentApplication:
         await self.fetcher.aclose()
         if self.ttrss_fetcher is not None:
             await self.ttrss_fetcher.aclose()
+        if self.nextcloud_fetcher is not None:
+            await self.nextcloud_fetcher.aclose()
 
     async def _run_scheduled_task(self, task: TaskConfig) -> None:
         room = None
@@ -717,6 +763,26 @@ class AgentApplication:
                         nick = current
             return await self._deliver_proactive_pm(watch.room_jid, nick, body)
         return await self._deliver_proactive_dm(watch.target_jid, body)
+
+    async def _deliver_nextcloud_reminder(
+        self, target: dict[str, str], message: str, event: dict[str, Any]
+    ) -> bool:
+        body = self.redactor.redact(message)
+        deliver = target.get("deliver", "room")
+        if deliver == "room":
+            return await self._deliver_proactive_muc(target.get("room_jid", ""), body)
+        if deliver == "pm":
+            nick = target.get("target_nick", "")
+            identity = target.get("target_identity", "")
+            room_jid = target.get("room_jid", "")
+            if identity and room_jid:
+                room = self.transport.room_for(room_jid)
+                if room is not None:
+                    current = self.room_presence.nick_for_occupant_id(room.jid, identity)
+                    if current:
+                        nick = current
+            return await self._deliver_proactive_pm(room_jid, nick, body)
+        return await self._deliver_proactive_dm(target.get("target_jid", ""), body)
 
     # -- transport callbacks ---------------------------------------------
 

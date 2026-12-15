@@ -16,6 +16,7 @@ skills = [
     "room_permissions",
     "room_presence_lookup",
     "ttrss",
+    "nextcloud",
 ]
 
 max_tokens_per_message = 8192
