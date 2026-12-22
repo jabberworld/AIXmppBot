@@ -77,7 +77,7 @@
   "usage.output": "Output tokens: {count}",
   "usage.total": "Total: {count}",
   "raw.disabled": "/raw requires a developer JID and security.allow_raw_xml=true.",
-  "raw.unavailable": "/raw is available but raw stanza sending is not enabled in this phase.",
+  "raw.unavailable": "/raw is unavailable in this context.",
   "runtime.error": "Sorry, an error occurred: {error}",
   "runtime.cancelled": "Cancelled.",
   "runtime.done": "Done.",
@@ -253,5 +253,7 @@
   "nextcloud.time_fallback_note": "Due time was not specified; 09:00 local time is used as a fallback. Set an explicit time if needed.",
   "nextcloud.task_reminder": "Task reminder: {summary} — due {due}",
   "nextcloud.setup.not_found": "Nextcloud user or DAV endpoint not found for {username} at {url}: {error}. Check the login and base URL, then configure Nextcloud again.",
-  "persona.max_tokens_invalid": "max_tokens_per_message must be between {min} and {max}."
+  "persona.max_tokens_invalid": "max_tokens_per_message must be between {min} and {max}.",
+  "raw.empty": "No inbound stanza has been captured for this conversation yet.",
+  "raw.stanza": "Last inbound stanza:\n{raw}"
 }

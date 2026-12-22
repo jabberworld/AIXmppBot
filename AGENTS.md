@@ -215,6 +215,9 @@ errors, so regressions should be treated as failures.
   completed VTODOs, deduplicates in `data/state/nextcloud_reminder_state.json`
   and uses 09:00 local fallback for date-only due reminders.
   `MANAGE_NEXTCLOUD` defaults to owner+admin.
+- `/raw` is an admin-only (dev JID + `security.allow_raw_xml`) diagnostic
+  returning the last inbound raw stanza for the current DM/room/PM scope,
+  capped at 4000 chars, redacted, and never written to session/LLM context.
 - Runtime room permission overrides live in `data/state/room_permissions.json`.
   `manage_triggers` and `manage_public_tasks` default owner+admin;
   `change_permissions` is owner-only and cannot be changed via runtime commands.

@@ -8,6 +8,7 @@ Nothing here imports Slixmpp.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, tzinfo
 from typing import Any
@@ -113,6 +114,8 @@ class AgentRuntime:
         self.room_presence_store: object | None = None
         self.ttrss_service: Any | None = None
         self.nextcloud_service: Any | None = None
+        #: App-owned provider for the admin /raw diagnostic: (jid, room_jid, pm_nick).
+        self.raw_snapshot_provider: Callable[[str, str | None, str], str | None] | None = None
         self.authorizer = Authorizer(config.security, ignore_store=ignore_store)
         self.commands = CommandHandler(config, translator=self.translator)
 
@@ -991,6 +994,21 @@ class AgentRuntime:
                 actor=quota_actor or bare_jid(jid),
                 room=room.jid if room is not None else None,
             )
+        raw_snapshot: Callable[[], str | None] | None = None
+        if self.raw_snapshot_provider is not None:
+            provider = self.raw_snapshot_provider
+            room_jid = room.jid if room is not None else None
+
+            def _read_raw(
+                *,
+                _provider: Callable[[str, str | None, str], str | None] = provider,
+                _room: str | None = room_jid,
+                _nick: str = pm_nick,
+            ) -> str | None:
+                raw = _provider(jid, _room, _nick)
+                return self.redactor.redact(raw) if raw else None
+
+            raw_snapshot = _read_raw
         context = CommandContext(
             session=session,
             config=self.config,
@@ -1027,6 +1045,7 @@ class AgentRuntime:
             room_presence_lookup=getattr(self, "room_presence_lookup_service", None),
             pm_identity=pm_identity,
             pm_nick=pm_nick,
+            raw_snapshot=raw_snapshot,
         )
         result = self.commands.dispatch(text, context)
         if result is None or not result.handled:

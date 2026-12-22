@@ -79,6 +79,9 @@ class CommandContext:
     #: Private MUC conversation identity and current nick.
     pm_identity: str = ""
     pm_nick: str = ""
+    #: Optional provider returning the last redacted inbound raw stanza for
+    #: this conversation (admin-only ``/raw`` diagnostic).
+    raw_snapshot: Callable[[], str | None] | None = None
 
     def tr(self, key: str, /, **kwargs: object) -> str:
         translator = self.translator or get_translator()
@@ -946,4 +949,9 @@ class CommandHandler:
     def _cmd_raw(self, args: list[str], context: CommandContext) -> CommandResult:
         if not context.is_dev or not self.config.security.allow_raw_xml:
             return CommandResult(handled=True, reply=context.tr("raw.disabled"))
-        return CommandResult(handled=True, reply=context.tr("raw.unavailable"))
+        if context.raw_snapshot is None:
+            return CommandResult(handled=True, reply=context.tr("raw.unavailable"))
+        raw = context.raw_snapshot()
+        if not raw:
+            return CommandResult(handled=True, reply=context.tr("raw.empty"))
+        return CommandResult(handled=True, reply=context.tr("raw.stanza", raw=raw))

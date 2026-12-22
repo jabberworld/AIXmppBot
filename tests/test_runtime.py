@@ -91,6 +91,27 @@ async def test_persona_max_tokens_caps_runtime_call(tmp_path) -> None:
     assert client.max_tokens_calls[-1] == 1000
 
 
+async def test_raw_command_redacts_and_never_reaches_llm(tmp_path) -> None:
+    runtime, client, _, _ = _runtime(tmp_path)
+    runtime.config.security.allow_raw_xml = True
+    runtime.redactor.register("super-secret")
+    seen: list[tuple[str, str | None, str]] = []
+
+    def provider(jid: str, room_jid: str | None, pm_nick: str) -> str:
+        seen.append((jid, room_jid, pm_nick))
+        return f"<message><body>{jid} super-secret</body></message>"
+
+    runtime.raw_snapshot_provider = provider
+    reply = await runtime.handle_dm("admin@example.com", "/raw")
+    assert reply is not None
+    assert "admin@example.com" in reply
+    assert "super-secret" not in reply
+    assert "***" in reply
+    assert seen == [("admin@example.com", None, "")]
+    assert client.calls == []
+    assert runtime._session(runtime.dm_scope("admin@example.com"), budget=1000).events == []  # noqa: SLF001
+
+
 async def test_command_bypasses_llm(tmp_path) -> None:
     runtime, client, _, _ = _runtime(tmp_path)
     reply = await runtime.handle_dm("alice@example.com", "/ping")

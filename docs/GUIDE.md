@@ -334,6 +334,12 @@ download_timeout = 30.0
 Неизвестные slash-сообщения (например `/me` или опечатка `/hlep`) молча
 игнорируются: ответа нет, в LLM они не передаются и chat state не меняют.
 
+`/raw` доступна только dev-JID при `security.allow_raw_xml = true`. Она
+показывает последнюю входящую сырую XMPP-станзу текущего диалога (DM, общая
+комната или PM `room/nick`), обрезанную до 4000 символов и очищенную
+`Redactor`; сама команда `/raw` снимок не перезаписывает. В историю/LLM ответ
+не попадает.
+
 ## Personas
 
 Personas — это директории с `persona.toml` и Markdown-документами
@@ -1213,7 +1219,7 @@ timeout_seconds = 30
 | `allowed_domains` | `[]` | Allowlist доменов | ✅ |
 | `allow_wildcard` | `false` | Разрешить `"*"` в доменах | ✅ |
 | `dev_command_jids` | `[]` | Ботадмины (dev-команды) | ✅ |
-| `allow_raw_xml` | `false` | Гейт для `/raw` | 🚧 команда пока unavailable |
+| `allow_raw_xml` | `false` | Разрешить admin-only `/raw` диагностику | ✅ |
 | `subscription_policy` | `"approve_allowed"` | `approve_allowed` / `ignore` / `reject_all` | ✅ |
 | `request_presence_subscription` | `false` | Встречный subscribe после входящего approve | ✅ |
 | `require_tls` | `true` | Требовать TLS (STARTTLS) для C2S-сессии | ✅ (component не проверяется) |
@@ -1496,7 +1502,6 @@ Runtime-изменения прав хранятся в `data/state/room_permiss
 
 ### Объявлено, но не подключено
 
-- `security.allow_raw_xml` — гейт `/raw`, но команда пока unavailable;
 - `personas.allow_sharing`;
 
 ## Диагностика ошибок

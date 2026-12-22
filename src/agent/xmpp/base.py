@@ -9,17 +9,19 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 
 import slixmpp
 from slixmpp.types import PresenceArgs
-from slixmpp.xmlstream import ET, JID
+from slixmpp.xmlstream import ET, JID, tostring
 
 from agent.agents.protocol import AGENT_NAMESPACE
 from agent.config.models import AppConfig, RoomConfig
 from agent.errors import SecurityError, TimeoutError_, XMPPError
 from agent.pubsub import PEP_NAMESPACES
+from agent.security.authorization import bare_jid
 from agent.xmpp.events import (
     MessageEvent,
     MUCInviteEvent,
@@ -37,6 +39,8 @@ MessageType = Literal["chat", "error", "groupchat", "headline", "normal"]
 _MUC_USER_NS = "http://jabber.org/protocol/muc#user"
 _OOB_NS = "jabber:x:oob"
 _OCCUPANT_ID_NS = "urn:xmpp:occupant-id:0"
+_RAW_MAX_CHARS = 4000
+_RAW_MAX_SCOPES = 256
 
 log = logging.getLogger(__name__)
 
@@ -76,6 +80,7 @@ class BaseTransport:
         self._ever_connected = False
         self._reconnect_task: asyncio.Task[None] | None = None
         self._keepalive_task: asyncio.Task[None] | None = None
+        self._raw_stanzas: OrderedDict[tuple[str, ...], str] = OrderedDict()
 
         self.on_message: MessageCallback | None = None
         self.on_muc_message: MUCCallback | None = None
@@ -220,6 +225,49 @@ class BaseTransport:
 
     def is_connected(self) -> bool:
         return self._connected.is_set()
+
+    # -- inbound raw snapshot (admin /raw diagnostic) --------------------
+
+    def _remember_raw(self, key: tuple[str, ...], msg: Any) -> None:
+        try:
+            body = str(msg["body"] or "").strip()
+            if not body or body.split(None, 1)[0].lower() == "/raw":
+                return
+            xml = msg.xml
+            raw = tostring(xml) if xml is not None else ""
+        except Exception:  # noqa: BLE001 - diagnostics must never break routing
+            return
+        if not raw:
+            return
+        if len(raw) > _RAW_MAX_CHARS:
+            raw = raw[:_RAW_MAX_CHARS] + "\n… [truncated]"
+        self._raw_stanzas[key] = raw
+        self._raw_stanzas.move_to_end(key)
+        while len(self._raw_stanzas) > _RAW_MAX_SCOPES:
+            self._raw_stanzas.popitem(last=False)
+
+    def last_raw(
+        self,
+        *,
+        jid: str = "",
+        room_jid: str | None = None,
+        pm_nick: str = "",
+    ) -> str | None:
+        """Return the last captured inbound raw stanza for this conversation."""
+        if room_jid and pm_nick.strip():
+            key: tuple[str, ...] = (
+                "pm",
+                room_jid.strip().lower(),
+                pm_nick.strip().lower(),
+            )
+        elif room_jid:
+            key = ("room", room_jid.strip().lower())
+        else:
+            bare = bare_jid(jid).lower()
+            if not bare:
+                return None
+            key = ("dm", bare)
+        return self._raw_stanzas.get(key)
 
     # -- Slixmpp event handlers ------------------------------------------
 
@@ -479,6 +527,7 @@ class BaseTransport:
             nick = str(from_jid.resource)
             if nick == room.nick:
                 return
+            self._remember_raw(("pm", room_jid, nick.lower()), msg)
             real_jid = _presence_jid(msg) or ""
             supported = await self._supports_occupant_id(room_jid)
             pm_event = MUCPrivateMessageEvent(
@@ -496,6 +545,7 @@ class BaseTransport:
             if self.on_muc_private_message is not None:
                 await self.on_muc_private_message(room, pm_event)
             return
+        self._remember_raw(("dm", str(from_jid.bare).lower()), msg)
         dm_event = MessageEvent(
             sender_jid=str(from_jid.bare),
             text=body,
@@ -523,6 +573,7 @@ class BaseTransport:
         if nick and nick == room.nick:
             # Never process our own messages (avoids reply loops).
             return
+        self._remember_raw(("room", room_jid), msg)
         real_jid = _presence_jid(msg)
         sender_jid = real_jid or f"{room_jid}/{nick}"
         anonymous = real_jid is None

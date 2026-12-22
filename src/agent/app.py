@@ -190,6 +190,7 @@ class AgentApplication:
             memory_store=self.storage.memory,
             timezone=self.timezone,
         )
+        self.runtime.raw_snapshot_provider = self._raw_snapshot
         scheduler_state: SchedulerStateStore | Path
         if self.storage.database is not None:
             from agent.storage.state import SQLiteDeferredStore, SQLiteSchedulerStore
@@ -484,6 +485,10 @@ class AgentApplication:
 
     def runtime_memory(self) -> MemoryStore:
         return self.storage.memory
+
+    def _raw_snapshot(self, jid: str, room_jid: str | None, pm_nick: str) -> str | None:
+        raw = self.transport.last_raw(jid=jid, room_jid=room_jid, pm_nick=pm_nick)
+        return self.redactor.redact(raw) if raw else None
 
     def _wire_transport(self) -> None:
         self.transport.on_message = self._handle_dm

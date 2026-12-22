@@ -77,7 +77,7 @@
   "usage.output": "Выходных токенов: {count}",
   "usage.total": "Всего: {count}",
   "raw.disabled": "/raw требует JID разработчика и security.allow_raw_xml=true.",
-  "raw.unavailable": "/raw доступна, но отправка необработанных станз на этом этапе не включена.",
+  "raw.unavailable": "/raw недоступна в этом контексте.",
   "runtime.error": "Извините, произошла ошибка: {error}",
   "runtime.cancelled": "Отменено.",
   "runtime.done": "Готово.",
@@ -253,5 +253,7 @@
   "nextcloud.time_fallback_note": "Время срока не указано; используется 09:00 локального времени как fallback. При необходимости укажи точное время.",
   "nextcloud.task_reminder": "Напоминание о задаче: {summary} — срок {due}",
   "nextcloud.setup.not_found": "Пользователь Nextcloud или DAV-путь не найдены для {username} на {url}: {error}. Проверьте логин и базовый URL и настройте Nextcloud заново.",
-  "persona.max_tokens_invalid": "max_tokens_per_message должен быть от {min} до {max}."
+  "persona.max_tokens_invalid": "max_tokens_per_message должен быть от {min} до {max}.",
+  "raw.empty": "Для этого диалога ещё не сохранено ни одной входящей станзы.",
+  "raw.stanza": "Последняя входящая станза:\n{raw}"
 }

@@ -14,12 +14,13 @@ from agent.runtime.commands import (
 from agent.runtime.sessions import Session
 
 
-def _context(config, session, *, is_dev=False) -> CommandContext:
+def _context(config, session, *, is_dev=False, raw_snapshot=None) -> CommandContext:
     return CommandContext(
         session=session,
         config=config,
         jid="admin@example.com" if is_dev else "alice@example.com",
         is_dev=is_dev,
+        raw_snapshot=raw_snapshot,
     )
 
 
@@ -107,3 +108,25 @@ def test_non_command_returns_none(config, layout, session_store) -> None:
     handler = CommandHandler(config)
     session = _session(layout, session_store)
     assert handler.dispatch("just a message", _context(config, session)) is None
+
+
+def test_raw_returns_captured_stanza_for_dev_with_flag(config, layout, session_store) -> None:
+    config.security.allow_raw_xml = True
+    handler = CommandHandler(config)
+    session = _session(layout, session_store)
+    stanza = '<message from="alice@example.com"><body>hello</body></message>'
+    result = handler.dispatch(
+        "/raw",
+        _context(config, session, is_dev=True, raw_snapshot=lambda: stanza),
+    )
+    assert result is not None and result.handled
+    assert "Last inbound stanza" in result.reply
+    assert stanza in result.reply
+
+    empty = handler.dispatch(
+        "/raw", _context(config, session, is_dev=True, raw_snapshot=lambda: None)
+    )
+    assert empty is not None and "No inbound stanza" in empty.reply
+
+    missing = handler.dispatch("/raw", _context(config, session, is_dev=True))
+    assert missing is not None and "unavailable" in missing.reply.lower()

@@ -49,6 +49,8 @@ allow_wildcard = false
 # Bot administrators: allowed to run developer commands (/debug, /tier, ...).
 # Provide a comma-separated list via the ADMIN_JIDS environment variable.
 dev_command_jids = "${ADMIN_JIDS:-}"
+# Admin-only /raw diagnostic: show last inbound raw stanza for this chat
+# (redacted, capped, never sent to the LLM). Requires a dev_command_jids JID.
 allow_raw_xml = false
 
 # Roster subscription policy:

@@ -794,3 +794,50 @@ async def test_connect_surfaces_tls_rejection(monkeypatch) -> None:
         raise AssertionError("expected SecurityError")
     except SecurityError:
         pass
+
+
+async def test_transport_captures_last_raw_without_raw_command() -> None:
+    from slixmpp.stanza import Message
+
+    transport = C2STransport(make_config())
+    await transport._on_message(_chat_message("alice@example.com/res", "hello raw"))
+    raw = transport.last_raw(jid="alice@example.com")
+    assert raw is not None and "hello raw" in raw and "message" in raw
+    await transport._on_message(_chat_message("alice@example.com/res", "/raw"))
+    unchanged = transport.last_raw(jid="alice@example.com")
+    assert unchanged == raw
+
+    huge = Message()
+    huge["from"] = "alice@example.com/res"
+    huge["type"] = "chat"
+    huge["body"] = "x" * 10000
+    await transport._on_message(huge)
+    capped = transport.last_raw(jid="alice@example.com")
+    assert capped is not None and "[truncated]" in capped
+    assert len(capped) <= 4020
+
+
+async def test_transport_captures_raw_for_muc_and_pm() -> None:
+    from slixmpp.stanza import Message
+
+    config = make_config()
+    room = RoomConfig(jid="room@conference.example.com", nick="Agent")
+    config.rooms = [room]
+    transport = C2STransport(config)
+    group = Message()
+    group["from"] = f"{room.jid}/Alice"
+    group["type"] = "groupchat"
+    group["body"] = "public message"
+    group["mucnick"] = "Alice"
+    await transport._on_groupchat_message(group)
+    room_raw = transport.last_raw(room_jid=room.jid)
+    assert room_raw is not None and "public message" in room_raw
+
+    private = Message()
+    private["from"] = f"{room.jid}/Alice"
+    private["type"] = "chat"
+    private["body"] = "private message"
+    await transport._on_message(private)
+    assert "private message" in (transport.last_raw(room_jid=room.jid, pm_nick="Alice") or "")
+    # DM snapshot and room snapshot are separate scopes.
+    assert transport.last_raw(jid="alice@example.com") is None
