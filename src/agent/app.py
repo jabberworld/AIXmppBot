@@ -450,7 +450,14 @@ class AgentApplication:
         if self.config.llm.agents:
             from agent.skills.subagent import SpawnAgentSkill
 
-            registry.register(SpawnAgentSkill(list(self.config.llm.agents)))
+            registry.register(
+                SpawnAgentSkill(
+                    {
+                        name: definition.description
+                        for name, definition in self.config.llm.agents.items()
+                    }
+                )
+            )
 
         search_config = self.config.skills.web_search
         if search_config.get("enabled"):

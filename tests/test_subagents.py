@@ -186,3 +186,34 @@ async def test_subagent_persona_token_cap(tmp_path: Path) -> None:
     )
     assert result.ok
     assert client.max_tokens_calls[-1] == 512
+
+
+def test_spawn_agent_schema_lists_descriptions() -> None:
+    skill = SpawnAgentSkill(
+        {
+            "researcher": "Research assistant for deep lookups.",
+            "coder": "  Writes   and reviews code. ",
+        }
+    )
+    description = skill.schema["properties"]["agent"]["description"]
+    assert skill.agent_names == ["coder", "researcher"]
+    assert "researcher: Research assistant for deep lookups." in description
+    assert "coder: Writes and reviews code." in description
+
+
+def test_app_passes_subagent_descriptions_to_tool(tmp_path: Path) -> None:
+    from agent.app import AgentApplication
+
+    config = make_config()
+    config.llm = config.llm.model_copy(
+        update={
+            "agents": {
+                "researcher": SubAgentConfig(description="Research assistant for deep lookups.")
+            }
+        }
+    )
+    app = AgentApplication(config, data_dir=str(tmp_path))
+    registration = app.skills.get("spawn_agent")
+    assert registration is not None
+    description = registration.skill.schema["properties"]["agent"]["description"]
+    assert "researcher: Research assistant for deep lookups." in description

@@ -167,7 +167,9 @@ errors, so regressions should be treated as failures.
 - Sub-agents (`runtime/subagents.py`, `skills/subagent.py`) are configured under
   `[llm.agents.<id>]`, run with ephemeral history and max depth 1, and return a
   fenced result. `SkillContext.allowed_skills` is enforced by
-  `SkillRegistry.execute`, not only by the advertised tool list.
+  `SkillRegistry.execute`, not only by the advertised tool list. Sub-agent
+  `description` values are surfaced in the `spawn_agent` tool schema (sanitized
+  whitespace, capped length).
 - Agent discovery/protocol scaffolding lives in `agent/agents/protocol.py`: the
   namespace, capability/request dataclasses and a Protocol interface only. Never
   claim federation/remote execute until authorization and XMPP handlers exist.

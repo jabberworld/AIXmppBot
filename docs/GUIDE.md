@@ -634,7 +634,9 @@ heavy = "openai:gpt-4o"   # нужен OPENAI_API_KEY
   сборки истории (не лимит ответа модели).
 - `system_prompt` — дополнительный текст к базовому system prompt.
 - `[llm.agents.<id>]` — sub-agents: `model`, `persona`, `skills`,
-  `max_tokens`, `max_tool_rounds`, `description`.
+  `max_tokens`, `max_tool_rounds`, `description`. `description` выводится в
+  описании параметра `agent` инструмента `spawn_agent` (обрезка до 300
+  символов на агента).
 
 ### Диагностика
 
@@ -1241,8 +1243,8 @@ C2S-режиме и проверяет, что сессия действител
 `muc_history_token_budget`, `system_prompt`, `tiers.{light,standard,heavy,vision}`,
 `agents.<id>.{model,persona,skills,max_tokens,max_tool_rounds,description}`.
 
-`[llm.agents.<id>].description` сейчас 🚧: хранится, но не выводится в tool
-description.
+`[llm.agents.<id>].description` выводится в tool description `spawn_agent`
+рядом с именем агента; пустое значение просто не добавляется.
 
 ### `[quotas]`
 
@@ -1496,7 +1498,6 @@ Runtime-изменения прав хранятся в `data/state/room_permiss
 
 - `security.allow_raw_xml` — гейт `/raw`, но команда пока unavailable;
 - `personas.allow_sharing`;
-- `[llm.agents.<id>].description`.
 
 ## Диагностика ошибок
 

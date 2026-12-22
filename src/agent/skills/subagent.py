@@ -14,15 +14,31 @@ class SpawnAgentSkill(BaseSkill):
         "has its own prompt, model, skill subset and token budget. Max depth is 1."
     )
 
-    def __init__(self, agent_names: list[str]) -> None:
-        self.agent_names = sorted(agent_names)
+    def __init__(self, agent_names: list[str] | dict[str, str]) -> None:
+        if isinstance(agent_names, dict):
+            self.agent_descriptions = {
+                name: _clip_description(description) for name, description in agent_names.items()
+            }
+            names = list(agent_names)
+        else:
+            self.agent_descriptions = {}
+            names = list(agent_names)
+        self.agent_names = sorted(names)
+        agent_description = "Configured sub-agent name."
+        described = [
+            f"{name}: {self.agent_descriptions[name]}"
+            for name in self.agent_names
+            if self.agent_descriptions.get(name)
+        ]
+        if described:
+            agent_description += " Available: " + "; ".join(described)
         self.schema = {
             "type": "object",
             "properties": {
                 "agent": {
                     "type": "string",
                     "enum": self.agent_names,
-                    "description": "Configured sub-agent name.",
+                    "description": agent_description,
                 },
                 "task": {
                     "type": "string",
@@ -58,3 +74,10 @@ class SpawnAgentSkill(BaseSkill):
         if not result.ok:
             return SkillResult.failure(result.error or "Sub-agent failed")
         return SkillResult.success(result.content, agent=name)
+
+
+def _clip_description(value: str, *, limit: int = 300) -> str:
+    text = " ".join(str(value).split())
+    if len(text) > limit:
+        return text[:limit].rstrip() + "…"
+    return text
