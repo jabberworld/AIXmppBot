@@ -39,6 +39,8 @@ class XMPPConfig(BaseModel):
 
     # Keepalive / timeouts
     connection_timeout: float = 30.0
+    keepalive_interval: float = 60.0
+    keepalive_timeout: float = 20.0
 
     def effective_jid(self) -> str:
         """Return the JID this transport authenticates as."""

@@ -790,7 +790,10 @@ class AgentApplication:
         log.info("XMPP session ready for %s", self.config.xmpp.effective_jid())
 
     async def _handle_disconnected(self) -> None:
-        log.warning("XMPP connection lost; Slixmpp will attempt to reconnect")
+        if self.config.xmpp.reconnect:
+            log.warning("XMPP connection lost; reconnecting with exponential backoff")
+        else:
+            log.warning("XMPP connection lost; reconnect is disabled")
 
     # -- RoomController (runtime join/leave) -----------------------------
 

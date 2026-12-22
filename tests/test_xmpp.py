@@ -600,3 +600,100 @@ def test_subscription_requests_reciprocal_presence_once() -> None:
     item.state["to"] = True
     transport._on_subscription_request(_subscription_presence("alice@example.com"))
     assert item.subscribed == 1
+
+
+async def test_reconnect_backoff_and_success(monkeypatch) -> None:
+    import asyncio
+
+    config = make_config()
+    config.xmpp.reconnect_base_seconds = 0.01
+    config.xmpp.reconnect_max_seconds = 0.02
+    config.xmpp.connection_timeout = 0.05
+    config.xmpp.keepalive_interval = 0.0
+    transport = C2STransport(config)
+    transport.xmpp = object()
+    attempts: list[object] = []
+
+    def fake_connect(xmpp) -> None:
+        attempts.append(xmpp)
+        transport._connected.set()
+
+    monkeypatch.setattr(transport, "_connect_stream", fake_connect)
+    transport._ever_connected = True
+    transport._on_disconnected(RuntimeError("reset"))
+    task = transport._reconnect_task
+    assert task is not None
+    await asyncio.wait_for(task, timeout=0.5)
+    assert len(attempts) == 1
+    assert transport.is_connected()
+    assert transport._reconnect_task is None
+    assert transport._reconnect_delay(1) == 0.01
+    assert transport._reconnect_delay(2) == 0.02
+    assert transport._reconnect_delay(10) == 0.02
+
+
+async def test_reconnect_disabled_and_intentional_disconnect(monkeypatch) -> None:
+    import asyncio
+
+    config = make_config()
+    config.xmpp.keepalive_interval = 0.0
+    transport = C2STransport(config)
+    transport._ever_connected = True
+    config.xmpp.reconnect = False
+    transport._on_disconnected(RuntimeError("reset"))
+    assert transport._reconnect_task is None
+
+    config.xmpp.reconnect = True
+    transport._ever_connected = True
+    transport.xmpp = type("FakeXMPP", (), {"disconnect": lambda self: None})()
+    transport._on_disconnected(RuntimeError("reset"))
+    task = transport._reconnect_task
+    assert task is not None
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+    await transport.disconnect()
+    assert transport._closing is True
+    assert transport._reconnect_task is None
+
+
+async def test_keepalive_timeout_triggers_reconnect(monkeypatch) -> None:
+    import asyncio
+
+    config = make_config()
+    config.xmpp.keepalive_interval = 0.01
+    config.xmpp.keepalive_timeout = 0.01
+    config.xmpp.reconnect_base_seconds = 0.05
+    config.xmpp.reconnect_max_seconds = 0.05
+    config.xmpp.connection_timeout = 0.05
+    transport = C2STransport(config)
+
+    class Ping:
+        async def ping(self, *, timeout: float) -> float:
+            raise TimeoutError("ping timeout")
+
+    class FakeXMPP:
+        plugin = {"xep_0199": Ping()}
+        transport = object()
+
+        def __init__(self) -> None:
+            self.aborted = False
+
+        def abort(self) -> None:
+            self.aborted = True
+
+    fake = FakeXMPP()
+    transport.xmpp = fake
+    transport._ever_connected = True
+    transport._connected.set()
+    transport._start_keepalive()
+    await asyncio.sleep(0.04)
+    assert fake.aborted is True
+    assert transport._reconnect_task is not None
+    transport._reconnect_task.cancel()
+    try:
+        await transport._reconnect_task
+    except asyncio.CancelledError:
+        pass

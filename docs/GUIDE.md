@@ -1180,10 +1180,24 @@ timeout_seconds = 30
 | `verify_tls` | `true` | Проверять TLS-сертификат | ✅ |
 | `resource` | `"ai-agent"` | Ресурс JID (если не задан в `jid`) | ✅ |
 | `nickname` | `"AI-Agent"` | Ник по умолчанию для `/join` | ✅ |
-| `reconnect` | `true` | Заявка на авто-reconnect | 🚧 Slixmpp использует свои настройки |
-| `reconnect_max_seconds` | `300.0` | Максимальная задержка reconnect | 🚧 не подключено |
-| `reconnect_base_seconds` | `1.0` | Базовая задержка reconnect | 🚧 не подключено |
+| `reconnect` | `true` | Автоматический reconnect после разрыва XMPP | ✅ |
+| `reconnect_base_seconds` | `1.0` | Базовая задержка reconnect | ✅ |
+| `reconnect_max_seconds` | `300.0` | Максимальная задержка reconnect | ✅ |
 | `connection_timeout` | `30.0` | Таймаут подключения и MUC join | ✅ |
+| `keepalive_interval` | `60.0` | Интервал XEP-0199 ping (0 — выключить) | ✅ |
+| `keepalive_timeout` | `20.0` | Таймаут ответа на ping | ✅ |
+
+### Reconnect и keepalive
+
+- После установленной XMPP-сессии разрыв `disconnected` запускает один
+  reconnect-супервизор: задержки `reconnect_base_seconds`, затем ×2 до
+  `reconnect_max_seconds` (по умолчанию 1 → 2 → 4 … 300 с).
+- После `session_start` заново отправляется presence, PEP/PubSub-подписки и
+  выполняется вход во все комнаты; backoff сбрасывается.
+- XEP-0199 ping отправляется каждые `keepalive_interval` секунд с таймаутом
+  `keepalive_timeout`; при неудаче соединение аварийно закрывается и запускается
+  тот же reconnect. `keepalive_interval = 0` отключает ping.
+- Штатный shutdown (`disconnect()`) отменяет reconnect и не переподключается.
 
 ### `[security]`
 
@@ -1458,8 +1472,6 @@ Runtime-изменения прав хранятся в `data/state/room_permiss
 
 ### Объявлено, но не подключено
 
-- `xmpp.reconnect`, `xmpp.reconnect_max_seconds`,
-  `xmpp.reconnect_base_seconds`;
 - `security.require_tls`;
 - `security.allow_raw_xml` — гейт `/raw`, но команда пока unavailable;
 - `personas.allow_sharing`;

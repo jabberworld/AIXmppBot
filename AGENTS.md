@@ -112,6 +112,11 @@ errors, so regressions should be treated as failures.
 - XMPP is a transport only: `src/agent/xmpp/` is the sole Slixmpp boundary;
   `runtime/`, `llm/`, `skills/`, `memory/`, `security/` must not import slixmpp.
   C2S and component modes both expose `XMPPTransport` (SPEC §1.2, §3).
+- `BaseTransport` owns XMPP reconnection after an established session:
+  `[xmpp] reconnect` uses exponential backoff from `reconnect_base_seconds` to
+  `reconnect_max_seconds`; `session_start` re-sends presence and rejoins rooms.
+  XEP-0199 keepalive (`keepalive_interval`/`keepalive_timeout`) triggers the same
+  reconnect path on ping timeout.
 - `app.py` is the only module bridging transport and runtime; it owns chat states
   (`composing` before a DM, `active` after, `paused` on error) and never imports
   slixmpp at module load.

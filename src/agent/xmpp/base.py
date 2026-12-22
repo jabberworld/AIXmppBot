@@ -71,6 +71,9 @@ class BaseTransport:
         self._connected = asyncio.Event()
         self._disconnected = asyncio.Event()
         self._closing = False
+        self._ever_connected = False
+        self._reconnect_task: asyncio.Task[None] | None = None
+        self._keepalive_task: asyncio.Task[None] | None = None
 
         self.on_message: MessageCallback | None = None
         self.on_muc_message: MUCCallback | None = None
@@ -103,6 +106,8 @@ class BaseTransport:
     # -- public API ------------------------------------------------------
 
     async def connect(self) -> None:
+        self._closing = False
+        self._ever_connected = False
         xmpp = self._build_stream()
         self.xmpp = xmpp
         self._register_plugins(xmpp)
@@ -202,6 +207,7 @@ class BaseTransport:
     # -- Slixmpp event handlers ------------------------------------------
 
     async def _on_session_start(self, event: Any = None) -> None:
+        self._ever_connected = True
         self._connected.set()
         self._disconnected.clear()
         await self._after_connected()
@@ -210,6 +216,7 @@ class BaseTransport:
                 self.xmpp.plugin["xep_0030"].add_feature(AGENT_NAMESPACE)
             except Exception:  # pragma: no cover - optional server/plugin support
                 log.debug("Could not advertise agent namespace", exc_info=True)
+        self._start_keepalive()
         if self.on_connected is not None:
             await self.on_connected()
 
@@ -220,6 +227,176 @@ class BaseTransport:
         log.warning("XMPP disconnected: %s", event)
         self._connected.clear()
         self._disconnected.set()
+        self._stop_keepalive()
+        if (
+            self._closing
+            or not self.config.xmpp.reconnect
+            or not self._ever_connected
+            or self.xmpp is None
+        ):
+            return
+        self._schedule_reconnect()
+
+    # -- reconnection / keepalive ----------------------------------------
+
+    def _reconnect_delay(self, attempt: int) -> float:
+        base = max(0.01, float(self.config.xmpp.reconnect_base_seconds))
+        maximum = max(base, float(self.config.xmpp.reconnect_max_seconds))
+        exponent = min(max(attempt - 1, 0), 30)
+        return float(min(maximum, base * (2**exponent)))
+
+    def _schedule_reconnect(self) -> None:
+        if (
+            self._closing
+            or not self.config.xmpp.reconnect
+            or not self._ever_connected
+            or self.xmpp is None
+        ):
+            return
+        task = self._reconnect_task
+        if task is not None and not task.done():
+            return
+        self._reconnect_task = asyncio.create_task(self._reconnect_loop())
+
+    @staticmethod
+    def _cancel_connection_attempt(xmpp: Any) -> None:
+        cancel = getattr(xmpp, "cancel_connection_attempt", None)
+        if callable(cancel):
+            try:
+                cancel()
+            except Exception:  # noqa: BLE001 - best effort cleanup
+                log.debug("Failed to cancel XMPP connection attempt", exc_info=True)
+        if getattr(xmpp, "transport", None) is not None:
+            abort = getattr(xmpp, "abort", None)
+            if callable(abort):
+                try:
+                    abort()
+                except Exception:  # noqa: BLE001 - best effort cleanup
+                    log.debug("Failed to abort XMPP connection attempt", exc_info=True)
+
+    async def _reconnect_loop(self) -> None:
+        xmpp = self.xmpp
+        if xmpp is None:
+            return
+        attempt = 0
+        cancelled = False
+        try:
+            while not self._closing and not self._connected.is_set():
+                attempt += 1
+                delay = self._reconnect_delay(attempt)
+                log.info("XMPP reconnect attempt %d in %.2fs", attempt, delay)
+                await asyncio.sleep(delay)
+                if self._closing or self._connected.is_set():
+                    return
+                try:
+                    self._connect_stream(xmpp)
+                    await asyncio.wait_for(
+                        self._connected.wait(),
+                        timeout=self.config.xmpp.connection_timeout,
+                    )
+                except asyncio.CancelledError:
+                    cancelled = True
+                    raise
+                except TimeoutError:
+                    log.warning("XMPP reconnect attempt %d timed out", attempt)
+                    self._cancel_connection_attempt(xmpp)
+                except Exception as exc:  # noqa: BLE001 - retry transport errors
+                    log.warning("XMPP reconnect attempt %d failed: %s", attempt, _short_error(exc))
+                    self._cancel_connection_attempt(xmpp)
+                else:
+                    log.info("XMPP reconnected after %d attempt(s)", attempt)
+                    return
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+        finally:
+            try:
+                current = asyncio.current_task()
+            except RuntimeError:
+                current = None
+            if self._reconnect_task is current:
+                self._reconnect_task = None
+            if (
+                current is not None
+                and not cancelled
+                and not self._closing
+                and self.xmpp is not None
+                and not self._connected.is_set()
+                and self.config.xmpp.reconnect
+                and self._ever_connected
+            ):
+                self._schedule_reconnect()
+
+    def _start_keepalive(self) -> None:
+        self._stop_keepalive()
+        interval = float(self.config.xmpp.keepalive_interval)
+        if interval <= 0 or self.xmpp is None:
+            return
+        self._keepalive_task = asyncio.create_task(self._keepalive_loop())
+
+    def _stop_keepalive(self) -> None:
+        task = self._keepalive_task
+        if task is None:
+            return
+        self._keepalive_task = None
+        if task is asyncio.current_task():
+            return
+        if not task.done():
+            task.cancel()
+
+    async def _keepalive_loop(self) -> None:
+        xmpp = self.xmpp
+        if xmpp is None:
+            return
+        interval = max(0.01, float(self.config.xmpp.keepalive_interval))
+        timeout = max(0.01, float(self.config.xmpp.keepalive_timeout))
+        try:
+            while not self._closing and self._connected.is_set():
+                await asyncio.sleep(interval)
+                if self._closing or not self._connected.is_set():
+                    return
+                plugin = getattr(xmpp, "plugin", None)
+                try:
+                    ping_plugin = plugin["xep_0199"] if plugin is not None else None
+                except (KeyError, TypeError):
+                    ping_plugin = None
+                ping = getattr(ping_plugin, "ping", None)
+                if not callable(ping):
+                    return
+                try:
+                    await ping(timeout=timeout)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - ping timeout/error
+                    log.warning("XMPP keepalive failed: %s; reconnecting", _short_error(exc))
+                    self._force_reconnect()
+                    return
+        finally:
+            if self._keepalive_task is asyncio.current_task():
+                self._keepalive_task = None
+
+    def _force_reconnect(self) -> None:
+        if self._closing:
+            return
+        self._connected.clear()
+        self._disconnected.set()
+        if self.xmpp is not None:
+            transport = getattr(self.xmpp, "transport", None)
+            abort = getattr(self.xmpp, "abort", None)
+            if transport is not None and callable(abort):
+                try:
+                    abort()
+                except Exception:  # noqa: BLE001 - best effort
+                    log.debug("Failed to abort unresponsive XMPP connection", exc_info=True)
+            else:
+                disconnect = getattr(self.xmpp, "disconnect", None)
+                if callable(disconnect):
+                    try:
+                        disconnect(wait=0)
+                    except Exception:  # noqa: BLE001 - best effort
+                        log.debug("Failed to close unresponsive XMPP stream", exc_info=True)
+        if self.config.xmpp.reconnect and self._ever_connected:
+            self._schedule_reconnect()
 
     async def _on_message(self, msg: Any) -> None:
         if msg["type"] not in ("chat", "normal"):
@@ -644,7 +821,20 @@ class BaseTransport:
 
     async def disconnect(self) -> None:
         self._closing = True
+        self._stop_keepalive()
+        task = self._reconnect_task
+        if task is not None:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            except Exception:  # noqa: BLE001 - shutdown must be best effort
+                pass
+            self._reconnect_task = None
         if self.xmpp is None:
+            self._connected.clear()
+            self._disconnected.set()
             return
         if self.config.xmpp.mode == "c2s":
             for room in self._rooms.values():
@@ -652,8 +842,15 @@ class BaseTransport:
                     await self.leave_muc(room.jid, room.nick, status="Agent shutting down")
                 except Exception:  # pragma: no cover - best effort
                     log.debug("Failed to leave %s", room.jid)
-        self.xmpp.disconnect()
-        self._closing = False
+        try:
+            result = self.xmpp.disconnect()
+            if result is not None:
+                await asyncio.wait_for(result, timeout=5.0)
+        except Exception:  # noqa: BLE001 - shutdown must be best effort
+            log.debug("Error while closing XMPP stream", exc_info=True)
+        finally:
+            self._connected.clear()
+            self._disconnected.set()
 
 
 # ---------------------------------------------------------------------------
