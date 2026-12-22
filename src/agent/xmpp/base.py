@@ -18,7 +18,7 @@ from slixmpp.xmlstream import ET, JID
 
 from agent.agents.protocol import AGENT_NAMESPACE
 from agent.config.models import AppConfig, RoomConfig
-from agent.errors import TimeoutError_, XMPPError
+from agent.errors import SecurityError, TimeoutError_, XMPPError
 from agent.pubsub import PEP_NAMESPACES
 from agent.xmpp.events import (
     MessageEvent,
@@ -70,6 +70,8 @@ class BaseTransport:
         self._occupant_id_supported: dict[str, bool] = {}
         self._connected = asyncio.Event()
         self._disconnected = asyncio.Event()
+        self._connect_failed = asyncio.Event()
+        self._connect_error: Exception | None = None
         self._closing = False
         self._ever_connected = False
         self._reconnect_task: asyncio.Task[None] | None = None
@@ -108,17 +110,32 @@ class BaseTransport:
     async def connect(self) -> None:
         self._closing = False
         self._ever_connected = False
+        self._connect_failed.clear()
+        self._connect_error = None
         xmpp = self._build_stream()
         self.xmpp = xmpp
         self._register_plugins(xmpp)
         self._register_handlers(xmpp)
         self._connect_stream(xmpp)
+        connected = asyncio.create_task(self._connected.wait())
+        failed = asyncio.create_task(self._connect_failed.wait())
         try:
-            await asyncio.wait_for(
-                self._connected.wait(), timeout=self.config.xmpp.connection_timeout
+            await asyncio.wait(
+                {connected, failed},
+                timeout=self.config.xmpp.connection_timeout,
+                return_when=asyncio.FIRST_COMPLETED,
             )
-        except TimeoutError as exc:
-            raise TimeoutError_("Timed out waiting for XMPP connection/authentication") from exc
+        finally:
+            for task in (connected, failed):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(connected, failed, return_exceptions=True)
+        if self._connected.is_set() and not self._connect_failed.is_set():
+            return
+        if self._connect_error is not None:
+            raise self._connect_error
+        if not self._connected.is_set():
+            raise TimeoutError_("Timed out waiting for XMPP connection/authentication")
 
     def _register_plugins(self, xmpp: slixmpp.basexmpp.BaseXMPP) -> None:
         for plugin in BASE_PLUGINS:
@@ -207,6 +224,11 @@ class BaseTransport:
     # -- Slixmpp event handlers ------------------------------------------
 
     async def _on_session_start(self, event: Any = None) -> None:
+        if not self._tls_policy_satisfied():
+            self._reject_insecure_session()
+            return
+        self._connect_error = None
+        self._connect_failed.clear()
         self._ever_connected = True
         self._connected.set()
         self._disconnected.clear()
@@ -219,6 +241,49 @@ class BaseTransport:
         self._start_keepalive()
         if self.on_connected is not None:
             await self.on_connected()
+
+    def _tls_policy_satisfied(self) -> bool:
+        if self.config.xmpp.mode != "c2s" or not self.config.security.require_tls:
+            return True
+        return self._transport_is_tls()
+
+    def _transport_is_tls(self) -> bool:
+        if self.xmpp is None:
+            return False
+        transport = getattr(self.xmpp, "transport", None)
+        if transport is None:
+            return False
+        try:
+            ssl_object = transport.get_extra_info("ssl_object")
+        except Exception:  # noqa: BLE001 - fake/closed transports vary
+            return False
+        return ssl_object is not None
+
+    def _reject_insecure_session(self) -> None:
+        message = (
+            "XMPP session rejected: TLS is required by security.require_tls, "
+            "but the connection is not encrypted"
+        )
+        log.error(message)
+        self._connect_error = SecurityError(message)
+        self._connect_failed.set()
+        self._connected.clear()
+        self._disconnected.set()
+        if self.xmpp is None:
+            return
+        abort = getattr(self.xmpp, "abort", None)
+        if callable(abort):
+            try:
+                abort()
+                return
+            except Exception:  # noqa: BLE001 - best effort
+                log.debug("Failed to abort insecure XMPP stream", exc_info=True)
+        disconnect = getattr(self.xmpp, "disconnect", None)
+        if callable(disconnect):
+            try:
+                disconnect(wait=0)
+            except Exception:  # noqa: BLE001 - best effort
+                log.debug("Failed to close insecure XMPP stream", exc_info=True)
 
     async def _after_connected(self) -> None:
         """Subclass hook: send presence / rejoin rooms."""

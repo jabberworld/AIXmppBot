@@ -113,6 +113,11 @@ def _cross_validate(config: AppConfig) -> None:
     if xmpp.mode == "c2s":
         if not xmpp.jid or not xmpp.password:
             raise ConfigError("xmpp.mode=c2s requires both 'jid' and 'password'.")
+        if config.security.require_tls and not xmpp.starttls:
+            raise ConfigError(
+                "security.require_tls=true requires xmpp.starttls=true in c2s mode; "
+                "disable require_tls explicitly for plaintext development servers."
+            )
     elif xmpp.mode == "component":
         if not xmpp.component_jid or not xmpp.secret:
             raise ConfigError("xmpp.mode=component requires both 'component_jid' and 'secret'.")

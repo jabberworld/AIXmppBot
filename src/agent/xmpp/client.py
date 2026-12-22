@@ -28,6 +28,7 @@ class C2STransport(BaseTransport):
         )
         xmpp.enable_starttls = self.config.xmpp.starttls
         xmpp.enable_direct_tls = False
+        xmpp.enable_plaintext = not self.config.xmpp.starttls
         if self._use_custom_address():
             xmpp.default_domain = self._jid_domain()
         if not self.config.xmpp.verify_tls:

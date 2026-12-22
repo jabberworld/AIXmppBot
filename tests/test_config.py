@@ -78,6 +78,31 @@ def test_c2s_requires_credentials(tmp_path: Path) -> None:
         validate_config(_write(tmp_path, body))
 
 
+def test_require_tls_rejects_plaintext_c2s(tmp_path: Path) -> None:
+    body = VALID.replace('password = "secret"', 'password = "secret"\nstarttls = false')
+    body = body.replace("[security]", "[security]\nrequire_tls = true", 1)
+    with pytest.raises(ConfigError, match="require_tls"):
+        validate_config(_write(tmp_path, body))
+    allowed = body.replace("require_tls = true", "require_tls = false")
+    config = validate_config(_write(tmp_path, allowed))
+    assert config.xmpp.starttls is False
+    assert config.security.require_tls is False
+
+
+def test_require_tls_does_not_break_component_mode(tmp_path: Path) -> None:
+    body = """
+[xmpp]
+mode = "component"
+component_jid = "agent.example.com"
+secret = "component-secret"
+
+[security]
+allowed_domains = ["example.com"]
+require_tls = true
+"""
+    assert validate_config(_write(tmp_path, body)).security.require_tls is True
+
+
 def test_component_requires_secret(tmp_path: Path) -> None:
     body = """
 [xmpp]

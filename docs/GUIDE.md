@@ -1210,10 +1210,15 @@ timeout_seconds = 30
 | `allow_raw_xml` | `false` | Гейт для `/raw` | 🚧 команда пока unavailable |
 | `subscription_policy` | `"approve_allowed"` | `approve_allowed` / `ignore` / `reject_all` | ✅ |
 | `request_presence_subscription` | `false` | Встречный subscribe после входящего approve | ✅ |
-| `require_tls` | `true` | Требовать TLS | 🚧 не подключено; работает `starttls` |
+| `require_tls` | `true` | Требовать TLS (STARTTLS) для C2S-сессии | ✅ (component не проверяется) |
 | `[security.confirmations]` | `{}` | Skill → нужен confirm | ✅ |
 
 Пустой allowlist при загрузке отклоняется: бот не должен стартовать «для всех».
+
+`security.require_tls = true` (по умолчанию) требует `[xmpp].starttls = true` в
+C2S-режиме и проверяет, что сессия действительно установлена поверх TLS;
+незашифрованная сессия отклоняется до `session_start`/presence. Для component
+режима флаг не применяется (XEP-0114 рассчитан на доверенный линк).
 
 ### `[agent]`
 
@@ -1472,7 +1477,6 @@ Runtime-изменения прав хранятся в `data/state/room_permiss
 
 ### Объявлено, но не подключено
 
-- `security.require_tls`;
 - `security.allow_raw_xml` — гейт `/raw`, но команда пока unavailable;
 - `personas.allow_sharing`;
 - `persona.defaults.max_tokens_per_message`;

@@ -117,6 +117,8 @@ errors, so regressions should be treated as failures.
   `reconnect_max_seconds`; `session_start` re-sends presence and rejoins rooms.
   XEP-0199 keepalive (`keepalive_interval`/`keepalive_timeout`) triggers the same
   reconnect path on ping timeout.
+  With `security.require_tls` (default) a C2S session is rejected unless the
+  transport is actually TLS-encrypted; component mode is exempt.
 - `app.py` is the only module bridging transport and runtime; it owns chat states
   (`composing` before a DM, `active` after, `paused` on error) and never imports
   slixmpp at module load.

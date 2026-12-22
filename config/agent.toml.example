@@ -34,6 +34,9 @@ keepalive_timeout = 20.0
 # port = 5347
 
 [security]
+# In C2S mode, require TLS (STARTTLS) for the XMPP session. Components are
+# expected to run on a trusted network link.
+require_tls = true
 # Allowlists accept either a TOML list or a comma-separated string from the
 # environment, e.g. allowed_jids = "${ALLOWED_JIDS:-}".
 allowed_jids = "${ALLOWED_JIDS:-}"

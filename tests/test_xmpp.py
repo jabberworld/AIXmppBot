@@ -7,6 +7,7 @@ import xml.etree.ElementTree as ET
 from slixmpp.stanza import Message
 
 from agent.config.models import RoomConfig
+from agent.errors import SecurityError
 from agent.xmpp.base import (
     BaseTransport,
     _is_address,
@@ -696,4 +697,100 @@ async def test_keepalive_timeout_triggers_reconnect(monkeypatch) -> None:
     try:
         await transport._reconnect_task
     except asyncio.CancelledError:
+        pass
+
+
+async def test_c2s_plaintext_toggle_enables_plain_transport() -> None:
+    config = make_config()
+    config.security.require_tls = False
+    config.xmpp.starttls = False
+    xmpp = C2STransport(config)._build_stream()
+    assert xmpp.enable_starttls is False
+    assert xmpp.enable_plaintext is True
+
+
+async def test_c2s_rejects_unencrypted_session_when_tls_required(monkeypatch) -> None:
+    config = make_config()
+    config.security.require_tls = True
+    config.xmpp.keepalive_interval = 0.0
+    transport = C2STransport(config)
+
+    class PlainTransport:
+        def get_extra_info(self, name: str, default=None):
+            return None
+
+    class FakeXMPP:
+        transport = PlainTransport()
+
+        def __init__(self) -> None:
+            self.aborted = False
+
+        def abort(self) -> None:
+            self.aborted = True
+
+    fake = FakeXMPP()
+    transport.xmpp = fake
+    await transport._on_session_start()
+    assert not transport.is_connected()
+    assert fake.aborted is True
+    assert isinstance(transport._connect_error, SecurityError)
+
+
+async def test_c2s_accepts_encrypted_session_when_tls_required() -> None:
+    config = make_config()
+    config.security.require_tls = True
+    config.xmpp.keepalive_interval = 0.0
+    transport = C2STransport(config)
+
+    class SslTransport:
+        def get_extra_info(self, name: str, default=None):
+            return object() if name == "ssl_object" else default
+
+    class FakeXMPP:
+        transport = SslTransport()
+
+        def __init__(self) -> None:
+            self.plugin = {"xep_0030": type("Disco", (), {"add_feature": lambda *_: None})()}
+
+    async def noop() -> None:
+        return None
+
+    transport.xmpp = FakeXMPP()
+    transport._after_connected = noop  # type: ignore[method-assign]
+    await transport._on_session_start()
+    assert transport.is_connected()
+
+
+async def test_connect_surfaces_tls_rejection(monkeypatch) -> None:
+    import asyncio
+
+    config = make_config()
+    config.security.require_tls = True
+    config.xmpp.keepalive_interval = 0.0
+    config.xmpp.connection_timeout = 0.2
+    transport = C2STransport(config)
+
+    class PlainTransport:
+        def get_extra_info(self, name: str, default=None):
+            return None
+
+    class FakeXMPP:
+        transport = PlainTransport()
+
+        def abort(self) -> None:
+            pass
+
+    fake = FakeXMPP()
+
+    def fake_connect_stream(xmpp) -> None:
+        asyncio.create_task(transport._on_session_start())
+
+    monkeypatch.setattr(transport, "_build_stream", lambda: fake)
+    monkeypatch.setattr(transport, "_register_plugins", lambda xmpp: None)
+    monkeypatch.setattr(transport, "_register_handlers", lambda xmpp: None)
+    monkeypatch.setattr(transport, "_connect_stream", fake_connect_stream)
+    try:
+        await transport.connect()
+        raise AssertionError("expected SecurityError")
+    except SecurityError:
         pass
