@@ -1302,9 +1302,18 @@ description.
 | `enabled` | `[]` | Список разрешённых skills; пусто = все зарегистрированные |
 | `web_search` | `{}` | Настройки web_search |
 | `github` | `{}` | Настройки GitHub |
-| `url_fetch` | `{}` | 🚧 таблица не потребляется; используйте `[skills.capabilities.url_fetch]` |
+| `url_fetch` | `{}` | Настройки URL fetching (см. ниже) |
 | `rest` | `{}` | Declarative REST-скиллы |
 | `capabilities` | `{}` | Per-skill capability policy |
+
+#### `[skills.url_fetch]`
+
+| Параметр | Default | Что делает |
+| --- | --- | --- |
+| `enabled` | `true` | Регистрировать skill; `false` полностью убирает его |
+| `max_chars` | `12000` | Лимит извлечённого текста на fetch (500–60000); ограничивает и аргумент `max_chars` |
+
+Ограничения по хостам по-прежнему задаются через `[skills.capabilities.url_fetch]`.
 
 #### `[skills.web_search]`
 
@@ -1480,8 +1489,6 @@ Runtime-изменения прав хранятся в `data/state/room_permiss
 - `security.allow_raw_xml` — гейт `/raw`, но команда пока unavailable;
 - `personas.allow_sharing`;
 - `persona.defaults.max_tokens_per_message`;
-- `skills.url_fetch` (таблица; ограничения задавайте через
-  `[skills.capabilities.url_fetch]`);
 - `[llm.agents.<id>].description`.
 
 ## Диагностика ошибок

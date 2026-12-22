@@ -43,6 +43,27 @@ async def test_url_fetch_extracts_html_text() -> None:
     assert "UNTRUSTED_EXTERNAL_CONTENT" in result.content
 
 
+async def test_url_fetch_respects_configured_max_chars() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            text="x" * 5000,
+            headers={"content-type": "text/plain"},
+        )
+
+    skill = UrlFetchSkill(SafeFetcher(client=_client(handler)), max_chars=500)
+    assert skill.schema["properties"]["max_chars"]["maximum"] == 500
+    result = await skill.execute({"url": "http://example.com/"}, _context())
+    assert result.ok
+    assert "[truncated]" in result.content
+    assert result.content.count("x") <= 520
+
+    # An explicit argument above the configured limit is clamped to it.
+    result = await skill.execute({"url": "http://example.com/", "max_chars": 50000}, _context())
+    assert result.ok
+    assert result.content.count("x") <= 520
+
+
 async def test_url_fetch_rejects_ssrf() -> None:
     skill = UrlFetchSkill(SafeFetcher(client=_client(lambda r: httpx.Response(200))))
     result = await skill.execute({"url": "http://169.254.169.254/"}, _context())

@@ -413,13 +413,16 @@ class AgentApplication:
             PersonaCreateSkill(),
             [CapabilityGrant.parse("filesystem")],
         )
-        # url_fetch may reach any public host (SSRF still applies); a deployment
-        # can narrow this via [skills.capabilities.url_fetch] without code changes.
-        self._register_with_defaults(
-            registry,
-            UrlFetchSkill(self.fetcher),
-            [CapabilityGrant.parse("network")],
-        )
+        url_fetch_config = self.config.skills.url_fetch
+        if url_fetch_config.get("enabled", True):
+            # url_fetch may reach any public host (SSRF still applies); a deployment
+            # can narrow this via [skills.capabilities.url_fetch] without code changes.
+            max_chars = int(url_fetch_config.get("max_chars", 12000) or 12000)
+            self._register_with_defaults(
+                registry,
+                UrlFetchSkill(self.fetcher, max_chars=max_chars),
+                [CapabilityGrant.parse("network")],
+            )
 
         github_config = self.config.skills.github
         if github_config.get("enabled"):

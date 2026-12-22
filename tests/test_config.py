@@ -78,6 +78,39 @@ def test_c2s_requires_credentials(tmp_path: Path) -> None:
         validate_config(_write(tmp_path, body))
 
 
+def test_url_fetch_config_validation(tmp_path: Path) -> None:
+    body = (
+        VALID
+        + """
+[skills.url_fetch]
+enabled = false
+max_chars = 5000
+"""
+    )
+    config = validate_config(_write(tmp_path, body))
+    assert config.skills.url_fetch == {"enabled": False, "max_chars": 5000}
+
+    bad_chars = (
+        VALID
+        + """
+[skills.url_fetch]
+max_chars = 100
+"""
+    )
+    with pytest.raises(ConfigError, match="max_chars"):
+        validate_config(_write(tmp_path, bad_chars))
+
+    bad_enabled = (
+        VALID
+        + """
+[skills.url_fetch]
+enabled = "yes"
+"""
+    )
+    with pytest.raises(ConfigError, match="enabled"):
+        validate_config(_write(tmp_path, bad_enabled))
+
+
 def test_require_tls_rejects_plaintext_c2s(tmp_path: Path) -> None:
     body = VALID.replace('password = "secret"', 'password = "secret"\nstarttls = false')
     body = body.replace("[security]", "[security]\nrequire_tls = true", 1)

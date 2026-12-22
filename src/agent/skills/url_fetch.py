@@ -15,7 +15,9 @@ from agent.net.fetch import SafeFetcher
 from agent.security.injection import wrap_untrusted
 from agent.skills.base import BaseSkill, SkillContext, SkillResult
 
-_MAX_OUTPUT_CHARS = 12000
+_MIN_OUTPUT_CHARS = 500
+_MAX_OUTPUT_CHARS = 60000
+_DEFAULT_OUTPUT_CHARS = 12000
 
 
 class UrlFetchSkill(BaseSkill):
@@ -25,34 +27,44 @@ class UrlFetchSkill(BaseSkill):
         "Use when the user gives a link or you need the content behind one of the "
         "URLs returned by web_search. Returns plain text, not raw HTML."
     )
-    schema = {
-        "type": "object",
-        "properties": {
-            "url": {
-                "type": "string",
-                "description": "Absolute http(s) URL to fetch.",
-            },
-            "max_chars": {
-                "type": "integer",
-                "minimum": 500,
-                "maximum": 60000,
-                "description": "Maximum characters of extracted text to return.",
-            },
-        },
-        "required": ["url"],
-        "additionalProperties": False,
-    }
     required_capabilities = ["network"]
 
-    def __init__(self, fetcher: SafeFetcher) -> None:
+    def __init__(
+        self,
+        fetcher: SafeFetcher,
+        *,
+        max_chars: int = _DEFAULT_OUTPUT_CHARS,
+    ) -> None:
         self.fetcher = fetcher
+        self.max_chars = max(_MIN_OUTPUT_CHARS, min(_MAX_OUTPUT_CHARS, int(max_chars)))
+        self.schema = {
+            "type": "object",
+            "properties": {
+                "url": {
+                    "type": "string",
+                    "description": "Absolute http(s) URL to fetch.",
+                },
+                "max_chars": {
+                    "type": "integer",
+                    "minimum": _MIN_OUTPUT_CHARS,
+                    "maximum": self.max_chars,
+                    "default": self.max_chars,
+                    "description": (
+                        "Maximum characters of extracted text to return "
+                        f"(default {self.max_chars})."
+                    ),
+                },
+            },
+            "required": ["url"],
+            "additionalProperties": False,
+        }
 
     async def execute(self, arguments: dict[str, Any], context: SkillContext) -> SkillResult:
         url = str(arguments["url"]).strip()
         if not url:
             return SkillResult.failure("No URL provided.")
-        max_chars = int(arguments.get("max_chars", _MAX_OUTPUT_CHARS))
-        max_chars = max(500, min(60000, max_chars))
+        max_chars = int(arguments.get("max_chars", self.max_chars))
+        max_chars = max(_MIN_OUTPUT_CHARS, min(self.max_chars, max_chars))
 
         try:
             context.ensure_network(url)

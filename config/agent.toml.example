@@ -153,6 +153,12 @@ enabled = []
 # [skills.capabilities.url_fetch]
 # network = ["example.com:443", "docs.python.org:443"]
 
+[skills.url_fetch]
+# Set enabled = false to remove the skill completely.
+enabled = true
+# Default/upper bound for extracted text per fetch (500..60000 characters).
+max_chars = 12000
+
 [skills.web_search]
 # Requires a provider API key. Tavily: https://tavily.com
 enabled = false

@@ -495,6 +495,19 @@ async def test_pending_secret_allows_cancel_slash_in_muc_pm(tmp_path, monkeypatc
     assert fake.pm[-1] == (room.jid, "Alice", "Nextcloud setup cancelled.")
 
 
+def test_url_fetch_skill_registration_from_config(tmp_path) -> None:
+    config = make_config()
+    config.skills.url_fetch = {"enabled": False}
+    disabled = AgentApplication(config, data_dir=str(tmp_path / "disabled"))
+    assert disabled.skills.get("url_fetch") is None
+
+    config.skills.url_fetch = {"enabled": True, "max_chars": 777}
+    enabled = AgentApplication(config, data_dir=str(tmp_path / "enabled"))
+    registration = enabled.skills.get("url_fetch")
+    assert registration is not None
+    assert registration.skill.schema["properties"]["max_chars"]["maximum"] == 777
+
+
 async def test_unauthorized_dm_never_reaches_runtime(tmp_path) -> None:
     app = _app(tmp_path)
     fake = FakeTransport()

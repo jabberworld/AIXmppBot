@@ -149,12 +149,28 @@ def _cross_validate(config: AppConfig) -> None:
 
         load_rest_definitions(config.skills.rest)
 
+    _cross_validate_url_fetch(config)
     _cross_validate_tasks(config)
     _cross_validate_room_presence_triggers(config)
     _cross_validate_presence_triggers(config)
     _cross_validate_webhooks(config)
     _cross_validate_pubsub(config)
     _cross_validate_mcp(config)
+
+
+def _cross_validate_url_fetch(config: AppConfig) -> None:
+    raw = config.skills.url_fetch
+    if not raw:
+        return
+    enabled = raw.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise ConfigError("skills.url_fetch.enabled must be a boolean.")
+    if "max_chars" in raw:
+        value = raw["max_chars"]
+        if isinstance(value, bool) or not isinstance(value, int) or not 500 <= value <= 60000:
+            raise ConfigError(
+                "skills.url_fetch.max_chars must be an integer between 500 and 60000."
+            )
 
 
 def _cross_validate_mcp(config: AppConfig) -> None:
