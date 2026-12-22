@@ -75,8 +75,10 @@ class RoomPresenceTriggerSkill(BaseSkill):
                 return SkillResult.failure(tr.t("room.trigger.usage.delete"))
             ok, error = self.service.delete(
                 owner_jid=context.jid,
+                actor_key=context.actor_key,
                 room_jid=context.room_jid,
                 trigger_id=trigger_id,
+                is_moderator=context.is_room_moderator,
             )
             if not ok:
                 return SkillResult.failure(tr.t("room.trigger.error", error=error))
@@ -121,6 +123,7 @@ class RoomPresenceTriggerSkill(BaseSkill):
             owner_nick="",
             room_jid=context.room_jid,
             trigger=trigger,
+            actor_key=context.actor_key,
         )
         if stored is None:
             return SkillResult.failure(tr.t("room.trigger.error", error=error))

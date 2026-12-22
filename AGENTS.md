@@ -148,7 +148,10 @@ errors, so regressions should be treated as failures.
   tasks live in `scheduled_task_defs` (SQLite) or `data/state/dynamic_tasks.json`,
   are scoped to the owner JID or room, limited to 20 per scope, and are managed
   by `ScheduleService` / the `schedule_task` skill; room use requires the
-  `schedule_tasks` room action (default owner+admin). `notify_if_away` tasks
+  `schedule_tasks` room action (default owner+admin). Stable `owner_key`
+  (`jid:`/`occ:`) identifies creators; deletion is allowed for the creator or a
+  room moderator (`owner`/`admin`/bot admin), while `member` grantees only delete
+  their own. `notify_if_away` tasks
   queue missed reminders for their creator (same channel) with optional config
   `notify_jid`/`notify_nick`; state lives in `data/state/missed_reminders.json`.
   `next_run`/`last_run`
@@ -181,6 +184,9 @@ errors, so regressions should be treated as failures.
 - Advanced MUC surface: `/subject` and `/invite` are room-permission-gated;
   incoming invites notify bot admins instead of auto-joining, and subject
   changes are recorded in the room transcript. Moderation is staged.
+- Dynamic room triggers store a stable `owner_key` (real JID / XEP-0421
+  occupant ID); creator or room moderator may delete, other `member` grantees
+  cannot. Anonymous nick-only identities fail closed (moderator-only deletion).
 - Presence triggers (`runtime/presence_triggers.py`) fire once on an authorized
   contact's online/offline transition. Initial presence after startup only
   records state for DM triggers. MUC occupancy is tracked in

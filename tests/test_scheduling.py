@@ -297,12 +297,14 @@ def test_sqlite_task_store_roundtrip(tmp_path: Path) -> None:
         owner_scope="users/alice",
         owner_jid="alice@example.com",
         created_at="2026-01-01T12:00:00+00:00",
+        owner_key="jid:alice@example.com",
     )
     store.add(stored)
     loaded = store.load()
     assert len(loaded) == 1
     assert loaded[0].task.id == "dyn_test"
     assert loaded[0].task.timezone == "Europe/Moscow"
+    assert loaded[0].owner_key == "jid:alice@example.com"
     assert loaded[0].task.notify_if_away is True
     assert loaded[0].task.notify_jid == "alice@example.com"
     assert loaded[0].task.notify_nick == "Alice"
@@ -310,3 +312,116 @@ def test_sqlite_task_store_roundtrip(tmp_path: Path) -> None:
     assert loaded[0].task.pm_occupant_id == "abc"
     assert store.delete("dyn_test")
     assert store.load() == []
+
+
+async def test_room_task_deletion_owner_and_moderator(tmp_path: Path) -> None:
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    service, _, _ = _service(tmp_path, now=now)
+    room = "room@conference.example.com"
+    stored, error = service.create(
+        jid=f"{room}/Alice",
+        room_jid=room,
+        prompt="greet",
+        interval_seconds=120,
+        actor_key="jid:alice@example.com",
+    )
+    assert error == "" and stored is not None
+    assert stored.owner_key == "jid:alice@example.com"
+    assert not service.delete(
+        jid=f"{room}/Bob",
+        room_jid=room,
+        task_id=stored.task.id,
+        actor_key="jid:bob@example.com",
+    )
+    assert service.delete(
+        jid=f"{room}/Alice",
+        room_jid=room,
+        task_id=stored.task.id,
+        actor_key="jid:alice@example.com",
+    )
+
+    second, _ = service.create(
+        jid=f"{room}/Alice",
+        room_jid=room,
+        prompt="greet 2",
+        interval_seconds=120,
+        actor_key="jid:alice@example.com",
+    )
+    assert second is not None
+    assert service.delete(
+        jid=f"{room}/Owner",
+        room_jid=room,
+        task_id=second.task.id,
+        actor_key="jid:owner@example.com",
+        is_moderator=True,
+    )
+
+
+async def test_room_task_legacy_synthetic_owner_requires_moderator(tmp_path: Path) -> None:
+    from agent.storage.tasks import StoredTask
+
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    service, _, store = _service(tmp_path, now=now)
+    room = "room@conference.example.com"
+    task = StoredTask(
+        task=TaskConfig(
+            id="legacy-room",
+            prompt="legacy",
+            room_jid=room,
+            interval_seconds=120,
+        ),
+        owner_scope=service.layout.scope_for_room(room),
+        owner_jid=f"{room}/Alice",
+        created_at="2026-01-01T00:00:00+00:00",
+    )
+    store.add(task)
+    assert not service.delete(
+        jid=f"{room}/Alice",
+        room_jid=room,
+        task_id="legacy-room",
+        actor_key="jid:alice@example.com",
+    )
+    assert service.delete(
+        jid=f"{room}/Owner",
+        room_jid=room,
+        task_id="legacy-room",
+        actor_key="jid:owner@example.com",
+        is_moderator=True,
+    )
+
+
+async def test_schedule_skill_passes_owner_and_moderator(tmp_path: Path) -> None:
+    from agent.security.room_permissions import RoomAction
+    from agent.skills.base import SkillContext
+
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    service, _, _ = _service(tmp_path, now=now)
+    skill = ScheduleTaskSkill(service)
+    room = "room@conference.example.com"
+    creator = SkillContext(
+        jid=f"{room}/Alice",
+        room_jid=room,
+        room_actions=frozenset({RoomAction.SCHEDULE_TASKS}),
+        actor_key="jid:alice@example.com",
+    )
+    created = await skill.execute(
+        {"action": "create", "prompt": "greet", "interval_seconds": 120}, creator
+    )
+    assert created.ok
+    task_id = created.data["task_id"]
+    other = SkillContext(
+        jid=f"{room}/Bob",
+        room_jid=room,
+        room_actions=frozenset({RoomAction.SCHEDULE_TASKS}),
+        actor_key="jid:bob@example.com",
+    )
+    denied = await skill.execute({"action": "delete", "task_id": task_id}, other)
+    assert not denied.ok
+    owner = SkillContext(
+        jid=f"{room}/Owner",
+        room_jid=room,
+        room_actions=frozenset({RoomAction.SCHEDULE_TASKS}),
+        actor_key="jid:owner@example.com",
+        affiliation="owner",
+    )
+    assert (await skill.execute({"action": "delete", "task_id": task_id}, owner)).ok

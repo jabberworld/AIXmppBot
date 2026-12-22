@@ -41,6 +41,7 @@ class StoredRoomTrigger:
     owner_jid: str
     owner_nick: str
     created_at: str
+    owner_key: str = ""
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -48,6 +49,7 @@ class StoredRoomTrigger:
             "owner_jid": self.owner_jid,
             "owner_nick": self.owner_nick,
             "created_at": self.created_at,
+            "owner_key": self.owner_key,
         }
 
     @classmethod
@@ -57,6 +59,7 @@ class StoredRoomTrigger:
             owner_jid=str(data.get("owner_jid", "")),
             owner_nick=str(data.get("owner_nick", "")),
             created_at=str(data.get("created_at", "")),
+            owner_key=str(data.get("owner_key", "") or ""),
         )
 
 
@@ -184,6 +187,7 @@ class RoomPresenceTriggerService:
         owner_nick: str,
         room_jid: str,
         trigger: RoomPresenceTriggerConfig,
+        actor_key: str = "",
     ) -> tuple[StoredRoomTrigger | None, str]:
         if trigger.room_jid.lower() != room_jid.strip().lower():
             return None, "Trigger room does not match the current room."
@@ -198,11 +202,20 @@ class RoomPresenceTriggerService:
             owner_jid=owner_jid.strip(),
             owner_nick=owner_nick.strip(),
             created_at=self.clock().isoformat(),
+            owner_key=actor_key.strip() or _legacy_owner_key(owner_jid, room_jid),
         )
         self.store.add(stored)
         return stored, ""
 
-    def delete(self, *, owner_jid: str, room_jid: str, trigger_id: str) -> tuple[bool, str]:
+    def delete(
+        self,
+        *,
+        owner_jid: str = "",
+        room_jid: str,
+        trigger_id: str,
+        actor_key: str = "",
+        is_moderator: bool = False,
+    ) -> tuple[bool, str]:
         room = room_jid.strip().lower()
         stored = next(
             (item for item in self.store.for_room(room) if item.trigger.id == trigger_id),
@@ -210,8 +223,11 @@ class RoomPresenceTriggerService:
         )
         if stored is None:
             return False, "Only dynamic triggers can be deleted."
-        if not _same_owner(stored.owner_jid, owner_jid):
-            return False, "Only the creator can delete this trigger."
+        if not is_moderator:
+            stored_key = stored.owner_key or _legacy_owner_key(stored.owner_jid, room)
+            actor = actor_key.strip() or _legacy_owner_key(owner_jid, room)
+            if not stored_key or not actor or stored_key != actor:
+                return False, "Only the creator or a room moderator can delete this trigger."
         self.store.remove(trigger_id)
         return True, ""
 
@@ -383,10 +399,16 @@ def _parse_date(value: str) -> date:
         raise ConfigError(f"Invalid date: {value!r}") from exc
 
 
-def _same_owner(left: str, right: str) -> bool:
-    if left.strip().lower() == right.strip().lower():
-        return True
-    return bare_jid(left) == bare_jid(right)
+def _legacy_owner_key(owner_jid: str, room_jid: str | None) -> str:
+    """Derive a stable key from legacy data; synthetic room/nick is unknown."""
+    text = owner_jid.strip().lower()
+    if not text:
+        return ""
+    if room_jid and text.startswith(room_jid.strip().lower() + "/"):
+        return ""
+    if "@" in text and not text.startswith("occ:"):
+        return f"jid:{bare_jid(text)}"
+    return ""
 
 
 def new_trigger_id() -> str:

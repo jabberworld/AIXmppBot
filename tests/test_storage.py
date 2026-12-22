@@ -247,3 +247,38 @@ async def test_deferred_queue_uses_sqlite_store(tmp_path: Path) -> None:
 
     restored = DeferredQueue(None, DeferredConfig(), store=SQLiteDeferredStore(database))
     assert restored.load().tasks[task.id].payload == "hello"
+
+
+def test_schema_v5_adds_task_owner_key_without_losing_rows(tmp_path: Path) -> None:
+    import sqlite3
+
+    from agent.storage.schema import MIGRATIONS, SCHEMA_VERSION
+    from agent.storage.tasks import SQLiteTaskDefinitionStore
+
+    path = tmp_path / "legacy.db"
+    connection = sqlite3.connect(str(path))
+    connection.execute(
+        "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
+    )
+    for version in range(1, 5):
+        MIGRATIONS[version](connection)
+        connection.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+            (version, "2026-01-01T00:00:00Z"),
+        )
+    connection.execute(
+        "INSERT INTO scheduled_task_defs (id, owner_scope, owner_jid, prompt, kind, created_at) "
+        "VALUES ('old', 'rooms/room', 'room@conference.example.com/Alice', 'old task', 'interval', "
+        "'2026-01-01T00:00:00Z')"
+    )
+    connection.commit()
+    connection.close()
+
+    database = Database(path)
+    database.initialize()
+    assert SCHEMA_VERSION >= 5
+    assert database.fetchone("SELECT MAX(version) FROM schema_migrations") == (SCHEMA_VERSION,)
+    loaded = SQLiteTaskDefinitionStore(database).load()
+    assert len(loaded) == 1
+    assert loaded[0].task.id == "old"
+    assert loaded[0].owner_key == ""

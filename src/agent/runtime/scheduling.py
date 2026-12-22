@@ -57,6 +57,7 @@ class ScheduleService:
         pm_identity: str = "",
         pm_occupant_id: str = "",
         visibility: str = "private",
+        actor_key: str = "",
     ) -> tuple[StoredTask | None, str]:
         owner_jid = jid.strip()
         jid = bare_jid(jid)
@@ -139,6 +140,8 @@ class ScheduleService:
             owner_scope=owner_scope,
             owner_jid=owner_jid if room_jid else jid,
             created_at=now.isoformat(),
+            owner_key=actor_key.strip()
+            or _legacy_owner_key(owner_jid if room_jid else jid, room_jid),
         )
         try:
             self.scheduler.add_task(task)
@@ -164,9 +167,10 @@ class ScheduleService:
         task_id: str,
         enabled: bool,
         pm_identity: str = "",
+        actor_key: str = "",
     ) -> tuple[StoredTask | None, str]:
         owner_jid = jid.strip()
-        owner_key = _owner_key(owner_jid, room_jid)
+        owner_key = actor_key.strip() or _legacy_owner_key(owner_jid, room_jid)
         scope = (
             self.layout.scope_for_room_pm(room_jid or "", pm_identity)
             if room_jid and pm_identity
@@ -186,7 +190,8 @@ class ScheduleService:
         )
         if stored is None:
             return None, "Scheduled task not found."
-        if _owner_key(stored.owner_jid, room_jid) != owner_key:
+        stored_key = stored.owner_key or _legacy_owner_key(stored.owner_jid, room_jid)
+        if not stored_key or not owner_key or stored_key != owner_key:
             return None, "Only the task creator can change this setting."
         task = stored.task.model_copy(update={"notify_if_away": enabled})
         updated = StoredTask(
@@ -194,6 +199,7 @@ class ScheduleService:
             owner_scope=stored.owner_scope,
             owner_jid=stored.owner_jid,
             created_at=stored.created_at,
+            owner_key=stored.owner_key,
         )
         try:
             self.scheduler.update_task(task)
@@ -224,8 +230,16 @@ class ScheduleService:
         return self.list_for_scope(scope)
 
     def delete(
-        self, *, jid: str, room_jid: str | None, task_id: str, pm_identity: str = ""
+        self,
+        *,
+        jid: str,
+        room_jid: str | None,
+        task_id: str,
+        pm_identity: str = "",
+        actor_key: str = "",
+        is_moderator: bool = False,
     ) -> bool:
+        raw_jid = jid
         jid = bare_jid(jid)
         scope = (
             self.layout.scope_for_room_pm(room_jid or "", pm_identity)
@@ -246,17 +260,27 @@ class ScheduleService:
         )
         if stored is None:
             return False
+        if not is_moderator:
+            stored_key = stored.owner_key or _legacy_owner_key(stored.owner_jid, room_jid)
+            actor = actor_key.strip() or _legacy_owner_key(raw_jid, room_jid)
+            if not stored_key or not actor or stored_key != actor:
+                return False
         self.scheduler.remove_task(task_id)
         self.store.delete(task_id)
         log.info("Deleted scheduled task %s from %s", task_id, scope)
         return True
 
 
-def _owner_key(jid: str, room_jid: str | None) -> str:
+def _legacy_owner_key(jid: str, room_jid: str | None) -> str:
+    """Stable owner key for legacy rows; synthetic room/nick is unknown."""
     raw = jid.strip().lower()
+    if not raw:
+        return ""
     if room_jid and raw.startswith(room_jid.strip().lower() + "/"):
-        return raw
-    return bare_jid(raw)
+        return ""
+    if "@" in raw:
+        return f"jid:{bare_jid(raw)}"
+    return ""
 
 
 def _parse_at(value: str, tz: tzinfo) -> datetime:

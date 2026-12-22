@@ -781,3 +781,53 @@ async def test_dm_pending_ttrss_secret_bypasses_llm_and_history(tmp_path) -> Non
     assert client.calls == []
     session = runtime._session(runtime.dm_scope("alice@example.com"), budget=1000)  # noqa: SLF001
     assert session.events == []
+
+
+async def test_runtime_actor_keys_and_pm_dev_detection(tmp_path) -> None:
+    runtime, client, _, _ = _runtime(tmp_path)
+    assert runtime._actor_key(jid="alice@example.com") == "jid:alice@example.com"  # noqa: SLF001
+    assert (
+        runtime._actor_key(  # noqa: SLF001
+            jid="room@conference.example.com/Alice",
+            room_jid="room@conference.example.com",
+            real_jid="alice@example.com",
+        )
+        == "jid:alice@example.com"
+    )
+    assert (
+        runtime._actor_key(  # noqa: SLF001
+            jid="room@conference.example.com/Alice",
+            room_jid="room@conference.example.com",
+            anonymous=True,
+            occupant_id="occ-1",
+        )
+        == "occ:occ-1"
+    )
+    assert (
+        runtime._actor_key(  # noqa: SLF001
+            jid="room@conference.example.com/Alice",
+            room_jid="room@conference.example.com",
+            anonymous=True,
+        )
+        == ""
+    )
+    assert (
+        runtime._actor_key(  # noqa: SLF001
+            jid="room@conference.example.com/Alice",
+            room_jid="room@conference.example.com",
+            anonymous=True,
+        )
+        == ""
+    )  # nick-only fallback is intentionally unstable
+
+    room = RoomConfig(jid="room@conference.example.com", nick="Agent")
+    reply = await runtime.handle_muc_pm(
+        room,
+        f"{room.jid}/Admin",
+        "/debug",
+        real_jid="admin@example.com",
+        nick="Admin",
+        affiliation="member",
+    )
+    assert reply is not None and "Test Agent" in reply
+    assert client.calls == []

@@ -101,6 +101,8 @@ class ScheduleTaskSkill(BaseSkill):
                 room_jid=context.room_jid,
                 task_id=task_id,
                 pm_identity=context.pm_identity,
+                actor_key=context.actor_key,
+                is_moderator=context.is_room_moderator,
             ):
                 return SkillResult.success(tr.t("schedule.deleted", id=task_id), task_id=task_id)
             return SkillResult.failure(tr.t("schedule.not_found", id=task_id))
@@ -140,6 +142,7 @@ class ScheduleTaskSkill(BaseSkill):
             pm_identity=context.pm_identity,
             pm_occupant_id=context.pm_occupant_id,
             visibility=visibility,
+            actor_key=context.actor_key,
         )
         if stored is None:
             return SkillResult.failure(tr.t("schedule.error", error=error))
@@ -167,6 +170,7 @@ class ScheduleTaskSkill(BaseSkill):
             task_id=task_id,
             enabled=enabled,
             pm_identity=context.pm_identity,
+            actor_key=context.actor_key,
         )
         if stored is None:
             return SkillResult.failure(tr.t("schedule.error", error=error))

@@ -17,6 +17,7 @@ class StoredTask:
     owner_scope: str
     owner_jid: str
     created_at: str
+    owner_key: str = ""
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -24,6 +25,7 @@ class StoredTask:
             "owner_scope": self.owner_scope,
             "owner_jid": self.owner_jid,
             "created_at": self.created_at,
+            "owner_key": self.owner_key,
         }
 
     @classmethod
@@ -33,6 +35,7 @@ class StoredTask:
             owner_scope=str(data.get("owner_scope", "")),
             owner_jid=str(data.get("owner_jid", "")),
             created_at=str(data.get("created_at", "")),
+            owner_key=str(data.get("owner_key", "") or ""),
         )
 
 
@@ -100,7 +103,7 @@ class SQLiteTaskDefinitionStore:
             rows = connection.execute(
                 "SELECT id, owner_scope, owner_jid, target_jid, room_jid, prompt, "
                 "kind, schedule, interval_seconds, run_at, timezone, enabled, created_at, "
-                "notify_if_away, notify_jid, notify_nick, pm_nick, pm_occupant_id "
+                "notify_if_away, notify_jid, notify_nick, pm_nick, pm_occupant_id, owner_key "
                 "FROM scheduled_task_defs ORDER BY created_at, id"
             ).fetchall()
         tasks: list[StoredTask] = []
@@ -128,6 +131,7 @@ class SQLiteTaskDefinitionStore:
                         owner_scope=str(row[1]),
                         owner_jid=str(row[2]),
                         created_at=str(row[12]),
+                        owner_key=str(row[18] or ""),
                     )
                 )
             except Exception:  # noqa: BLE001 - skip corrupt row
@@ -141,8 +145,8 @@ class SQLiteTaskDefinitionStore:
                 "INSERT OR REPLACE INTO scheduled_task_defs "
                 "(id, owner_scope, owner_jid, target_jid, room_jid, prompt, kind, "
                 "schedule, interval_seconds, run_at, timezone, enabled, created_at, "
-                "notify_if_away, notify_jid, notify_nick, pm_nick, pm_occupant_id) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "notify_if_away, notify_jid, notify_nick, pm_nick, pm_occupant_id, owner_key) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     task.id,
                     stored.owner_scope,
@@ -162,6 +166,7 @@ class SQLiteTaskDefinitionStore:
                     task.notify_nick,
                     task.pm_nick,
                     task.pm_occupant_id,
+                    stored.owner_key,
                 ),
             )
             connection.commit()

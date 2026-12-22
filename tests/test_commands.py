@@ -130,3 +130,58 @@ def test_raw_returns_captured_stanza_for_dev_with_flag(config, layout, session_s
 
     missing = handler.dispatch("/raw", _context(config, session, is_dev=True))
     assert missing is not None and "unavailable" in missing.reply.lower()
+
+
+def test_delete_commands_pass_actor_and_moderator_flags(config, layout, session_store) -> None:
+    from agent.config.models import RoomConfig
+    from agent.security.room_permissions import RoomPermissionPolicy
+
+    calls: list[dict[str, object]] = []
+
+    class Scheduler:
+        def delete(self, **kwargs: object) -> bool:
+            calls.append(("task", kwargs))
+            return True
+
+    class Triggers:
+        def delete(self, **kwargs: object) -> tuple[bool, str]:
+            calls.append(("trigger", kwargs))
+            return True, ""
+
+    room = RoomConfig(
+        jid="room@conference.example.com",
+        permissions={
+            "schedule_tasks": ["owner", "admin", "member"],
+            "manage_triggers": ["owner", "admin", "member"],
+        },
+    )
+    session = _session(layout, session_store)
+    base = _context(config, session)
+    base.current_room = room
+    base.room_permissions = RoomPermissionPolicy.from_room(room)
+    base.actor_key = "jid:alice@example.com"
+    base.is_dev = False
+    base.affiliation = "member"
+    base.scheduling = Scheduler()
+    base.room_triggers = Triggers()
+    handler = CommandHandler(config)
+    assert handler.dispatch("/task delete t1", base) is not None
+    assert handler.dispatch("/trigger delete tr1", base) is not None
+    assert calls[0][0] == "task"
+    assert calls[0][1]["actor_key"] == "jid:alice@example.com"
+    assert calls[0][1]["is_moderator"] is False
+    assert calls[1][0] == "trigger"
+    assert calls[1][1]["actor_key"] == "jid:alice@example.com"
+    assert calls[1][1]["is_moderator"] is False
+
+    owner = _context(config, session)
+    owner.current_room = room
+    owner.room_permissions = RoomPermissionPolicy.from_room(room)
+    owner.actor_key = "jid:owner@example.com"
+    owner.affiliation = "admin"
+    owner.scheduling = Scheduler()
+    owner.room_triggers = Triggers()
+    assert handler.dispatch("/task delete t2", owner) is not None
+    assert calls[2][1]["is_moderator"] is True
+    assert handler.dispatch("/trigger delete tr2", owner) is not None
+    assert calls[3][1]["is_moderator"] is True

@@ -537,6 +537,7 @@ async def test_muc_reply_sent_to_room(tmp_path, monkeypatch) -> None:
         anonymous=False,
         affiliation="",
         nick="",
+        occupant_id="",
     ):
         return "room answer"
 

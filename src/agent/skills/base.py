@@ -100,6 +100,11 @@ class SkillContext:
     pm_identity: str = ""
     pm_nick: str = ""
     pm_occupant_id: str = ""
+    #: Stable identity of the requester for ownership checks (see runtime).
+    actor_key: str = ""
+    #: Sender's MUC affiliation and whether they are a bot administrator.
+    affiliation: str = ""
+    is_dev: bool = False
     #: 0 for the main agent, 1 inside a sub-agent (max depth is 1).
     agent_depth: int = 0
     #: Skills the current agent may execute. ``None`` means all enabled skills.
@@ -108,6 +113,14 @@ class SkillContext:
     def can_room(self, action: RoomAction) -> bool:
         """Whether the current sender may perform *action* in this room."""
         return action in self.room_actions
+
+    @property
+    def is_room_moderator(self) -> bool:
+        """Room owner/admin or bot admin (moderation is still gated by policy)."""
+        return bool(
+            self.room_jid
+            and (self.is_dev or self.affiliation.strip().lower() in {"owner", "admin"})
+        )
 
     def redact(self, text: str) -> str:
         return self.redactor.redact(text) if self.redactor else text

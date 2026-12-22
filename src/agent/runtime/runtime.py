@@ -190,6 +190,9 @@ class AgentRuntime:
         pm_identity: str = "",
         pm_nick: str = "",
         pm_occupant_id: str = "",
+        actor_key: str = "",
+        affiliation: str = "",
+        is_dev: bool = False,
         agent_depth: int = 0,
         allowed_skills: set[str] | None = None,
         agent_data: dict[str, object] | None = None,
@@ -210,6 +213,9 @@ class AgentRuntime:
             pm_identity=pm_identity,
             pm_nick=pm_nick,
             pm_occupant_id=pm_occupant_id,
+            actor_key=actor_key,
+            affiliation=affiliation,
+            is_dev=is_dev,
             credential_store=self.credentials,
             personas=self.personas,
             subagents=self.subagents,
@@ -223,6 +229,37 @@ class AgentRuntime:
             allowed_skills=allowed_skills,
             data=data,
         )
+
+    @staticmethod
+    def _actor_key(
+        *,
+        jid: str = "",
+        room_jid: str | None = None,
+        real_jid: str = "",
+        anonymous: bool = False,
+        occupant_id: str = "",
+    ) -> str:
+        """Return a stable ownership key for the requester, or '' if unknown.
+
+        Real JIDs and XEP-0421 occupant IDs are stable across reconnects/nick
+        changes. A nick-only anonymous identity is intentionally not trusted
+        (empty key) so non-moderators cannot delete by nick spoofing.
+        """
+        if room_jid is None:
+            bare = bare_jid(jid)
+            return f"jid:{bare}" if bare else ""
+        if real_jid.strip():
+            return f"jid:{bare_jid(real_jid)}"
+        candidate = jid.strip()
+        if (
+            not anonymous
+            and candidate
+            and not candidate.lower().startswith(room_jid.strip().lower() + "/")
+        ):
+            return f"jid:{bare_jid(candidate)}"
+        if occupant_id.strip():
+            return f"occ:{occupant_id.strip()}"
+        return ""
 
     def has_pending_secret(self, jid: str, *, room_jid: str | None = None) -> bool:
         """Whether a service is waiting for a secret in this DM/room scope."""
@@ -287,6 +324,8 @@ class AgentRuntime:
             scope,
             room=None,
             quota_actor=bare_jid(jid),
+            actor_jid=jid,
+            actor_key=self._actor_key(jid=jid),
         )
         if command_result is not None:
             return command_result
@@ -303,6 +342,8 @@ class AgentRuntime:
                 extra_instructions="",
                 images=bundle.images if bundle is not None else None,
                 quota_actor=bare_jid(jid),
+                actor_jid=jid,
+                actor_key=self._actor_key(jid=jid),
             )
             self._record_usage(scope, outcome)
             self._persist_transcript(session, outcome.transcript)
@@ -331,6 +372,7 @@ class AgentRuntime:
         anonymous: bool = False,
         affiliation: str = "",
         nick: str = "",
+        occupant_id: str = "",
     ) -> str | None:
         """Handle a MUC message. Returns reply text or ``None`` if ignored."""
         decision = self.authorizer.check_room(
@@ -353,6 +395,13 @@ class AgentRuntime:
             return None
 
         scope = self.room_scope(room.jid)
+        actor_key = self._actor_key(
+            jid=sender_jid,
+            room_jid=room.jid,
+            anonymous=anonymous,
+            occupant_id=occupant_id,
+        )
+        actor_jid = "" if anonymous else sender_jid
         session = self._session(
             scope,
             budget=room.history_token_budget or self.config.llm.muc_history_token_budget,
@@ -378,6 +427,8 @@ class AgentRuntime:
                 affiliation=affiliation,
                 room_permissions=RoomPermissionPolicy.from_room(room),
                 quota_actor=sender_jid if anonymous else bare_jid(sender_jid),
+                actor_jid=actor_jid,
+                actor_key=actor_key,
             )
             if command_result is not None:
                 return command_result
@@ -408,6 +459,8 @@ class AgentRuntime:
                 images=bundle.images if bundle is not None else None,
                 affiliation=affiliation,
                 quota_actor=sender_jid if anonymous else bare_jid(sender_jid),
+                actor_jid=actor_jid,
+                actor_key=actor_key,
             )
             self._record_usage(scope, outcome)
             self._persist_transcript(session, outcome.transcript)
@@ -468,6 +521,14 @@ class AgentRuntime:
             log.debug("Ignoring unknown slash message from %s in %s", sender_jid, room.jid)
             return None
         identity = self._pm_identity(room, real_jid=real_jid, nick=nick, occupant_id=occupant_id)
+        actor_key = self._actor_key(
+            jid=f"{room.jid}/{nick}",
+            room_jid=room.jid,
+            real_jid=real_jid,
+            anonymous=anonymous,
+            occupant_id=occupant_id,
+        )
+        actor_jid = real_jid
         scope = self.layout.scope_for_room_pm(room.jid, identity)
         session = self._session(scope, budget=self.config.llm.dm_history_token_budget)
         public = self._session(
@@ -491,6 +552,8 @@ class AgentRuntime:
                 quota_actor=sender_jid,
                 pm_identity=identity,
                 pm_nick=nick,
+                actor_jid=actor_jid,
+                actor_key=actor_key,
             )
             if command_result is not None:
                 return command_result
@@ -516,6 +579,8 @@ class AgentRuntime:
                 pm_nick=nick,
                 pm_occupant_id=occupant_id,
                 context_events=public.events,
+                actor_jid=actor_jid,
+                actor_key=actor_key,
             )
             self._record_usage(scope, outcome)
             self._persist_transcript(session, outcome.transcript)
@@ -604,6 +669,7 @@ class AgentRuntime:
             pm_nick=pm_nick,
             pm_occupant_id=pm_occupant_id,
             context_events=context_events,
+            actor_key=f"scheduler:{task_id}",
         )
         self._record_usage(scope, outcome)
         self._persist_transcript(session, outcome.transcript)
@@ -666,6 +732,8 @@ class AgentRuntime:
         pm_nick: str = "",
         pm_occupant_id: str = "",
         context_events: list[SessionEvent] | None = None,
+        actor_jid: str = "",
+        actor_key: str = "",
     ) -> LoopOutcome:
         await self._maybe_compact(session)
 
@@ -724,9 +792,11 @@ class AgentRuntime:
             max_tokens=max_tokens,
             quota=quota_guard,
         )
+        effective_actor_jid = actor_jid or jid
+        is_dev = self.authorizer.is_dev(effective_actor_jid)
         room_actions = (
             RoomPermissionPolicy.from_room(room).allowed_actions(
-                affiliation=affiliation, is_dev=self.authorizer.is_dev(jid)
+                affiliation=affiliation, is_dev=is_dev
             )
             if room is not None
             else frozenset()
@@ -740,6 +810,9 @@ class AgentRuntime:
             pm_identity=pm_identity,
             pm_nick=pm_nick,
             pm_occupant_id=pm_occupant_id,
+            actor_key=actor_key,
+            affiliation=affiliation,
+            is_dev=is_dev,
             allowed_skills=allowed,
             agent_data={"quota_guard": quota_guard},
         )
@@ -841,9 +914,10 @@ class AgentRuntime:
         self.pending.pop(scope)
         if verdict == "no":
             return self.translator.t("runtime.cancelled")
+        is_dev = self.authorizer.is_dev(jid)
         room_actions = (
             RoomPermissionPolicy.from_room(room).allowed_actions(
-                affiliation=affiliation, is_dev=self.authorizer.is_dev(jid)
+                affiliation=affiliation, is_dev=is_dev
             )
             if room is not None
             else frozenset()
@@ -986,6 +1060,8 @@ class AgentRuntime:
         quota_actor: str = "",
         pm_identity: str = "",
         pm_nick: str = "",
+        actor_jid: str = "",
+        actor_key: str = "",
     ) -> str | None:
         usage = self.usage_for(scope)
         quota_snapshot: QuotaSnapshot | None = None
@@ -1013,7 +1089,8 @@ class AgentRuntime:
             session=session,
             config=self.config,
             jid=jid,
-            is_dev=self.authorizer.is_dev(jid),
+            is_dev=self.authorizer.is_dev(actor_jid or jid),
+            actor_key=actor_key,
             tier="standard",
             usage_input=usage.input_tokens,
             usage_output=usage.output_tokens,

@@ -15,6 +15,7 @@ from agent.runtime.room_triggers import (
     RoomPresenceTriggerService,
     RoomPresenceTriggerStore,
     RoomTriggerStateStore,
+    StoredRoomTrigger,
     validate_room_trigger,
 )
 from agent.security.room_permissions import RoomAction
@@ -223,3 +224,112 @@ async def test_dynamic_once_trigger_is_removed_after_fire(tmp_path: Path) -> Non
     manager = RoomPresenceTriggerManager([], store, state, runner, UTC)
     assert await manager.handle(_event()) == ["dynamic"]
     assert store.for_room(ROOM) == []
+
+
+async def test_dynamic_trigger_moderation_and_stable_owner_keys(tmp_path: Path) -> None:
+    store = RoomPresenceTriggerStore(tmp_path / "triggers.json")
+    service = RoomPresenceTriggerService([], store, UTC)
+    stored, error = service.create(
+        owner_jid=f"{ROOM}/Alice",
+        owner_nick="Alice",
+        room_jid=ROOM,
+        trigger=_trigger(id="dynamic-mod"),
+        actor_key="jid:alice@example.com",
+    )
+    assert error == "" and stored is not None
+
+    # Another user with a grant cannot delete, even with a synthetic JID.
+    denied, error = service.delete(
+        actor_key="jid:bob@example.com",
+        room_jid=ROOM,
+        trigger_id="dynamic-mod",
+    )
+    assert not denied and "moderator" in error
+    denied, _ = service.delete(
+        actor_key="",
+        room_jid=ROOM,
+        trigger_id="dynamic-mod",
+    )
+    assert not denied
+    # Owner/admin/bot-admin moderation bypasses creator checks.
+    assert service.delete(
+        actor_key="jid:owner@example.com",
+        room_jid=ROOM,
+        trigger_id="dynamic-mod",
+        is_moderator=True,
+    )[0]
+
+    # Legacy synthetic room/nick cannot prove ownership to non-moderators.
+    legacy = StoredRoomTrigger(
+        trigger=_trigger(id="legacy"),
+        owner_jid=f"{ROOM}/Alice",
+        owner_nick="Alice",
+        created_at="2026-01-01T00:00:00+00:00",
+    )
+    store.add(legacy)
+    assert not service.delete(
+        actor_key="jid:alice@example.com", room_jid=ROOM, trigger_id="legacy"
+    )[0]
+    assert service.delete(
+        actor_key="jid:owner@example.com",
+        room_jid=ROOM,
+        trigger_id="legacy",
+        is_moderator=True,
+    )[0]
+
+
+async def test_dynamic_trigger_legacy_real_jid_owner_can_delete(tmp_path: Path) -> None:
+    store = RoomPresenceTriggerStore(tmp_path / "triggers.json")
+    service = RoomPresenceTriggerService([], store, UTC)
+    store.add(
+        StoredRoomTrigger(
+            trigger=_trigger(id="legacy-real"),
+            owner_jid="alice@example.com",
+            owner_nick="Alice",
+            created_at="2026-01-01T00:00:00+00:00",
+        )
+    )
+    assert service.delete(
+        actor_key="jid:alice@example.com", room_jid=ROOM, trigger_id="legacy-real"
+    )[0]
+
+
+async def test_trigger_skill_creator_and_moderation(tmp_path: Path) -> None:
+    store = RoomPresenceTriggerStore(tmp_path / "triggers.json")
+    service = RoomPresenceTriggerService([], store, UTC)
+    skill = RoomPresenceTriggerSkill(service)
+    actions = frozenset({RoomAction.MANAGE_TRIGGERS})
+    creator = SkillContext(
+        jid=f"{ROOM}/Alice",
+        room_jid=ROOM,
+        room_actions=actions,
+        actor_key="jid:alice@example.com",
+    )
+    created = await skill.execute(
+        {
+            "action": "create",
+            "nick": "Alice",
+            "recurrence": "once",
+            "start_at": "2026-12-01T06:00:00+00:00",
+            "end_at": "2026-12-01T12:00:00+00:00",
+            "prompt": "Congratulate {nick}",
+        },
+        creator,
+    )
+    assert created.ok
+    trigger_id = created.data["trigger_id"]
+    other = SkillContext(
+        jid=f"{ROOM}/Bob",
+        room_jid=ROOM,
+        room_actions=actions,
+        actor_key="jid:bob@example.com",
+    )
+    assert not (await skill.execute({"action": "delete", "trigger_id": trigger_id}, other)).ok
+    owner = SkillContext(
+        jid=f"{ROOM}/Owner",
+        room_jid=ROOM,
+        room_actions=actions,
+        actor_key="jid:owner@example.com",
+        affiliation="owner",
+    )
+    assert (await skill.execute({"action": "delete", "trigger_id": trigger_id}, owner)).ok

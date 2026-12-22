@@ -79,6 +79,8 @@ class CommandContext:
     #: Private MUC conversation identity and current nick.
     pm_identity: str = ""
     pm_nick: str = ""
+    #: Stable requester identity for ownership checks (see runtime).
+    actor_key: str = ""
     #: Optional provider returning the last redacted inbound raw stanza for
     #: this conversation (admin-only ``/raw`` diagnostic).
     raw_snapshot: Callable[[], str | None] | None = None
@@ -641,8 +643,10 @@ class CommandHandler:
         trigger_id = args[1].strip()
         ok, error = context.room_triggers.delete(
             owner_jid=context.jid,
+            actor_key=context.actor_key,
             room_jid=room.jid,
             trigger_id=trigger_id,
+            is_moderator=self._is_room_moderator(context),
         )
         if not ok:
             return CommandResult(handled=True, reply=context.tr("room.trigger.error", error=error))
@@ -823,11 +827,20 @@ class CommandHandler:
             room_jid=room_jid,
             task_id=task_id,
             pm_identity=context.pm_identity,
+            actor_key=context.actor_key,
+            is_moderator=self._is_room_moderator(context),
         ):
             return CommandResult(handled=True, reply=context.tr("schedule.deleted", id=task_id))
         return CommandResult(handled=True, reply=context.tr("schedule.not_found", id=task_id))
 
     # -- room permissions -------------------------------------------------
+
+    @staticmethod
+    def _is_room_moderator(context: CommandContext) -> bool:
+        return bool(
+            context.current_room is not None
+            and (context.is_dev or context.affiliation.strip().lower() in {"owner", "admin"})
+        )
 
     def _require_room_action(
         self, context: CommandContext, action: RoomAction

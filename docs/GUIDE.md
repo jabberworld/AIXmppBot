@@ -455,7 +455,7 @@ python -m agent --migrate-storage
 
 - SQL-схема использует TEXT UUID, ISO-время и TEXT JSON без SQLite-only
   `AUTOINCREMENT`;
-- версии схемы — в `schema_migrations`;
+- версии схемы — в `schema_migrations` (текущая v5: `scheduled_task_defs.owner_key`);
 - репозитории за Protocols (`SessionStore`, `MemoryStore`, state stores);
 - поиск памяти будет за интерфейсом (SQLite FTS/LIKE сегодня, MariaDB FULLTEXT
   позже);
@@ -836,6 +836,11 @@ notify_if_away = true
   (cron), `interval_seconds`, `timezone`, `task_id`, `notify_if_away`,
   `visibility` (`private`/`room` только в PM).
 - `action=update` меняет `notify_if_away` у задачи; только создатель.
+- Удалить задачу может создатель или модератор комнаты (`owner`/`admin` либо
+  ботадмин) при наличии права `schedule_tasks`. `member` с выданным правом
+  может удалять только свои задачи. Владелец хранится как стабильный
+  `owner_key` (`jid:…` / `occ:…`); legacy-задачи с синтетическим
+  `room/nick` без стабильного ключа может удалить только модератор.
 - Ровно один из `at` / `delay_seconds` / `schedule` / `interval_seconds`.
 - Лимиты: 20 задач на scope, `interval_seconds >= 60`, prompt <= 1000 символов.
 - Recurring-задачи создаются сразу, без confirmation; одноразовые — тоже.
@@ -894,6 +899,11 @@ prompt = "Поздравь {nick} с днём рождения."
   delete), вручную — `/triggers` и `/trigger delete <id>`.
 - Право `manage_triggers` по умолчанию owner+admin; меняется через
   `/permission set manage_triggers ...` или `room_permissions`.
+- Удалить динамический триггер может его создатель или модератор комнаты
+  (`owner`/`admin`/ботадмин). Чужой `member` с правом `manage_triggers`
+  получает отказ. Владелец — стабильный ключ: real JID (`jid:…`), XEP-0421
+  occupant ID (`occ:…`) или legacy real JID; анонимный ник без XEP-0421 не
+  считается доказательством владения (fail-closed).
 - State: `data/state/room_presence_triggers.json`,
   `data/state/room_trigger_state.json`, occupancy — `data/state/room_presence.json`.
 ### Tiny Tiny RSS

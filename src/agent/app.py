@@ -970,6 +970,7 @@ class AgentApplication:
                 anonymous=event.anonymous,
                 affiliation=event.affiliation,
                 nick=event.nick,
+                occupant_id=event.occupant_id,
             )
         except AgentError as exc:
             log.warning("Agent error handling MUC message in %s: %s", room.jid, exc)
