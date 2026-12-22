@@ -15,6 +15,11 @@ import re
 from typing import Any, Protocol
 
 from agent.errors import AgentError
+from agent.personas.loader import (
+    DEFAULT_TOKENS_PER_MESSAGE,
+    MAX_TOKENS_PER_MESSAGE,
+    MIN_TOKENS_PER_MESSAGE,
+)
 from agent.security.room_permissions import RoomAction
 from agent.skills.base import BaseSkill, SkillContext, SkillResult
 
@@ -55,6 +60,7 @@ class _PersonaWriter(Protocol):
         documents: dict[str, str] | None = None,
         tier: str = "standard",
         skills: list[str] | None = None,
+        max_tokens_per_message: int = DEFAULT_TOKENS_PER_MESSAGE,
     ) -> None: ...
 
     def create_room_persona(
@@ -66,6 +72,7 @@ class _PersonaWriter(Protocol):
         documents: dict[str, str] | None = None,
         tier: str = "standard",
         skills: list[str] | None = None,
+        max_tokens_per_message: int = DEFAULT_TOKENS_PER_MESSAGE,
     ) -> None: ...
 
     def set_active_persona(self, jid: str, name: str) -> None: ...
@@ -122,6 +129,16 @@ class PersonaCreateSkill(BaseSkill):
                 "items": {"type": "string"},
                 "description": "Optional subset of skills this persona may use.",
             },
+            "max_tokens_per_message": {
+                "type": "integer",
+                "minimum": MIN_TOKENS_PER_MESSAGE,
+                "maximum": MAX_TOKENS_PER_MESSAGE,
+                "default": DEFAULT_TOKENS_PER_MESSAGE,
+                "description": (
+                    "Maximum output tokens per LLM call for this persona; "
+                    "the global [llm].max_tokens cap still applies."
+                ),
+            },
         },
         "required": ["name", "identity", "instructions"],
         "additionalProperties": False,
@@ -146,6 +163,25 @@ class PersonaCreateSkill(BaseSkill):
         }
         description = _clip(arguments.get("description", ""), limit=300)
         tier = str(arguments.get("tier", "standard"))
+        raw_max_tokens = arguments.get("max_tokens_per_message", DEFAULT_TOKENS_PER_MESSAGE)
+        try:
+            max_tokens = int(raw_max_tokens)
+        except (TypeError, ValueError):
+            return SkillResult.failure(
+                tr.t(
+                    "persona.max_tokens_invalid",
+                    min=MIN_TOKENS_PER_MESSAGE,
+                    max=MAX_TOKENS_PER_MESSAGE,
+                )
+            )
+        if not MIN_TOKENS_PER_MESSAGE <= max_tokens <= MAX_TOKENS_PER_MESSAGE:
+            return SkillResult.failure(
+                tr.t(
+                    "persona.max_tokens_invalid",
+                    min=MIN_TOKENS_PER_MESSAGE,
+                    max=MAX_TOKENS_PER_MESSAGE,
+                )
+            )
         raw_skills = arguments.get("skills") or []
         known = set(context.data.get("available_skills") or [])
         # Only keep real skill names; the model sometimes writes descriptions.
@@ -159,7 +195,7 @@ class PersonaCreateSkill(BaseSkill):
             return SkillResult.failure(tr.t("persona.unsafe"))
 
         try:
-            _create(context, name, description, documents, tier, skills)
+            _create(context, name, description, documents, tier, skills, max_tokens)
         except AgentError as exc:
             return SkillResult.failure(f"{tr.t('persona.error', error=exc)}")
         except Exception as exc:  # noqa: BLE001 - never crash the loop
@@ -184,6 +220,7 @@ def _create(
     documents: dict[str, str],
     tier: str,
     skills: list[str],
+    max_tokens_per_message: int = DEFAULT_TOKENS_PER_MESSAGE,
 ) -> None:
     manager: _PersonaWriter = context.personas  # type: ignore[assignment]
     if context.room_jid:
@@ -194,6 +231,7 @@ def _create(
             documents=documents,
             tier=tier,
             skills=skills,
+            max_tokens_per_message=max_tokens_per_message,
         )
     else:
         manager.create_user_persona(
@@ -203,6 +241,7 @@ def _create(
             documents=documents,
             tier=tier,
             skills=skills,
+            max_tokens_per_message=max_tokens_per_message,
         )
 
 

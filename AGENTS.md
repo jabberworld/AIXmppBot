@@ -345,6 +345,10 @@ errors, so regressions should be treated as failures.
   blank out a persona's tool access. `persona_create` is in
   `AgentRuntime._ALWAYS_ALLOWED_SKILLS` and is exempt from persona-skill
   filtering.
+  Persona `[persona.defaults].max_tokens_per_message` (256–32768) caps each
+  LLM call together with `[llm].max_tokens` (including sub-agents using that
+  persona); `name`/`description` are shown in `/persona list`, and
+  `persona_create` accepts the optional token cap.
 
 ## Tests that must stay green (SPEC §57)
 

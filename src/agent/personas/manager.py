@@ -25,6 +25,9 @@ from agent.config.models import PersonaConfig
 from agent.errors import AuthorizationError, ConfigError
 from agent.memory.store import DataLayout, jid_to_dirname
 from agent.personas.loader import (
+    DEFAULT_TOKENS_PER_MESSAGE,
+    MAX_TOKENS_PER_MESSAGE,
+    MIN_TOKENS_PER_MESSAGE,
     Persona,
     PersonaDefinition,
     list_persona_dirs,
@@ -175,6 +178,7 @@ class PersonaManager:
         documents: dict[str, str] | None = None,
         tier: str = "standard",
         skills: list[str] | None = None,
+        max_tokens_per_message: int = DEFAULT_TOKENS_PER_MESSAGE,
     ) -> None:
         if not self.config.allow_user_personas:
             raise AuthorizationError("User-defined personas are disabled")
@@ -186,6 +190,11 @@ class PersonaManager:
             raise ConfigError(get_translator().t(exc.key, **exc.params)) from exc
         if self._exists(scope, name):
             raise ConfigError(f"Persona already exists: {name!r}")
+        if not MIN_TOKENS_PER_MESSAGE <= max_tokens_per_message <= MAX_TOKENS_PER_MESSAGE:
+            raise ConfigError(
+                "max_tokens_per_message must be between "
+                f"{MIN_TOKENS_PER_MESSAGE} and {MAX_TOKENS_PER_MESSAGE}"
+            )
         existing = self._list_local_personas(scope)
         if len(existing) >= self.config.max_user_personas:
             raise AuthorizationError(f"Persona limit reached ({self.config.max_user_personas})")
@@ -199,7 +208,7 @@ class PersonaManager:
                 "defaults": {
                     "tier": tier,
                     "skills": list(skills or []),
-                    "max_tokens_per_message": 8192,
+                    "max_tokens_per_message": max_tokens_per_message,
                 },
             }
         }
@@ -226,6 +235,16 @@ class PersonaManager:
             self._reset_active_persona(scope)
 
     # -- user-facing API (DM) --------------------------------------------
+
+    def describe_user_persona(self, jid: str, name: str) -> tuple[str, str]:
+        scope = self._user_scope(jid)
+        definition = self._load_definition(name, scope.personas_root / name)
+        return definition.name or definition.id, definition.description
+
+    def describe_room_persona(self, room_jid: str, name: str) -> tuple[str, str]:
+        scope = self._room_scope(room_jid)
+        definition = self._load_definition(name, scope.personas_root / name)
+        return definition.name or definition.id, definition.description
 
     def list_user_personas(self, jid: str) -> list[str]:
         return self._list_local_personas(self._user_scope(jid))
@@ -264,6 +283,7 @@ class PersonaManager:
         documents: dict[str, str] | None = None,
         tier: str = "standard",
         skills: list[str] | None = None,
+        max_tokens_per_message: int = DEFAULT_TOKENS_PER_MESSAGE,
     ) -> None:
         self._create_persona(
             self._user_scope(jid),
@@ -272,6 +292,7 @@ class PersonaManager:
             documents=documents,
             tier=tier,
             skills=skills,
+            max_tokens_per_message=max_tokens_per_message,
         )
 
     def delete_user_persona(self, jid: str, name: str) -> None:
@@ -303,6 +324,7 @@ class PersonaManager:
         documents: dict[str, str] | None = None,
         tier: str = "standard",
         skills: list[str] | None = None,
+        max_tokens_per_message: int = DEFAULT_TOKENS_PER_MESSAGE,
     ) -> None:
         self._create_persona(
             self._room_scope(room_jid),
@@ -311,6 +333,7 @@ class PersonaManager:
             documents=documents,
             tier=tier,
             skills=skills,
+            max_tokens_per_message=max_tokens_per_message,
         )
 
     def delete_room_persona(self, room_jid: str, name: str) -> None:

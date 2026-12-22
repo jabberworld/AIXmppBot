@@ -364,6 +364,10 @@ default_persona = "general-assistant"
 только роли с правом `manage_persona`. Имена нормализуются (NFC, lower),
 поддерживают Unicode (включая кириллицу) и `. _ -`.
 
+`[persona.defaults].max_tokens_per_message` задаёт лимит вывода для персоны
+(256–32768); поверх него всегда действует глобальный `[llm].max_tokens`.
+`persona.toml` `name`/`description` отображаются в `/persona list`.
+
 ## Сессии и память
 
 - Сессии привязаны к scope (`users/<jid>` или `rooms/<room>`) и сохраняются
@@ -1283,8 +1287,12 @@ description.
 | `allow_sharing` | `true` | Заявка на sharing personas | 🚧 не подключено |
 | `default_persona` | `"general-assistant"` | Persona по умолчанию | ✅ |
 
-`persona.toml` → `[persona.defaults].max_tokens_per_message` сейчас 🚧: файл
-создаётся/читается, но runtime использует `[llm].max_tokens`.
+`persona.toml` → `[persona.defaults].max_tokens_per_message` (256–32768,
+по умолчанию 8192) применяется как потолок вывода на каждый LLM-вызов:
+фактический лимит — `min([llm].max_tokens, persona.max_tokens_per_message)`.
+То же ограничение действует для sub-agent с выбранной persona. В
+`/persona list` показываются `name`/`description` из `persona.toml`; при
+создании через `persona_create` можно передать `max_tokens_per_message`.
 
 ### `[attachments]`
 
@@ -1488,7 +1496,6 @@ Runtime-изменения прав хранятся в `data/state/room_permiss
 
 - `security.allow_raw_xml` — гейт `/raw`, но команда пока unavailable;
 - `personas.allow_sharing`;
-- `persona.defaults.max_tokens_per_message`;
 - `[llm.agents.<id>].description`.
 
 ## Диагностика ошибок

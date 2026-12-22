@@ -53,6 +53,7 @@ class FakeLLMClient:
         self.responses = list(responses or [])
         self.calls: list[list[ChatMessage]] = []
         self.tools_seen: list[list[ToolSpec] | None] = []
+        self.max_tokens_calls: list[int | None] = []
         self.closed = False
 
     def queue(self, response: LLMResponse) -> None:
@@ -83,6 +84,7 @@ class FakeLLMClient:
     ) -> LLMResponse:
         self.calls.append(list(messages))
         self.tools_seen.append(tools)
+        self.max_tokens_calls.append(max_tokens)
         if not self.responses:
             return LLMResponse(
                 content="(no scripted response)",

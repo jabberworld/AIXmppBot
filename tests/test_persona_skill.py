@@ -178,3 +178,31 @@ async def test_duplicate_persona_rejected(tmp_path: Path) -> None:
     assert (await skill.execute(args, context)).ok
     second = await skill.execute({**args, "identity": "other"}, context)
     assert not second.ok
+
+
+async def test_max_tokens_per_message_persisted_and_validated(tmp_path: Path) -> None:
+    skill, manager, context = _setup(tmp_path)
+    result = await skill.execute(
+        {
+            "name": "budgeted",
+            "identity": "I stay within budget.",
+            "instructions": "Be concise.",
+            "max_tokens_per_message": 2048,
+        },
+        context,
+    )
+    assert result.ok
+    persona = manager.resolve("alice@example.com", "budgeted")
+    assert persona.max_tokens_per_message == 2048
+
+    invalid = await skill.execute(
+        {
+            "name": "invalid-budget",
+            "identity": "x",
+            "instructions": "y",
+            "max_tokens_per_message": 10,
+        },
+        context,
+    )
+    assert not invalid.ok
+    assert "max_tokens_per_message" in (invalid.error or "")

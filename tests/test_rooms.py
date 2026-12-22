@@ -162,6 +162,9 @@ class RecordingPersonas:
         self.listed += 1
         return ["default"]
 
+    def describe(self, jid: str, name: str) -> tuple[str, str]:
+        return name, ""
+
     def active(self, jid: str) -> str:
         return "default"
 

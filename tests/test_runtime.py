@@ -15,7 +15,13 @@ class FakeRouter:
         self.client = client
 
     async def chat(self, messages, **kwargs):
-        return await self.client.chat(messages, tools=kwargs.get("tools"))
+        return await self.client.chat(
+            messages,
+            tools=kwargs.get("tools"),
+            model=kwargs.get("model"),
+            max_tokens=kwargs.get("max_tokens"),
+            temperature=kwargs.get("temperature"),
+        )
 
     async def aclose(self) -> None:
         await self.client.aclose()
@@ -63,6 +69,26 @@ async def test_dm_history_persisted(tmp_path) -> None:
     reloaded, skipped = store.load_lenient(layout.scope_for_user("alice@example.com"))
     assert skipped == 0
     assert [e.content for e in reloaded] == ["first message", "first reply"]
+
+
+async def test_persona_max_tokens_caps_runtime_call(tmp_path) -> None:
+    from agent.config.models import PersonaConfig
+    from agent.personas.manager import PersonaManager
+
+    runtime, client, layout, _ = _runtime(tmp_path)
+    manager = PersonaManager(layout, PersonaConfig(default_persona="general"), global_dirs=[])
+    manager.create_user_persona("alice@example.com", "capped", max_tokens_per_message=2048)
+    manager.set_active_persona("alice@example.com", "capped")
+    runtime.personas = manager
+
+    client.queue_text("response")
+    assert await runtime.handle_dm("alice@example.com", "hi") == "response"
+    assert client.max_tokens_calls[-1] == 2048
+
+    runtime.config.llm.max_tokens = 1000
+    client.queue_text("second")
+    await runtime.handle_dm("alice@example.com", "hi again")
+    assert client.max_tokens_calls[-1] == 1000
 
 
 async def test_command_bypasses_llm(tmp_path) -> None:

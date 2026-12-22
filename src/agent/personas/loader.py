@@ -16,11 +16,25 @@ from agent.personas.naming import InvalidPersonaName, validate_persona_name
 
 _FILES = ("identity.md", "personality.md", "instructions.md", "context.md")
 
+MIN_TOKENS_PER_MESSAGE = 256
+MAX_TOKENS_PER_MESSAGE = 32768
+DEFAULT_TOKENS_PER_MESSAGE = 8192
+
 
 class PersonaDefaults(BaseModel):
     tier: str = "standard"
     skills: list[str] = Field(default_factory=list)
-    max_tokens_per_message: int = 8192
+    max_tokens_per_message: int = DEFAULT_TOKENS_PER_MESSAGE
+
+    @field_validator("max_tokens_per_message")
+    @classmethod
+    def _validate_max_tokens(cls, value: int) -> int:
+        if not MIN_TOKENS_PER_MESSAGE <= value <= MAX_TOKENS_PER_MESSAGE:
+            raise ValueError(
+                "max_tokens_per_message must be between "
+                f"{MIN_TOKENS_PER_MESSAGE} and {MAX_TOKENS_PER_MESSAGE}"
+            )
+        return value
 
 
 class PersonaDefinition(BaseModel):
@@ -67,6 +81,14 @@ class Persona:
     @property
     def skills(self) -> list[str]:
         return list(self.definition.defaults.skills)
+
+    @property
+    def max_tokens_per_message(self) -> int:
+        return self.definition.defaults.max_tokens_per_message
+
+    @property
+    def description(self) -> str:
+        return self.definition.description
 
     def render(self) -> str:
         """Compose the persona documents into a system-prompt fragment."""

@@ -30,6 +30,8 @@ class PersonaCommands(Protocol):
 
     def list(self, jid: str) -> list[str]: ...
 
+    def describe(self, jid: str, name: str) -> tuple[str, str]: ...
+
     def active(self, jid: str) -> str: ...
 
     def select(self, jid: str, name: str) -> None: ...
@@ -261,7 +263,15 @@ class CommandHandler:
                 if not names:
                     return CommandResult(handled=True, reply=context.tr("persona.none"))
                 active = manager.active(context.jid)
-                lines = [f"{'*' if name == active else ' '} {name}" for name in names]
+                lines: list[str] = []
+                for name in names:
+                    display_name, description = manager.describe(context.jid, name)
+                    line = f"{'*' if name == active else ' '} {name}"
+                    if display_name and display_name != name:
+                        line += f" — {display_name}"
+                    if description:
+                        line += f": {description}"
+                    lines.append(line)
                 header = context.tr("persona.list_header")
                 return CommandResult(handled=True, reply=header + "\n" + "\n".join(lines))
             if sub in {"reset", "default"}:

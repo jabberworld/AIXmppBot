@@ -23,13 +23,18 @@ def _write_persona(
     context: str = "",
     tier: str = "standard",
     skills: list[str] | None = None,
+    max_tokens_per_message: int = 8192,
+    display_name: str | None = None,
+    description: str = "",
 ) -> None:
     persona_dir = directory / name
     persona_dir.mkdir(parents=True, exist_ok=True)
     skills_toml = ", ".join(f'"{s}"' for s in (skills or []))
+    label = display_name if display_name is not None else name.title()
     (persona_dir / "persona.toml").write_text(
-        f'[persona]\nid = "{name}"\nname = "{name.title()}"\n'
-        f'[persona.defaults]\ntier = "{tier}"\nskills = [{skills_toml}]\n',
+        f'[persona]\nid = "{name}"\nname = "{label}"\ndescription = "{description}"\n'
+        f'[persona.defaults]\ntier = "{tier}"\nskills = [{skills_toml}]\n'
+        f"max_tokens_per_message = {max_tokens_per_message}\n",
         encoding="utf-8",
     )
     for key, value in (
@@ -207,3 +212,46 @@ def test_default_persona_exposes_schedule_task() -> None:
     assert "room_presence_trigger" in defaults["skills"]
     assert "room_permissions" in defaults["skills"]
     assert "room_presence_lookup" in defaults["skills"]
+
+
+def test_persona_max_tokens_and_metadata(tmp_path: Path, globals_dir: Path) -> None:
+    _write_persona(
+        globals_dir,
+        "limited",
+        identity="I have a cap.",
+        max_tokens_per_message=2048,
+        display_name="Limited Assistant",
+        description="Capped persona",
+    )
+    manager = _manager(tmp_path, globals_dir)
+    persona = manager.resolve("alice@example.com", "limited")
+    assert persona.max_tokens_per_message == 2048
+    assert persona.name == "Limited Assistant"
+    assert persona.description == "Capped persona"
+    assert manager.describe_user_persona("alice@example.com", "limited") == (
+        "Limited Assistant",
+        "Capped persona",
+    )
+
+    manager.create_user_persona(
+        "alice@example.com",
+        "custom-cap",
+        description="Custom limit",
+        max_tokens_per_message=1024,
+    )
+    created = manager.resolve("alice@example.com", "custom-cap")
+    assert created.max_tokens_per_message == 1024
+    assert created.description == "Custom limit"
+    with pytest.raises(ConfigError, match="max_tokens_per_message"):
+        manager.create_user_persona("alice@example.com", "too-big", max_tokens_per_message=999999)
+    invalid = manager.layout.user_dir("alice@example.com") / "personas" / "bad-load"
+    invalid.mkdir(parents=True)
+    (invalid / "persona.toml").write_text(
+        '[persona]\nid = "bad-load"\nname = "Bad"\n'
+        "[persona.defaults]\nmax_tokens_per_message = 10\n",
+        encoding="utf-8",
+    )
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        manager.resolve("alice@example.com", "bad-load")

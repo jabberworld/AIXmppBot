@@ -43,6 +43,8 @@ def _service(
     skills: list[str] | None = None,
     persona: str = "",
     client: FakeLLMClient | None = None,
+    personas: object | None = None,
+    max_tokens: int = 128,
 ) -> tuple[SubAgentService, ProbeSkill, FakeLLMClient]:
     config = make_config()
     config.llm = config.llm.model_copy(
@@ -51,7 +53,7 @@ def _service(
                 "researcher": SubAgentConfig(
                     skills=skills if skills is not None else ["probe"],
                     persona=persona,
-                    max_tokens=128,
+                    max_tokens=max_tokens,
                     max_tool_rounds=2,
                 )
             }
@@ -65,7 +67,7 @@ def _service(
         config,
         FakeRouter(client),  # type: ignore[arg-type]
         registry,
-        None,
+        personas,  # type: ignore[arg-type]
         TokenEstimator("test"),
         Redactor(),
         EnvCredentialStore(),
@@ -152,3 +154,35 @@ def test_subagent_config_validation(tmp_path: Path) -> None:
 
     with pytest.raises(ConfigError):
         AgentApplication(config, data_dir=str(tmp_path))
+
+
+async def test_subagent_persona_token_cap(tmp_path: Path) -> None:
+    from agent.config.models import PersonaConfig
+    from agent.memory.store import DataLayout
+    from agent.personas.manager import PersonaManager
+
+    global_dir = tmp_path / "global"
+    persona_dir = global_dir / "limited"
+    persona_dir.mkdir(parents=True)
+    (persona_dir / "persona.toml").write_text(
+        '[persona]\nid = "limited"\nname = "Limited"\n'
+        '[persona.defaults]\ntier = "standard"\n'
+        "max_tokens_per_message = 512\n",
+        encoding="utf-8",
+    )
+    manager = PersonaManager(
+        DataLayout(tmp_path / "data"),
+        PersonaConfig(default_persona="general"),
+        global_dirs=[global_dir],
+    )
+    service, _, client = _service(tmp_path, persona="limited", personas=manager, max_tokens=1024)
+    client.queue_text("done")
+    result = await service.run(
+        name="researcher",
+        task="x",
+        additional_context="",
+        parent_allowed={"probe"},
+        quota_guard=None,
+    )
+    assert result.ok
+    assert client.max_tokens_calls[-1] == 512

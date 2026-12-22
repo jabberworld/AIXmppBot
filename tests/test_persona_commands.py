@@ -21,6 +21,9 @@ class FakePersonaCommands:
     def list(self, jid: str) -> list[str]:
         return self.manager.list_personas(jid)
 
+    def describe(self, jid: str, name: str) -> tuple[str, str]:
+        return self.manager.describe_user_persona(jid, name)
+
     def active(self, jid: str) -> str:
         return self.manager.active_persona(jid)
 
@@ -126,3 +129,12 @@ def test_skills_command_lists(tmp_path: Path) -> None:
     result = handler.dispatch("/skills", context)
     assert result is not None
     assert "web_search" in result.reply and "url_fetch" in result.reply
+
+
+def test_persona_list_shows_name_and_description(tmp_path: Path) -> None:
+    handler, context, manager = _setup(tmp_path)
+    manager.create_user_persona("alice@example.com", "reviewer", description="Strict code reviewer")
+    result = handler.dispatch("/persona list", context)
+    assert result is not None
+    assert "reviewer" in result.reply
+    assert "Strict code reviewer" in result.reply

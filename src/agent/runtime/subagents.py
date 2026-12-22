@@ -83,6 +83,9 @@ class SubAgentService:
                 return SubAgentResult(ok=False, error=f"Persona error: {exc}")
 
         tier = persona.tier if persona is not None else "standard"
+        max_tokens = definition.max_tokens
+        if persona is not None:
+            max_tokens = min(max_tokens, persona.max_tokens_per_message)
         allowed = self._allowed_skills(definition, parent_allowed)
         system = build_system_message(
             self.config,
@@ -102,7 +105,7 @@ class SubAgentService:
             max_tool_rounds=definition.max_tool_rounds,
             tier=tier,
             model=definition.model or None,
-            max_tokens=definition.max_tokens,
+            max_tokens=max_tokens,
             quota=quota_guard,
         )
         context = SkillContext(

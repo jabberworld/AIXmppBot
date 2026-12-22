@@ -668,6 +668,7 @@ class AgentRuntime:
 
         persona_text = ""
         persona_skills: set[str] | None = None
+        persona_max_tokens: int | None = None
         tier = "standard"
         if self.personas is not None:
             persona = (
@@ -679,6 +680,7 @@ class AgentRuntime:
             if persona.skills:
                 persona_skills = set(persona.skills)
             tier = persona.tier or "standard"
+            persona_max_tokens = persona.max_tokens_per_message
 
         if images and self._has_tier("vision"):
             tier = "vision"
@@ -706,12 +708,17 @@ class AgentRuntime:
             if self.quota is not None and self.quota.enabled
             else None
         )
+        max_tokens = self.config.llm.max_tokens
+        if persona_max_tokens is not None:
+            max_tokens = (
+                min(max_tokens, persona_max_tokens) if max_tokens > 0 else persona_max_tokens
+            )
         loop = AgentLoop(
             self.router,
             self.skills,
             max_tool_rounds=self.config.agent.max_tool_rounds,
             tier=tier,
-            max_tokens=self.config.llm.max_tokens,
+            max_tokens=max_tokens,
             quota=quota_guard,
         )
         room_actions = (
@@ -1171,6 +1178,11 @@ class _PersonaCommandAdapter:
         if self.room_jid is not None:
             return self.manager.list_room_personas(self.room_jid)
         return self.manager.list_personas(jid)
+
+    def describe(self, jid: str, name: str) -> tuple[str, str]:
+        if self.room_jid is not None:
+            return self.manager.describe_room_persona(self.room_jid, name)
+        return self.manager.describe_user_persona(jid, name)
 
     def active(self, jid: str) -> str:
         if self.room_jid is not None:
