@@ -586,7 +586,6 @@ context.md
 
 allow_user_personas = true
 max_user_personas = 5
-allow_sharing = true
 ```
 
 ---

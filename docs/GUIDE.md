@@ -1292,7 +1292,6 @@ C2S-режиме и проверяет, что сессия действител
 | --- | --- | --- | --- |
 | `allow_user_personas` | `true` | Разрешить создание personas | ✅ |
 | `max_user_personas` | `5` | Лимит локальных personas | ✅ |
-| `allow_sharing` | `true` | Заявка на sharing personas | 🚧 не подключено |
 | `default_persona` | `"general-assistant"` | Persona по умолчанию | ✅ |
 
 `persona.toml` → `[persona.defaults].max_tokens_per_message` (256–32768,
@@ -1499,10 +1498,6 @@ Runtime-изменения прав хранятся в `data/state/room_permiss
 | `data/state/deferred.json` | очередь отложенной доставки только для filesystem-режима |
 | `data/state/ignored.json` | ignore-list |
 | `logs/agent.log`, `.1` | текущая/предыдущая сессия лога |
-
-### Объявлено, но не подключено
-
-- `personas.allow_sharing`;
 
 ## Диагностика ошибок
 

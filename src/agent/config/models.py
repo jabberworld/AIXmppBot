@@ -391,7 +391,6 @@ class DeferredConfig(BaseModel):
 class PersonaConfig(BaseModel):
     allow_user_personas: bool = True
     max_user_personas: int = 5
-    allow_sharing: bool = True
     default_persona: str = "general-assistant"
 
 

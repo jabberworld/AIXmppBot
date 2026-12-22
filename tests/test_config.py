@@ -149,6 +149,18 @@ allowed_domains = ["example.com"]
         validate_config(_write(tmp_path, body))
 
 
+def test_removed_allow_sharing_is_ignored(tmp_path: Path) -> None:
+    body = (
+        VALID
+        + """
+[personas]
+allow_sharing = true
+"""
+    )
+    config = validate_config(_write(tmp_path, body))
+    assert not hasattr(config.personas, "allow_sharing")
+
+
 def test_redacted_hides_secrets(config) -> None:
     redacted = config.redacted()
     assert redacted["llm"]["api_key"] == "***"
