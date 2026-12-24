@@ -7,6 +7,7 @@ declaration. The runtime validates arguments and capabilities *before*
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
@@ -96,6 +97,10 @@ class SkillContext:
     ttrss: Any | None = None
     #: Nextcloud CardDAV/CalDAV service for ``nextcloud``.
     nextcloud: Any | None = None
+    #: HTTP upload service for ``upload_text_file``.
+    uploader: Any | None = None
+    #: Narrow callback to send an uploaded OOB file to the current chat.
+    deliver_file: Callable[[str, str], Awaitable[bool]] | None = None
     #: Private MUC conversation identity/nick for PM handling.
     pm_identity: str = ""
     pm_nick: str = ""

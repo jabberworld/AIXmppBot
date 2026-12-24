@@ -831,3 +831,32 @@ async def test_runtime_actor_keys_and_pm_dev_detection(tmp_path) -> None:
     )
     assert reply is not None and "Test Agent" in reply
     assert client.calls == []
+
+
+async def test_skill_context_upload_delivery_callback(tmp_path) -> None:
+    runtime, _, _, _ = _runtime(tmp_path)
+    calls: list[tuple[str, str | None, str, str, str]] = []
+
+    async def provider(jid: str, room_jid: str | None, nick: str, url: str, filename: str) -> bool:
+        calls.append((jid, room_jid, nick, url, filename))
+        return True
+
+    runtime.file_delivery_provider = provider
+    context = runtime._skill_context(  # noqa: SLF001
+        "room@conference.example.com/Alice",
+        "rooms/room@conference.example.com/pm/occ_1",
+        room_jid="room@conference.example.com",
+        pm_identity="occ_1",
+        pm_nick="Alice",
+    )
+    assert context.deliver_file is not None
+    assert await context.deliver_file("https://files.example/a.txt", "a.txt")
+    assert calls == [
+        (
+            "room@conference.example.com/Alice",
+            "room@conference.example.com",
+            "Alice",
+            "https://files.example/a.txt",
+            "a.txt",
+        )
+    ]

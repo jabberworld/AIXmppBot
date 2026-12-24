@@ -8,7 +8,7 @@ Nothing here imports Slixmpp.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, tzinfo
 from typing import Any
@@ -114,6 +114,11 @@ class AgentRuntime:
         self.room_presence_store: object | None = None
         self.ttrss_service: Any | None = None
         self.nextcloud_service: Any | None = None
+        self.upload_service: Any | None = None
+        #: App-owned callback for uploaded OOB files: (jid, room_jid, pm_nick, url, filename).
+        self.file_delivery_provider: (
+            Callable[[str, str | None, str, str, str], Awaitable[bool]] | None
+        ) = None
         #: App-owned provider for the admin /raw diagnostic: (jid, room_jid, pm_nick).
         self.raw_snapshot_provider: Callable[[str, str | None, str], str | None] | None = None
         self.authorizer = Authorizer(config.security, ignore_store=ignore_store)
@@ -203,6 +208,17 @@ class AgentRuntime:
             "available_skills": [r.name for r in self.skills.all()],
             **(agent_data or {}),
         }
+        deliver_file: Callable[[str, str], Awaitable[bool]] | None = None
+        if self.file_delivery_provider is not None:
+            provider = self.file_delivery_provider
+            target_jid = jid
+            target_room = room_jid
+            target_pm_nick = pm_nick
+
+            async def _deliver_upload(url: str, filename: str) -> bool:
+                return await provider(target_jid, target_room, target_pm_nick, url, filename)
+
+            deliver_file = _deliver_upload
         return SkillContext(
             jid=jid,
             capabilities=CapabilitySet(),
@@ -225,6 +241,8 @@ class AgentRuntime:
             room_presence_lookup=getattr(self, "room_presence_lookup_service", None),
             ttrss=getattr(self, "ttrss_service", None),
             nextcloud=getattr(self, "nextcloud_service", None),
+            uploader=getattr(self, "upload_service", None),
+            deliver_file=deliver_file,
             agent_depth=agent_depth,
             allowed_skills=allowed_skills,
             data=data,

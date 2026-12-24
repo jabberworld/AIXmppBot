@@ -125,6 +125,8 @@ class XMPPTransport(Protocol):
         *,
         message_type: str = "chat",
         composing: bool = False,
+        oob_url: str = "",
+        oob_desc: str = "",
     ) -> None: ...
 
     async def send_chat_state(self, to_jid: str, state: str) -> None: ...
@@ -137,7 +139,19 @@ class XMPPTransport(Protocol):
 
     async def leave_muc(self, room_jid: str, nick: str, *, status: str = "") -> None: ...
 
-    async def send_muc_message(self, room_jid: str, body: str) -> None: ...
+    async def send_muc_message(
+        self, room_jid: str, body: str, *, oob_url: str = "", oob_desc: str = ""
+    ) -> None: ...
+
+    async def send_muc_private_message(
+        self,
+        room_jid: str,
+        nick: str,
+        body: str,
+        *,
+        oob_url: str = "",
+        oob_desc: str = "",
+    ) -> None: ...
 
     async def set_muc_subject(self, room_jid: str, subject: str) -> None: ...
 

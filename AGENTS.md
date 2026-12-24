@@ -221,6 +221,11 @@ errors, so regressions should be treated as failures.
   completed VTODOs, deduplicates in `data/state/nextcloud_reminder_state.json`
   and uses 09:00 local fallback for date-only due reminders.
   `MANAGE_NEXTCLOUD` defaults to owner+admin.
+- `upload_text_file` (XEP-0363) accepts only generated UTF-8 text (no paths/URLs),
+  caps size by config and server `max-file-size`, checks filename/content-type/
+  secrets, performs PUT via `SafeFetcher`, and delivers an OOB URL in the current
+  DM/PM (public rooms require `http_upload.allow_public_rooms`). Slot headers are
+  never logged.
 - `/raw` is an admin-only (dev JID + `security.allow_raw_xml`) diagnostic
   returning the last inbound raw stanza for the current DM/room/PM scope,
   capped at 4000 chars, redacted, and never written to session/LLM context.

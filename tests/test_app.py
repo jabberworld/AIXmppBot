@@ -23,6 +23,7 @@ class FakeTransport:
         self.chat_states: list[tuple[str, str]] = []
         self.muc: list[tuple[str, str]] = []
         self.pm: list[tuple[str, str, str]] = []
+        self.oob: list[dict[str, str]] = []
         self.rooms: dict[str, RoomConfig] = {}
 
     def register_room(self, room: RoomConfig) -> None:
@@ -33,15 +34,21 @@ class FakeTransport:
 
     async def send_message(self, to_jid: str, body: str, **kwargs) -> None:
         self.sent.append(("dm", to_jid, body))
+        if kwargs.get("oob_url"):
+            self.oob.append(dict(kwargs))
 
     async def send_chat_state(self, to_jid: str, state: str) -> None:
         self.chat_states.append((to_jid, state))
 
-    async def send_muc_message(self, room_jid: str, body: str) -> None:
+    async def send_muc_message(self, room_jid: str, body: str, **kwargs) -> None:
         self.muc.append((room_jid, body))
+        if kwargs.get("oob_url"):
+            self.oob.append(dict(kwargs))
 
-    async def send_muc_private_message(self, room_jid: str, nick: str, body: str) -> None:
+    async def send_muc_private_message(self, room_jid: str, nick: str, body: str, **kwargs) -> None:
         self.pm.append((room_jid, nick, body))
+        if kwargs.get("oob_url"):
+            self.oob.append(dict(kwargs))
 
     async def send_presence(self, **kwargs) -> None:
         pass
@@ -692,3 +699,49 @@ def test_wildcard_security_warning(tmp_path, caplog) -> None:
     assert "Wildcard allowlist" in caplog.text
     assert "approve_allowed" in caplog.text
     assert "request_presence_subscription" in caplog.text
+
+
+def test_http_upload_skill_registration_from_config(tmp_path) -> None:
+    config = make_config()
+    app = AgentApplication(config, data_dir=str(tmp_path / "enabled"))
+    registration = app.skills.get("upload_text_file")
+    assert registration is not None
+    assert registration.enabled
+    assert app.upload_service is not None
+
+    config.skills.http_upload = {"enabled": False}
+    disabled = AgentApplication(config, data_dir=str(tmp_path / "disabled"))
+    assert disabled.skills.get("upload_text_file") is None
+
+
+async def test_deliver_uploaded_file_uses_oob_and_respects_public_rooms(tmp_path) -> None:
+    app = _app(tmp_path)
+    fake = FakeTransport()
+    app.transport = fake
+    assert await app._deliver_uploaded_file(
+        "alice@example.com", None, "", "https://files.example/a.txt", "a.txt"
+    )
+    assert fake.sent[-1][0] == "dm"
+    assert fake.oob[-1]["oob_url"] == "https://files.example/a.txt"
+    assert fake.oob[-1]["oob_desc"] == "a.txt"
+
+    public = "room@conference.example.com"
+    assert not await app._deliver_uploaded_file(
+        "room@conference.example.com/Alice", public, "", "https://files.example/a.txt", "a.txt"
+    )
+    app.config.skills.http_upload = {"allow_public_rooms": True}
+    assert await app._deliver_uploaded_file(
+        "room@conference.example.com/Alice", public, "", "https://files.example/a.txt", "a.txt"
+    )
+    assert fake.muc[-1][0] == public
+    assert fake.oob[-1]["oob_url"] == "https://files.example/a.txt"
+
+    assert await app._deliver_uploaded_file(
+        "room@conference.example.com/Alice",
+        public,
+        "Alice",
+        "https://files.example/a.txt",
+        "a.txt",
+    )
+    assert fake.pm[-1] == (public, "Alice", fake.pm[-1][2])
+    assert fake.oob[-1]["oob_url"] == "https://files.example/a.txt"

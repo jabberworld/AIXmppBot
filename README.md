@@ -129,6 +129,10 @@ loop with tools, and persists per-user / per-room history and memory.
 
 - **Web search** (`web_search`) with Tavily and Perplexity providers; results are
   fenced as untrusted external data.
+- **HTTP Upload** (`upload_text_file`): generated UTF-8 text files are uploaded
+  via XEP-0363 and delivered as XEP-0066 OOB attachments; SSRF-checked PUT,
+  size/content-type/filename limits, secret refusal and localized error reasons
+  (`[skills.http_upload]`).
 - **URL fetch** (`url_fetch`) with SSRF protection (private/loopback/link-local
   and cloud-metadata addresses blocked, redirects re-validated per hop), size
   limits and HTML→text extraction.

@@ -28,6 +28,7 @@ from agent.memory.store import DataLayout, MemoryStore
 from agent.memory.summarize import Compactor
 from agent.net.attachments import AttachmentHandler
 from agent.net.fetch import SafeFetcher
+from agent.net.upload import DEFAULT_UPLOAD_BYTES, UploadService
 from agent.nextcloud.service import NextcloudService
 from agent.nextcloud.store import NextcloudAccountStore, NextcloudStateStore
 from agent.personas.manager import PersonaManager
@@ -110,6 +111,8 @@ class AgentApplication:
         self.ttrss_fetcher: SafeFetcher | None = None
         self.nextcloud: NextcloudService | None = None
         self.nextcloud_fetcher: SafeFetcher | None = None
+        self.upload_service: UploadService | None = None
+        self.upload_fetcher: SafeFetcher | None = None
         store = self.storage.sessions
         router = LLMRouter(config.llm)
         policy = CapabilityPolicy.from_config(config.skills.capabilities)
@@ -298,6 +301,35 @@ class AgentApplication:
             )
             if "nextcloud" in self.skill_state.disabled:
                 self.skills.set_enabled("nextcloud", False)
+        upload_config = self.config.skills.http_upload
+        if upload_config.get("enabled", True):
+            self.upload_fetcher = SafeFetcher(
+                max_bytes=_max_fetch_bytes(config),
+                timeout=float(upload_config.get("timeout", 30.0) or 30.0),
+                allow_private=bool(upload_config.get("allow_private", False)),
+            )
+            self.upload_service = UploadService(
+                self.upload_fetcher,
+                self.transport,
+                max_bytes=int(
+                    upload_config.get("max_bytes", DEFAULT_UPLOAD_BYTES) or DEFAULT_UPLOAD_BYTES
+                ),
+                redactor=self.redactor,
+            )
+            self.runtime.upload_service = self.upload_service
+            self.runtime.file_delivery_provider = self._deliver_uploaded_file
+            from agent.skills.http_upload import HttpUploadSkill
+
+            self._register_with_defaults(
+                self.skills,
+                HttpUploadSkill(
+                    self.upload_service,
+                    allow_public_rooms=bool(upload_config.get("allow_public_rooms", False)),
+                ),
+                [CapabilityGrant.parse("network"), CapabilityGrant.parse("xmpp")],
+            )
+            if "upload_text_file" in self.skill_state.disabled:
+                self.skills.set_enabled("upload_text_file", False)
         from agent.skills.schedule import ScheduleTaskSkill
 
         self.skills.register(
@@ -586,6 +618,8 @@ class AgentApplication:
             await self.ttrss_fetcher.aclose()
         if self.nextcloud_fetcher is not None:
             await self.nextcloud_fetcher.aclose()
+        if self.upload_fetcher is not None:
+            await self.upload_fetcher.aclose()
 
     async def _run_scheduled_task(self, task: TaskConfig) -> None:
         room = None
@@ -798,6 +832,36 @@ class AgentApplication:
                         nick = current
             return await self._deliver_proactive_pm(room_jid, nick, body)
         return await self._deliver_proactive_dm(target.get("target_jid", ""), body)
+
+    async def _deliver_uploaded_file(
+        self,
+        jid: str,
+        room_jid: str | None,
+        pm_nick: str,
+        url: str,
+        filename: str,
+    ) -> bool:
+        upload_config = self.config.skills.http_upload
+        if room_jid and not pm_nick and not upload_config.get("allow_public_rooms", False):
+            return False
+        body = self.redactor.redact(
+            self.runtime.translator.t("upload.delivered", filename=filename, url=url)
+        )
+        try:
+            if room_jid and pm_nick:
+                await self.transport.send_muc_private_message(
+                    room_jid, pm_nick, body, oob_url=url, oob_desc=filename
+                )
+            elif room_jid:
+                await self.transport.send_muc_message(
+                    room_jid, body, oob_url=url, oob_desc=filename
+                )
+            else:
+                await self.transport.send_message(jid, body, oob_url=url, oob_desc=filename)
+            return True
+        except Exception:  # noqa: BLE001 - delivery failure is reported to the model
+            log.exception("Failed to deliver uploaded file %s", filename)
+            return False
 
     # -- transport callbacks ---------------------------------------------
 

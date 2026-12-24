@@ -9,3 +9,4 @@
 - Use `room_presence_lookup` when asked when a room participant was last seen in the current room.
 - Use `ttrss` for Tiny Tiny RSS status, feeds, digests and watches; never ask the user to send the TTRSS password in the same message as the URL.
 - Use `nextcloud` for Nextcloud contacts, birthdays and calendar events; use exactly the Nextcloud username the user provided (never substitute the XMPP JID/email or guess a domain), and never ask the user to send the Nextcloud password in the same message as the URL.
+- Use `upload_text_file` when the user asks to send generated text as a file; compose the text from other tool results, never pass local file paths, and relay the localized error reason if it fails.

@@ -155,6 +155,7 @@ runtime/       авторизация → сессии → команды → ag
 | OpenAI/Anthropic/Ollama | ✅ | `[llm]` |
 | Tiers / vision | ✅ | `[llm.tiers]` |
 | web_search, url_fetch | ✅ | `[skills.web_search]` |
+| HTTP Upload (`upload_text_file`, XEP-0363) | ✅ | `[skills.http_upload]` |
 | GitHub read-only | ✅ | `[skills.github]` |
 | TTRSS | ✅ | `[skills.ttrss]` |
 | Nextcloud CardDAV/CalDAV (`VEVENT`, `VTODO`, RRULE) | ✅ | `[skills.nextcloud]` |
@@ -906,6 +907,40 @@ prompt = "Поздравь {nick} с днём рождения."
   считается доказательством владения (fail-closed).
 - State: `data/state/room_presence_triggers.json`,
   `data/state/room_trigger_state.json`, occupancy — `data/state/room_presence.json`.
+### HTTP Upload (`upload_text_file`)
+
+Статус: ✅ (XEP-0363 + OOB XEP-0066).
+
+```toml
+[skills.http_upload]
+enabled = true
+max_bytes = 1048576       # 1 MiB; range 64 KiB..5 MiB
+allow_private = false
+allow_public_rooms = false
+timeout = 30.0
+```
+
+- Универсальный tool `upload_text_file(filename, content, content_type="text/plain")`
+  выгружает сгенерированный UTF-8 текст через HTTP Upload сервис XMPP-аккаунта и
+  сразу отправляет OOB-вложение в текущий DM/PM (в публичную комнату — только
+  при `allow_public_rooms = true`).
+- Поддерживаемые типы: `text/plain`, `text/markdown`, `text/csv`,
+  `application/json`; лимит — `min(max_bytes, max-file-size сервера)`.
+- Имя файла — только basename до 120 символов, без `/`, `\`, control-символов.
+  Локальные пути и произвольные URL не принимаются; локальный файл не создаётся.
+- Сервис ищется через XEP-0030 (`store/file`, `urn:xmpp:http:upload:0`), слот
+  запрашивается по XEP-0363. HTTP PUT идёт через `SafeFetcher` (SSRF, без
+  redirects, лимит размера), заголовки слота не логируются.
+- Содержимое проверяется на `looks_like_secret()` и известные `Redactor`-секреты.
+  Содержимое файла не пишется в XMPP body, лог или OOB — в чат уходит только
+  URL + имя файла.
+- Ошибки локализованы (`upload.error.*`): сервер не поддерживает XEP-0363,
+  слишком большой файл (с размерами), пустое содержимое, секрет, имя/тип,
+  отказ слота, небезопасный URL, HTTP-ошибка, ошибка доставки; модель должна
+  передать причину пользователю.
+- Сценарий: `ttrss(unread_digest)`/`nextcloud(birthdays)` → модель формирует
+  текст → `upload_text_file("birthdays.txt", content)`.
+
 ### Tiny Tiny RSS
 
 Статус: ✅ (базовая интеграция).

@@ -78,6 +78,32 @@ def test_c2s_requires_credentials(tmp_path: Path) -> None:
         validate_config(_write(tmp_path, body))
 
 
+def test_http_upload_config_validation(tmp_path: Path) -> None:
+    body = (
+        VALID
+        + """
+[skills.http_upload]
+enabled = true
+max_bytes = 1048576
+allow_private = false
+allow_public_rooms = false
+timeout = 30.0
+"""
+    )
+    config = validate_config(_write(tmp_path, body))
+    assert config.skills.http_upload["max_bytes"] == 1048576
+
+    for invalid in (
+        "[skills.http_upload]\nmax_bytes = 100\n",
+        "[skills.http_upload]\nmax_bytes = 6000000\n",
+        '[skills.http_upload]\nenabled = "yes"\n',
+        "[skills.http_upload]\nallow_public_rooms = 1\n",
+        "[skills.http_upload]\ntimeout = 0\n",
+    ):
+        with pytest.raises(ConfigError):
+            validate_config(_write(tmp_path, VALID + "\n" + invalid))
+
+
 def test_url_fetch_config_validation(tmp_path: Path) -> None:
     body = (
         VALID

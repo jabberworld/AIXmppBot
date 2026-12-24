@@ -255,5 +255,21 @@
   "nextcloud.setup.not_found": "Пользователь Nextcloud или DAV-путь не найдены для {username} на {url}: {error}. Проверьте логин и базовый URL и настройте Nextcloud заново.",
   "persona.max_tokens_invalid": "max_tokens_per_message должен быть от {min} до {max}.",
   "raw.empty": "Для этого диалога ещё не сохранено ни одной входящей станзы.",
-  "raw.stanza": "Последняя входящая станза:\n{raw}"
+  "raw.stanza": "Последняя входящая станза:\n{raw}",
+  "upload.error.no_service": "Я не могу выгрузить файл: XMPP-сервер не поддерживает HTTP Upload (XEP-0363).",
+  "upload.error.too_large": "Файл получился слишком большой: {size}, максимум {limit}.",
+  "upload.error.empty": "Нечего выгружать: содержимое файла пустое.",
+  "upload.error.secret": "Я не буду выгружать файл: в содержимом найдены данные, похожие на секрет или пароль.",
+  "upload.error.invalid_filename": "Недопустимое имя файла. Укажи имя без пути и специальных символов.",
+  "upload.error.unsupported_type": "Этот тип файла нельзя выгрузить. Поддерживаются: text/plain, text/markdown, text/csv, application/json.",
+  "upload.error.public_room": "В этой публичной комнате выгрузка файлов отключена.",
+  "upload.error.slot_failed": "Сервер не выдал разрешение на выгрузку файла. Попробуй позже.",
+  "upload.error.slot_invalid": "Сервер выгрузки вернул некорректный слот; выгрузка отменена.",
+  "upload.error.blocked": "Сервер выгрузки вернул недопустимый адрес; выгрузка отклонена политикой безопасности.",
+  "upload.error.network_failed": "Не удалось связаться с сервером выгрузки файла.",
+  "upload.error.server_failed": "Не удалось загрузить файл на сервер (HTTP {status}).",
+  "upload.error.delivery_failed": "Файл выгружен, но отправить его в этот чат не удалось.",
+  "upload.error.failed": "Не удалось выгрузить файл из-за внутренней ошибки.",
+  "upload.success": "Файл выгружен и отправлен: {filename} ({url})",
+  "upload.delivered": "Файл: {filename}\n{url}"
 }

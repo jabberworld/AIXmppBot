@@ -150,12 +150,39 @@ def _cross_validate(config: AppConfig) -> None:
         load_rest_definitions(config.skills.rest)
 
     _cross_validate_url_fetch(config)
+    _cross_validate_http_upload(config)
     _cross_validate_tasks(config)
     _cross_validate_room_presence_triggers(config)
     _cross_validate_presence_triggers(config)
     _cross_validate_webhooks(config)
     _cross_validate_pubsub(config)
     _cross_validate_mcp(config)
+
+
+def _cross_validate_http_upload(config: AppConfig) -> None:
+    raw = config.skills.http_upload
+    if not raw:
+        return
+    enabled = raw.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise ConfigError("skills.http_upload.enabled must be a boolean.")
+    for key in ("allow_private", "allow_public_rooms"):
+        if key in raw and not isinstance(raw[key], bool):
+            raise ConfigError(f"skills.http_upload.{key} must be a boolean.")
+    if "max_bytes" in raw:
+        value = raw["max_bytes"]
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not 65536 <= value <= 5 * 1024 * 1024
+        ):
+            raise ConfigError(
+                "skills.http_upload.max_bytes must be an integer between 65536 and 5242880."
+            )
+    if "timeout" in raw:
+        value = raw["timeout"]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+            raise ConfigError("skills.http_upload.timeout must be a positive number.")
 
 
 def _cross_validate_url_fetch(config: AppConfig) -> None:

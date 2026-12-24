@@ -11,6 +11,7 @@ import logging
 import re
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any, Literal
 
 import slixmpp
@@ -20,6 +21,7 @@ from slixmpp.xmlstream import ET, JID, tostring
 from agent.agents.protocol import AGENT_NAMESPACE
 from agent.config.models import AppConfig, RoomConfig
 from agent.errors import SecurityError, TimeoutError_, XMPPError
+from agent.net.upload import UploadError, UploadSlot
 from agent.pubsub import PEP_NAMESPACES
 from agent.security.authorization import bare_jid
 from agent.xmpp.events import (
@@ -143,7 +145,10 @@ class BaseTransport:
             raise TimeoutError_("Timed out waiting for XMPP connection/authentication")
 
     def _register_plugins(self, xmpp: slixmpp.basexmpp.BaseXMPP) -> None:
-        for plugin in BASE_PLUGINS:
+        plugins = list(BASE_PLUGINS)
+        if self.config.skills.http_upload.get("enabled", True):
+            plugins.extend(("xep_0128", "xep_0363"))
+        for plugin in plugins:
             try:
                 xmpp.register_plugin(plugin)
             except Exception:  # pragma: no cover - plugin availability varies
@@ -777,10 +782,12 @@ class BaseTransport:
         *,
         message_type: MessageType = "chat",
         composing: bool = False,
+        oob_url: str = "",
+        oob_desc: str = "",
     ) -> None:
         if self.xmpp is None:
             raise XMPPError("Transport is not connected")
-        self._send_message_stanza(to_jid, body, message_type)
+        self._send_message_stanza(to_jid, body, message_type, oob_url=oob_url, oob_desc=oob_desc)
         if composing:
             self._send_chat_state(to_jid, "active")
 
@@ -796,15 +803,26 @@ class BaseTransport:
         message["chat_state"] = state
         message.send()
 
-    def _send_message_stanza(self, to_jid: str, body: str, message_type: MessageType) -> None:
+    def _send_message_stanza(
+        self,
+        to_jid: str,
+        body: str,
+        message_type: MessageType,
+        *,
+        oob_url: str = "",
+        oob_desc: str = "",
+    ) -> None:
         assert self.xmpp is not None
         markup = markdown_to_markup(body)
-        if not markup.has_markup:
+        if not markup.has_markup and not oob_url:
             self.xmpp.send_message(mto=JID(to_jid), mbody=markup.body, mtype=message_type)
             return
         message = self.xmpp.make_message(mto=JID(to_jid), mbody=markup.body, mtype=message_type)
-        self._apply_markup(message, markup)
-        self._apply_xhtml_im(message, body)
+        if markup.has_markup:
+            self._apply_markup(message, markup)
+            self._apply_xhtml_im(message, body)
+        if oob_url:
+            _apply_oob(message, oob_url, oob_desc)
         message.send()
 
     def _apply_xhtml_im(self, message: Any, body: str) -> None:
@@ -925,15 +943,77 @@ class BaseTransport:
             return
         self.xmpp.plugin["xep_0045"].invite(JID(room_jid), JID(jid), reason=reason)
 
-    async def send_muc_message(self, room_jid: str, body: str) -> None:
+    async def send_muc_message(
+        self,
+        room_jid: str,
+        body: str,
+        *,
+        oob_url: str = "",
+        oob_desc: str = "",
+    ) -> None:
         if self.xmpp is None:
             raise XMPPError("Transport is not connected")
-        self._send_message_stanza(room_jid, body, "groupchat")
+        self._send_message_stanza(room_jid, body, "groupchat", oob_url=oob_url, oob_desc=oob_desc)
 
-    async def send_muc_private_message(self, room_jid: str, nick: str, body: str) -> None:
+    async def send_muc_private_message(
+        self,
+        room_jid: str,
+        nick: str,
+        body: str,
+        *,
+        oob_url: str = "",
+        oob_desc: str = "",
+    ) -> None:
         if self.xmpp is None:
             raise XMPPError("Transport is not connected")
-        self._send_message_stanza(f"{room_jid}/{nick}", body, "chat")
+        self._send_message_stanza(
+            f"{room_jid}/{nick}", body, "chat", oob_url=oob_url, oob_desc=oob_desc
+        )
+
+    # -- XEP-0363 HTTP File Upload ---------------------------------------
+
+    async def request_upload_slot(
+        self, *, filename: str, size: int, content_type: str
+    ) -> UploadSlot:
+        """Discover the account's upload service and request a PUT/GET slot."""
+        if self.xmpp is None:
+            raise UploadError("slot_failed")
+        plugins = getattr(self.xmpp, "plugin", None)
+        try:
+            plugin = plugins["xep_0363"] if plugins is not None else None
+        except (KeyError, TypeError):
+            plugin = None
+        if plugin is None:
+            raise UploadError("no_service")
+        try:
+            info = await plugin.find_upload_service()
+        except Exception as exc:  # noqa: BLE001 - IQ/discovery errors vary
+            log.warning("HTTP upload service discovery failed: %s", _short_error(exc))
+            raise UploadError("no_service") from exc
+        if info is None:
+            raise UploadError("no_service")
+        max_size = _upload_max_file_size(info)
+        if max_size is not None and size > max_size:
+            raise UploadError("too_large", size=size, limit=max_size)
+        try:
+            service_jid = info["from"]
+            slot_iq = await plugin.request_slot(service_jid, Path(filename), size, content_type)
+            slot = slot_iq["http_upload_slot"]
+            put = slot["put"]
+            get = slot["get"]
+            put_url = str(put["url"] or "")
+            get_url = str(get["url"] or "")
+            headers: dict[str, str] = {}
+            raw_headers = put["headers"]
+            if raw_headers:
+                for header in raw_headers:
+                    headers[str(header["name"])] = str(header["value"])
+        except Exception as exc:  # noqa: BLE001 - malformed/unexpected IQ shape
+            log.warning("HTTP upload slot request failed: %s", _short_error(exc))
+            raise UploadError("slot_failed") from exc
+        if not put_url or not get_url:
+            raise UploadError("slot_invalid")
+        return UploadSlot(put_url=put_url, get_url=get_url, headers=headers)
 
     async def disconnect(self) -> None:
         self._closing = True
@@ -972,6 +1052,40 @@ class BaseTransport:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _upload_max_file_size(info: Any) -> int | None:
+    try:
+        disco = info["disco_info"]
+        iterables = disco.iterables
+    except (KeyError, TypeError, AttributeError):
+        return None
+    for form in iterables:
+        try:
+            values = form["values"]
+            if values.get("FORM_TYPE") != ["urn:xmpp:http:upload:0"]:
+                continue
+            raw = values.get("max-file-size")
+            if not raw:
+                continue
+            value = int(raw[0] if isinstance(raw, (list, tuple)) else raw)
+            if value > 0:
+                return value
+        except (KeyError, TypeError, ValueError, IndexError):
+            continue
+    return None
+
+
+def _apply_oob(message: Any, url: str, desc: str = "") -> None:
+    """Attach XEP-0066 Out-of-Band Data to an outgoing message."""
+    namespace = "jabber:x:oob"
+    element = ET.Element(f"{{{namespace}}}x")
+    url_element = ET.SubElement(element, f"{{{namespace}}}url")
+    url_element.text = url
+    if desc:
+        desc_element = ET.SubElement(element, f"{{{namespace}}}desc")
+        desc_element.text = desc
+    message.xml.append(element)
 
 
 def _is_delayed_message(msg: Any) -> bool:

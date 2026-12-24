@@ -12,22 +12,11 @@ Secrets are never stored: content that looks like a credential is rejected.
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from agent.memory.store import MemoryStore, jid_to_dirname
+from agent.security.secrets import looks_like_secret
 from agent.skills.base import BaseSkill, SkillContext, SkillResult
-
-_SECRET_PATTERNS = [
-    re.compile(r"\b(sk|pk|ghp|gho|ghu|ghs|xox[baprs])[_-][A-Za-z0-9]{16,}\b"),
-    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
-    re.compile(r"\b[A-Za-z0-9_]{20,}\.[A-Za-z0-9_]{20,}\.[A-Za-z0-9_-]{20,}\b"),  # JWT
-    re.compile(r"(?i)\b(api[_-]?key|password|secret|token)\b\s*[:=]\s*\S+"),
-]
-
-
-def looks_like_secret(text: str) -> bool:
-    return any(pattern.search(text) for pattern in _SECRET_PATTERNS)
 
 
 def user_memory_key(jid: str) -> str:

@@ -183,6 +183,14 @@ timeout = 20.0
 max_items = 50
 min_poll_interval = 300
 
+[skills.http_upload]
+# XEP-0363 uploads the generated text file through the account's XMPP server.
+enabled = true
+max_bytes = 1048576
+allow_private = false
+allow_public_rooms = false
+timeout = 30.0
+
 [skills.nextcloud]
 # Nextcloud CardDAV/CalDAV accounts are configured from DM or conference PM.
 enabled = false

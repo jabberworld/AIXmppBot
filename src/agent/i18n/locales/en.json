@@ -255,5 +255,21 @@
   "nextcloud.setup.not_found": "Nextcloud user or DAV endpoint not found for {username} at {url}: {error}. Check the login and base URL, then configure Nextcloud again.",
   "persona.max_tokens_invalid": "max_tokens_per_message must be between {min} and {max}.",
   "raw.empty": "No inbound stanza has been captured for this conversation yet.",
-  "raw.stanza": "Last inbound stanza:\n{raw}"
+  "raw.stanza": "Last inbound stanza:\n{raw}",
+  "upload.error.no_service": "I can't upload the file: the XMPP server does not support HTTP Upload (XEP-0363).",
+  "upload.error.too_large": "The file is too large: {size}, maximum {limit}.",
+  "upload.error.empty": "There is nothing to upload: the file content is empty.",
+  "upload.error.secret": "I won't upload the file: its content looks like a secret or password.",
+  "upload.error.invalid_filename": "Invalid file name. Use a name without a path or special characters.",
+  "upload.error.unsupported_type": "This file type cannot be uploaded. Supported types: text/plain, text/markdown, text/csv, application/json.",
+  "upload.error.public_room": "File uploads are disabled in this public room.",
+  "upload.error.slot_failed": "The server did not grant permission to upload the file. Try again later.",
+  "upload.error.slot_invalid": "The upload server returned an invalid slot; upload was cancelled.",
+  "upload.error.blocked": "The upload server returned an unsafe address; upload was blocked by the security policy.",
+  "upload.error.network_failed": "Could not connect to the file upload server.",
+  "upload.error.server_failed": "Failed to upload the file to the server (HTTP {status}).",
+  "upload.error.delivery_failed": "The file was uploaded, but it could not be sent to this chat.",
+  "upload.error.failed": "Could not upload the file because of an internal error.",
+  "upload.success": "File uploaded and sent: {filename} ({url})",
+  "upload.delivered": "File: {filename}\n{url}"
 }
