@@ -25,6 +25,7 @@ class RoomOccupant:
     last_leave_at: str = ""
     last_present_at: str = ""
     occupant_id: str = ""
+    hats: list[dict[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -66,6 +67,11 @@ class RoomPresenceStore:
                             value.get("last_present_at", last_seen if available else "")
                         ),
                         occupant_id=str(value.get("occupant_id", "")),
+                        hats=[
+                            {"uri": str(item.get("uri", "")), "title": str(item.get("title", ""))}
+                            for item in value.get("hats", [])
+                            if isinstance(item, dict) and item.get("uri")
+                        ][:32],
                     )
                 except Exception:  # noqa: BLE001 - skip corrupt occupant
                     continue
@@ -80,6 +86,7 @@ class RoomPresenceStore:
         nick: str = "",
         available: bool,
         occupant_id: str = "",
+        hats: list[dict[str, str]] | tuple[tuple[str, str], ...] | None = None,
         now: datetime | None = None,
     ) -> None:
         room = room_jid.strip().lower()
@@ -103,6 +110,26 @@ class RoomPresenceStore:
                 last_present_at = stamp
             else:
                 last_leave_at = stamp
+        if not available:
+            stored_hats: list[dict[str, str]] = []
+        elif hats is None:
+            stored_hats = list(previous.hats) if previous is not None else []
+        else:
+            normalized_hats: list[dict[str, str]] = []
+            for item in hats:
+                if isinstance(item, dict):
+                    uri = str(item.get("uri", "")).strip()
+                    title = str(item.get("title", "")).strip()
+                else:
+                    try:
+                        uri, title = (str(part).strip() for part in item)
+                    except Exception:  # noqa: BLE001 - malformed hat tuple
+                        continue
+                if uri:
+                    normalized_hats.append({"uri": uri[:512], "title": title[:256]})
+                if len(normalized_hats) >= 32:
+                    break
+            stored_hats = normalized_hats
         self.rooms[room][key] = RoomOccupant(
             available=available,
             last_seen=stamp,
@@ -113,6 +140,7 @@ class RoomPresenceStore:
             last_leave_at=last_leave_at,
             last_present_at=last_present_at,
             occupant_id=occupant_id.strip() or (previous.occupant_id if previous else ""),
+            hats=stored_hats,
         )
         self._flush()
 
@@ -136,6 +164,50 @@ class RoomPresenceStore:
                 if occupant.nick.lower() == wanted:
                     return occupant
         return None
+
+    def hats_for(
+        self,
+        room_jid: str,
+        *,
+        jid: str = "",
+        nick: str = "",
+        occupant_id: str = "",
+    ) -> tuple[tuple[str, str], ...]:
+        """Return current hats for an available occupant, matching stable ID first."""
+        room = self.rooms.get(room_jid.strip().lower(), {})
+        wanted_id = occupant_id.strip()
+        candidates: list[RoomOccupant] = []
+        if wanted_id:
+            candidates.extend(
+                occupant for occupant in room.values() if occupant.occupant_id == wanted_id
+            )
+        found = self.find(room_jid, jid=jid, nick=nick)
+        if found is not None:
+            candidates.append(found)
+        for occupant in candidates:
+            if occupant.available:
+                return tuple(
+                    (item.get("uri", ""), item.get("title", ""))
+                    for item in occupant.hats
+                    if item.get("uri")
+                )
+        return ()
+
+    def known_hats(self, room_jid: str) -> tuple[tuple[str, str], ...]:
+        """Return unique currently-known hats in the room as (uri, title)."""
+        room = self.rooms.get(room_jid.strip().lower(), {})
+        seen: dict[str, str] = {}
+        for occupant in room.values():
+            if not occupant.available:
+                continue
+            for item in occupant.hats:
+                uri = str(item.get("uri", "")).strip()
+                if not uri:
+                    continue
+                title = str(item.get("title", "")).strip()
+                if uri not in seen or (title and not seen[uri]):
+                    seen[uri] = title
+        return tuple(sorted(seen.items()))
 
     def is_present(self, room_jid: str, *, jid: str = "", nick: str = "") -> bool:
         room = self.rooms.get(room_jid.strip().lower(), {})
@@ -218,6 +290,7 @@ class RoomPresenceStore:
                     "last_leave_at": item.last_leave_at,
                     "last_present_at": item.last_present_at,
                     "occupant_id": item.occupant_id,
+                    "hats": item.hats,
                 }
                 for key, item in occupants.items()
             }

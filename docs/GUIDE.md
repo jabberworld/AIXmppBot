@@ -426,6 +426,7 @@ recall_limit = 200
 | `data/state/ttrss_watches.json` | TTRSS watches/состояние polling |
 | `data/state/nextcloud_accounts.json` | Nextcloud-подключения (0600, секреты) |
 | `data/state/nextcloud_reminder_state.json` | Nextcloud reminder dedupe/state и target доставки |
+| `data/state/nextcloud_access.json` | уровни доступа Nextcloud и Hats-правила комнат |
 | `data/state/missed_reminders.json` | очередь missed-уведомлений |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/ignored.json` | ignore-list |
@@ -1047,8 +1048,21 @@ search_max_notes = 500      # максимум заметок при локал�
   доставляет в сохранённый канал (room/pm/dm) или default scope. События из
   UI с настроенным напоминанием тоже поддерживаются; календарные
   события-ДР не дублируют contact `BDAY`.
+- Уровни доступа комнаты: `contacts`/`calendar`/`tasks`/`notes` ×
+  `none`/`read`/`full`. По умолчанию `owner`/`admin` — `full`, `member` —
+  `read`, `none` — `none`, ботадмин — `full`. Hats-правила повышают уровень
+  (до `max` с ролью) и никогда не понижают. Доступ действует только в DM/PM;
+  публичная комната по-прежнему получает `only_dm_pm`.
+- Управление доступом — tool `nextcloud` в PM:
+  `list_access`, `set_access resource, level, role|hat`,
+  `reset_access [resource] [role|hat]`, `list_room_hats`; требуется
+  `manage_nextcloud`. Пример:
+  `set_access(resource="notes", hat="Редактор", level="full")`.
+  Hats читаются из XEP-0317 presence (`urn:xmpp:hats:0`), только чтение;
+  title/URI матчатся, неоднозначный title требует URI.
 - State: `data/state/nextcloud_accounts.json` (0600),
-  `data/state/nextcloud_reminder_state.json`.
+  `data/state/nextcloud_reminder_state.json`,
+  `data/state/nextcloud_access.json`.
 
 ### Личные сообщения в конференции (MUC PM)
 
@@ -1485,12 +1499,12 @@ C2S-режиме и проверяет, что сессия действител
 (кроме `schedule_tasks`, `manage_triggers`, `manage_public_tasks`, `manage_ttrss` и `manage_nextcloud` — owner + admin);
 ботадмины всегда.
 
-Будущий этап для Nextcloud (контакты/календарь/задачи/заметки): уровни доступа
-`none`/`read`/`full` на ресурс и XEP-0317 Hats (например, «пользователям с
-шапкой Редактор — полный доступ к заметкам»); правила должны проверяться
-fail-closed и не отменять проверку `manage_nextcloud` без явного решения
-администратора. Сейчас Notes использует существующую модель: чтение — любой
-авторизованный участник PM, запись — `manage_nextcloud`.
+Nextcloud access levels (PM): `contacts`/`calendar`/`tasks`/`notes` имеют
+уровни `none`/`read`/`full`; дефолты `owner`/`admin` = `full`, `member` =
+`read`, `none` = `none`, ботадмин = `full`. Role-overrides и Hats-правила
+хранятся в `data/state/nextcloud_access.json`; hats только повышают уровень.
+Управление — `nextcloud` action `set_access`/`reset_access`/`list_access`/
+`list_room_hats` при `manage_nextcloud`; `manage_nextcloud` не даётся hats.
 Runtime-изменения прав хранятся в `data/state/room_permissions.json`; сам
 `change_permissions` через `/permission` не меняется.
 
@@ -1559,6 +1573,7 @@ Runtime-изменения прав хранятся в `data/state/room_permiss
 | `data/state/ttrss_watches.json` | TTRSS watches/состояние polling |
 | `data/state/nextcloud_accounts.json` | Nextcloud-подключения (0600, секреты) |
 | `data/state/nextcloud_reminder_state.json` | Nextcloud reminder dedupe/state и target доставки |
+| `data/state/nextcloud_access.json` | уровни доступа Nextcloud и Hats-правила комнат |
 | `data/state/missed_reminders.json` | очередь missed-уведомлений |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/agent.db` | sessions, memory, usage, scheduler, dynamic tasks и deferred при `backend="sqlite"` |
@@ -1628,6 +1643,7 @@ State-файлы:
 | `data/state/ttrss_watches.json` | TTRSS watches/состояние polling |
 | `data/state/nextcloud_accounts.json` | Nextcloud-подключения (0600, секреты) |
 | `data/state/nextcloud_reminder_state.json` | Nextcloud reminder dedupe/state и target доставки |
+| `data/state/nextcloud_access.json` | уровни доступа Nextcloud и Hats-правила комнат |
 | `data/state/missed_reminders.json` | очередь missed-уведомлений |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/agent.db` | sessions, memory, usage, scheduler, dynamic tasks и deferred при `backend="sqlite"` |

@@ -112,6 +112,9 @@ loop with tools, and persists per-user / per-room history and memory.
   polling watches with room/PM/DM delivery (`[skills.ttrss]`).
   `room_presence_lookup`/`/lastseen` answers when a participant was last in the
   current room.
+- **Nextcloud access policy**: per-room `none`/`read`/`full` levels for
+  contacts, calendar, tasks and notes, with XEP-0317 Hats grants and an
+  admin/owner tool (`nextcloud` `set_access`/`list_access`/`reset_access`).
 - **Nextcloud Notes**: list/get/search/create/update/delete text notes and
   categories through the Notes REST API, ETag conflict handling and localized
   errors, scoped to DM/PM with read/write permissions (`[skills.nextcloud]`).

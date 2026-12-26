@@ -289,5 +289,17 @@
   "nextcloud.notes.content_too_large": "Содержимое заметки слишком большое: {size} символов, максимум {limit}.",
   "nextcloud.notes.no_changes": "Нечего обновлять: укажи хотя бы одно поле.",
   "nextcloud.notes.read_failed": "Nextcloud не смог прочитать содержимое заметки.",
-  "nextcloud.notes.deleted": "Заметка {id} удалена."
+  "nextcloud.notes.deleted": "Заметка {id} удалена.",
+  "nextcloud.access.only_pm": "Уровни доступа Nextcloud настраиваются только в приватном чате комнаты.",
+  "nextcloud.access.unavailable": "Политика доступа Nextcloud недоступна.",
+  "nextcloud.access.denied": "У тебя нет доступа к Nextcloud {resource} в этой комнате (требуется {level}).",
+  "nextcloud.access.invalid_resource": "Неизвестный ресурс Nextcloud: {resource}.",
+  "nextcloud.access.invalid_level": "Неизвестный уровень доступа: {level}.",
+  "nextcloud.access.invalid_role": "Неизвестная роль комнаты: {role}.",
+  "nextcloud.access.invalid_hat": "Название или URI шапки пустое, слишком длинное или некорректное.",
+  "nextcloud.access.hat_ambiguous": "Несколько шапок соответствуют {hat}: {options}. Укажи URI шапки.",
+  "nextcloud.access.subject_required": "Укажи ресурс и ровно одно из role или hat, а для set_access — ещё и level.",
+  "nextcloud.access.resource_required": "Укажи ресурс при сбросе правила role или hat.",
+  "nextcloud.access.updated": "Доступ Nextcloud обновлён: {resource} для {subject} = {level}.",
+  "nextcloud.access.reset": "Правила доступа Nextcloud сброшены: resource={resource}, subject={subject}."
 }

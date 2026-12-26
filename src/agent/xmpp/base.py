@@ -41,6 +41,11 @@ MessageType = Literal["chat", "error", "groupchat", "headline", "normal"]
 _MUC_USER_NS = "http://jabber.org/protocol/muc#user"
 _OOB_NS = "jabber:x:oob"
 _OCCUPANT_ID_NS = "urn:xmpp:occupant-id:0"
+_HATS_NS = "urn:xmpp:hats:0"
+_MAX_HATS = 32
+_MAX_HAT_URI = 512
+_MAX_HAT_TITLE = 256
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _RAW_MAX_CHARS = 4000
 _RAW_MAX_SCOPES = 256
 
@@ -624,6 +629,7 @@ class BaseTransport:
                 affiliation=self._occupant_affiliation(room_jid, nick, pres),
                 initial=room_jid in self._joining_rooms,
                 occupant_id=self._occupant_id(pres, await self._supports_occupant_id(room_jid)),
+                hats=_extract_hats(pres),
             )
         )
 
@@ -1086,6 +1092,35 @@ def _apply_oob(message: Any, url: str, desc: str = "") -> None:
         desc_element = ET.SubElement(element, f"{{{namespace}}}desc")
         desc_element.text = desc
     message.xml.append(element)
+
+
+def _extract_hats(stanza: Any) -> tuple[tuple[str, str], ...]:
+    """Extract XEP-0317 hats from a presence stanza (untrusted identifiers)."""
+    try:
+        root = getattr(stanza, "xml", None)
+        if root is None:
+            return ()
+        hats_element = root.find(f"{{{_HATS_NS}}}hats")
+        if hats_element is None:
+            return ()
+        result: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for element in hats_element.findall(f"{{{_HATS_NS}}}hat"):
+            uri = " ".join(str(element.get("uri", "") or "").split())
+            title = " ".join(str(element.get("title", "") or "").split())
+            if not uri or len(uri) > _MAX_HAT_URI or _CONTROL_RE.search(uri):
+                continue
+            if len(title) > _MAX_HAT_TITLE or _CONTROL_RE.search(title):
+                title = title[:_MAX_HAT_TITLE]
+            if uri in seen:
+                continue
+            seen.add(uri)
+            result.append((uri, title))
+            if len(result) >= _MAX_HATS:
+                break
+        return tuple(result)
+    except Exception:  # noqa: BLE001 - malformed presences must not break routing
+        return ()
 
 
 def _is_delayed_message(msg: Any) -> bool:

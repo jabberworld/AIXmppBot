@@ -224,10 +224,10 @@ errors, so regressions should be treated as failures.
   JSON through `SafeFetcher.request`, not WebDAV: list metadata, local bounded
   search (no server search endpoint), get/create/update/delete, ETag
   `If-Match` conflict handling, and `max_note_chars`/`search_max_notes` caps.
-  Any authorized PM member may read Notes; writes require `MANAGE_NEXTCLOUD`.
-  Future access levels (`none`/`read`/`full`) and XEP-0317 Hats are a later
-  phase. Notes API attachments (v1.4) are also staged.
-  `MANAGE_NEXTCLOUD` defaults to owner+admin.
+  Access levels and Hats apply to Notes like other Nextcloud resources; by
+  default members may read and writes require `full` plus `MANAGE_NEXTCLOUD`.
+  `MANAGE_NEXTCLOUD` defaults to owner+admin. Notes API attachments (v1.4) are
+  staged.
 - `upload_text_file` (XEP-0363) accepts only generated UTF-8 text (no paths/URLs),
   caps size by config and server `max-file-size`, checks filename/content-type/
   secrets, performs PUT via `SafeFetcher`, and delivers an OOB URL in the current
@@ -236,6 +236,13 @@ errors, so regressions should be treated as failures.
 - `/raw` is an admin-only (dev JID + `security.allow_raw_xml`) diagnostic
   returning the last inbound raw stanza for the current DM/room/PM scope,
   capped at 4000 chars, redacted, and never written to session/LLM context.
+- Nextcloud access levels (`none`/`read`/`full` per `contacts`/`calendar`/
+  `tasks`/`notes`) live in `data/state/nextcloud_access.json` with defaults
+  owner/admin full, member read, none none, bot admin full. Role overrides and
+  XEP-0317 Hats grants are merged (hats only raise); access management uses
+  `nextcloud` actions under `manage_nextcloud` and is PM-only. Presence hats are
+  parsed from `urn:xmpp:hats:0` and stored in `room_presence.json`; the bot
+  only reads hats.
 - Runtime room permission overrides live in `data/state/room_permissions.json`.
   `manage_triggers` and `manage_public_tasks` default owner+admin;
   `change_permissions` is owner-only and cannot be changed via runtime commands.

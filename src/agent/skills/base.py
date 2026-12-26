@@ -110,6 +110,12 @@ class SkillContext:
     #: Sender's MUC affiliation and whether they are a bot administrator.
     affiliation: str = ""
     is_dev: bool = False
+    #: Resolved Nextcloud resource levels for the current room actor.
+    nextcloud_levels: dict[str, str] | None = None
+    #: Nextcloud access policy service for access-management actions.
+    nextcloud_access: Any | None = None
+    #: Currently observed XEP-0317 hats in the room (uri, title).
+    known_room_hats: tuple[tuple[str, str], ...] = ()
     #: 0 for the main agent, 1 inside a sub-agent (max depth is 1).
     agent_depth: int = 0
     #: Skills the current agent may execute. ``None`` means all enabled skills.

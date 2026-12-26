@@ -82,6 +82,8 @@ class PresenceEvent:
     #: True while the bot is processing its initial occupant sync after joining.
     initial: bool = False
     occupant_id: str = ""
+    #: XEP-0317 hats as (uri, title) pairs from the room presence.
+    hats: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)

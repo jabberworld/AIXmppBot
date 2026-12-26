@@ -289,5 +289,17 @@
   "nextcloud.notes.content_too_large": "Note content is too large: {size} characters, maximum {limit}.",
   "nextcloud.notes.no_changes": "Nothing to update: specify at least one field.",
   "nextcloud.notes.read_failed": "Nextcloud could not read the note content.",
-  "nextcloud.notes.deleted": "Note {id} deleted."
+  "nextcloud.notes.deleted": "Note {id} deleted.",
+  "nextcloud.access.only_pm": "Nextcloud access levels can be configured only in a private room chat.",
+  "nextcloud.access.unavailable": "Nextcloud access policy is unavailable.",
+  "nextcloud.access.denied": "You do not have access to Nextcloud {resource} in this room (requires {level}).",
+  "nextcloud.access.invalid_resource": "Unknown Nextcloud resource: {resource}.",
+  "nextcloud.access.invalid_level": "Unknown access level: {level}.",
+  "nextcloud.access.invalid_role": "Unknown room role: {role}.",
+  "nextcloud.access.invalid_hat": "Hat title or URI is empty, too long or invalid.",
+  "nextcloud.access.hat_ambiguous": "Multiple hats match {hat}: {options}. Use the hat URI.",
+  "nextcloud.access.subject_required": "Specify at least one resource and exactly one of role or hat, plus level for set_access.",
+  "nextcloud.access.resource_required": "Specify a resource when resetting a role or hat rule.",
+  "nextcloud.access.updated": "Nextcloud access updated: {resource} for {subject} = {level}.",
+  "nextcloud.access.reset": "Nextcloud access overrides reset: resource={resource}, subject={subject}."
 }

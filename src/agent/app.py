@@ -65,6 +65,7 @@ from agent.security.authorization import bare_jid
 from agent.security.capabilities import CapabilityGrant
 from agent.security.credentials import EnvCredentialStore, Redactor
 from agent.security.ignore_store import IgnoreStore
+from agent.security.nextcloud_access import NextcloudAccessPolicy, NextcloudAccessStore
 from agent.security.policy import CapabilityPolicy
 from agent.security.room_permissions import RoomPermissionPolicy
 from agent.skills.base import Skill
@@ -346,6 +347,11 @@ class AgentApplication:
         )
         self.room_presence = RoomPresenceStore(layout.state_dir / "room_presence.json").load()
         self.runtime.room_presence_store = self.room_presence
+        self.nextcloud_access_store = NextcloudAccessStore(
+            layout.state_dir / "nextcloud_access.json"
+        ).load()
+        self.nextcloud_access = NextcloudAccessPolicy(self.nextcloud_access_store)
+        self.runtime.nextcloud_access = self.nextcloud_access
         self.room_presence_lookup = RoomPresenceLookup(self.room_presence, self.timezone)
         self.missed = MissedReminderStore(layout.state_dir / "missed_reminders.json").load()
         self.room_trigger_store = RoomPresenceTriggerStore(
@@ -1150,6 +1156,7 @@ class AgentApplication:
             nick=event.nick,
             available=event.available,
             occupant_id=event.occupant_id,
+            hats=event.hats,
         )
         if event.available:
             await self._notify_missed_room(event.room_jid, jid=event.jid, nick=event.nick)

@@ -10,3 +10,4 @@
 - Use `ttrss` for Tiny Tiny RSS status, feeds, digests and watches; never ask the user to send the TTRSS password in the same message as the URL.
 - Use `nextcloud` for Nextcloud contacts, birthdays and calendar events; use exactly the Nextcloud username the user provided (never substitute the XMPP JID/email or guess a domain), and never ask the user to send the Nextcloud password in the same message as the URL.
 - Use `upload_text_file` when the user asks to send generated text as a file; compose the text from other tool results, never pass local file paths, and relay the localized error reason if it fails.
+- For Nextcloud room access use `nextcloud` with `list_access`, `set_access`, `reset_access` or `list_room_hats`; only room owner/admin/bot admins may change rules, and Hats are read from room presence.

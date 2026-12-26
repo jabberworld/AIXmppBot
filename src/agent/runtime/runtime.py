@@ -50,6 +50,7 @@ from agent.security.confirmation import PendingActionStore, classify_reply
 from agent.security.credentials import CredentialStore, EnvCredentialStore, Redactor
 from agent.security.ignore_store import IgnoreStore
 from agent.security.injection import wrap_untrusted
+from agent.security.nextcloud_access import NextcloudAccessPolicy
 from agent.security.room_permissions import RoomAction, RoomPermissionPolicy
 from agent.skills.base import SkillContext
 from agent.skills.registry import SkillRegistry
@@ -121,6 +122,7 @@ class AgentRuntime:
         ) = None
         #: App-owned provider for the admin /raw diagnostic: (jid, room_jid, pm_nick).
         self.raw_snapshot_provider: Callable[[str, str | None, str], str | None] | None = None
+        self.nextcloud_access: NextcloudAccessPolicy | None = None
         self.authorizer = Authorizer(config.security, ignore_store=ignore_store)
         self.commands = CommandHandler(config, translator=self.translator)
 
@@ -198,6 +200,9 @@ class AgentRuntime:
         actor_key: str = "",
         affiliation: str = "",
         is_dev: bool = False,
+        nextcloud_levels: dict[str, str] | None = None,
+        nextcloud_access: NextcloudAccessPolicy | None = None,
+        known_room_hats: tuple[tuple[str, str], ...] = (),
         agent_depth: int = 0,
         allowed_skills: set[str] | None = None,
         agent_data: dict[str, object] | None = None,
@@ -232,6 +237,9 @@ class AgentRuntime:
             actor_key=actor_key,
             affiliation=affiliation,
             is_dev=is_dev,
+            nextcloud_levels=nextcloud_levels,
+            nextcloud_access=nextcloud_access,
+            known_room_hats=known_room_hats,
             credential_store=self.credentials,
             personas=self.personas,
             subagents=self.subagents,
@@ -278,6 +286,37 @@ class AgentRuntime:
         if occupant_id.strip():
             return f"occ:{occupant_id.strip()}"
         return ""
+
+    def _actor_hats(
+        self,
+        room: RoomConfig | None,
+        *,
+        real_jid: str = "",
+        nick: str = "",
+        occupant_id: str = "",
+    ) -> tuple[tuple[str, str], ...]:
+        if room is None:
+            return ()
+        store = getattr(self, "room_presence_store", None)
+        if store is None:
+            return ()
+        try:
+            return tuple(store.hats_for(room.jid, jid=real_jid, nick=nick, occupant_id=occupant_id))
+        except Exception:  # noqa: BLE001 - presence lookup must not break a turn
+            log.debug("Failed to read room hats for %s", room.jid, exc_info=True)
+            return ()
+
+    def _known_room_hats(self, room_jid: str | None) -> tuple[tuple[str, str], ...]:
+        if not room_jid:
+            return ()
+        store = getattr(self, "room_presence_store", None)
+        if store is None:
+            return ()
+        try:
+            return tuple(store.known_hats(room_jid))
+        except Exception:  # noqa: BLE001 - presence lookup must not break a turn
+            log.debug("Failed to list room hats for %s", room_jid, exc_info=True)
+            return ()
 
     def has_pending_secret(self, jid: str, *, room_jid: str | None = None) -> bool:
         """Whether a service is waiting for a secret in this DM/room scope."""
@@ -420,6 +459,12 @@ class AgentRuntime:
             occupant_id=occupant_id,
         )
         actor_jid = "" if anonymous else sender_jid
+        actor_hats = self._actor_hats(
+            room,
+            real_jid="" if anonymous else sender_jid,
+            nick=nick,
+            occupant_id=occupant_id,
+        )
         session = self._session(
             scope,
             budget=room.history_token_budget or self.config.llm.muc_history_token_budget,
@@ -479,6 +524,7 @@ class AgentRuntime:
                 quota_actor=sender_jid if anonymous else bare_jid(sender_jid),
                 actor_jid=actor_jid,
                 actor_key=actor_key,
+                hats=actor_hats,
             )
             self._record_usage(scope, outcome)
             self._persist_transcript(session, outcome.transcript)
@@ -547,6 +593,12 @@ class AgentRuntime:
             occupant_id=occupant_id,
         )
         actor_jid = real_jid
+        actor_hats = self._actor_hats(
+            room,
+            real_jid=real_jid,
+            nick=nick,
+            occupant_id=occupant_id,
+        )
         scope = self.layout.scope_for_room_pm(room.jid, identity)
         session = self._session(scope, budget=self.config.llm.dm_history_token_budget)
         public = self._session(
@@ -599,6 +651,7 @@ class AgentRuntime:
                 context_events=public.events,
                 actor_jid=actor_jid,
                 actor_key=actor_key,
+                hats=actor_hats,
             )
             self._record_usage(scope, outcome)
             self._persist_transcript(session, outcome.transcript)
@@ -752,6 +805,7 @@ class AgentRuntime:
         context_events: list[SessionEvent] | None = None,
         actor_jid: str = "",
         actor_key: str = "",
+        hats: tuple[tuple[str, str], ...] = (),
     ) -> LoopOutcome:
         await self._maybe_compact(session)
 
@@ -812,6 +866,20 @@ class AgentRuntime:
         )
         effective_actor_jid = actor_jid or jid
         is_dev = self.authorizer.is_dev(effective_actor_jid)
+        access_policy = self.nextcloud_access
+        nextcloud_levels: dict[str, str] | None = None
+        if access_policy is not None:
+            nextcloud_levels = (
+                access_policy.full_levels()
+                if room is None
+                else access_policy.resolve_levels(
+                    room.jid,
+                    affiliation=affiliation,
+                    is_dev=is_dev,
+                    hats=hats,
+                )
+            )
+        known_room_hats = self._known_room_hats(room.jid if room is not None else None)
         room_actions = (
             RoomPermissionPolicy.from_room(room).allowed_actions(
                 affiliation=affiliation, is_dev=is_dev
@@ -831,6 +899,9 @@ class AgentRuntime:
             actor_key=actor_key,
             affiliation=affiliation,
             is_dev=is_dev,
+            nextcloud_levels=nextcloud_levels,
+            nextcloud_access=access_policy,
+            known_room_hats=known_room_hats,
             allowed_skills=allowed,
             agent_data={"quota_guard": quota_guard},
         )
