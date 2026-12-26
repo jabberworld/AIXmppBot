@@ -192,13 +192,16 @@ allow_public_rooms = false
 timeout = 30.0
 
 [skills.nextcloud]
-# Nextcloud CardDAV/CalDAV accounts are configured from DM or conference PM.
+# Nextcloud CardDAV/CalDAV/Notes accounts are configured from DM or PM.
 enabled = false
 # Self-hosted Nextcloud may live on a private/LAN address; enable explicitly.
 allow_private = false
 timeout = 20.0
 poll_interval = 60
 lookahead_days = 7
+# Notes limits (content chars / max notes scanned by local search).
+max_note_chars = 200000
+search_max_notes = 500
 
 # Declarative read-only REST skills. Only GET is supported; credentials are
 # resolved through the credential store by name, never templated from raw env.

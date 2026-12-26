@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import logging
 import re
 import uuid
@@ -10,7 +11,7 @@ import xml.etree.ElementTree as ET
 from datetime import UTC, date, datetime, timedelta
 from datetime import timezone as _timezone
 from typing import Any, Protocol
-from urllib.parse import quote, urljoin, urlsplit, urlunsplit
+from urllib.parse import quote, urlencode, urljoin, urlsplit, urlunsplit
 
 from agent.errors import SecurityError
 from agent.net.fetch import FetchResult
@@ -1011,3 +1012,82 @@ class NextcloudClient:
         if match is None:
             raise NextcloudError(f"Nextcloud task not found: {uid}")
         await self.delete_href(str(match["url"]))
+
+    # -- Nextcloud Notes REST API (v1) ------------------------------------
+
+    def _notes_url(self, path: str = "") -> str:
+        return f"{self.base_url}/index.php/apps/notes/api/v1/{path.lstrip('/')}"
+
+    async def _notes_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        payload: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> tuple[Any, dict[str, str]]:
+        request_headers = {"Accept": "application/json", **(headers or {})}
+        body: bytes | None = None
+        if payload is not None:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            request_headers.setdefault("Content-Type", "application/json")
+        result = await self._request(
+            method, self._notes_url(path), body=body, headers=request_headers
+        )
+        if not result.body.strip():
+            return None, {key.lower(): value for key, value in result.headers.items()}
+        try:
+            data = json.loads(result.body.decode("utf-8", errors="replace"))
+        except json.JSONDecodeError as exc:
+            raise NextcloudError("Nextcloud Notes returned invalid JSON.") from exc
+        return data, {key.lower(): value for key, value in result.headers.items()}
+
+    async def list_notes(
+        self,
+        *,
+        category: str = "",
+        exclude_content: bool = True,
+        chunk_size: int = 0,
+        chunk_cursor: str = "",
+    ) -> tuple[list[dict[str, Any]], dict[str, str]]:
+        params: list[tuple[str, str]] = []
+        if category:
+            params.append(("category", category))
+        if exclude_content:
+            params.append(("exclude", "content"))
+        if chunk_size > 0:
+            params.append(("chunkSize", str(chunk_size)))
+        if chunk_cursor:
+            params.append(("chunkCursor", chunk_cursor))
+        path = "notes"
+        if params:
+            path += "?" + urlencode(params)
+        data, headers = await self._notes_json("GET", path)
+        if not isinstance(data, list):
+            raise NextcloudError("Nextcloud Notes returned an invalid list.")
+        notes = [item for item in data if isinstance(item, dict)]
+        return notes, headers
+
+    async def get_note(self, note_id: int) -> dict[str, Any]:
+        data, _ = await self._notes_json("GET", f"notes/{note_id}")
+        if not isinstance(data, dict):
+            raise NextcloudError("Nextcloud Notes returned an invalid note.")
+        return data
+
+    async def create_note(self, fields: dict[str, Any]) -> dict[str, Any]:
+        data, _ = await self._notes_json("POST", "notes", payload=fields)
+        if not isinstance(data, dict):
+            raise NextcloudError("Nextcloud Notes returned an invalid note.")
+        return data
+
+    async def update_note(
+        self, note_id: int, fields: dict[str, Any], *, etag: str = ""
+    ) -> dict[str, Any]:
+        headers = {"If-Match": etag} if etag else None
+        data, _ = await self._notes_json("PUT", f"notes/{note_id}", payload=fields, headers=headers)
+        if not isinstance(data, dict):
+            raise NextcloudError("Nextcloud Notes returned an invalid note.")
+        return data
+
+    async def delete_note(self, note_id: int) -> None:
+        await self._notes_json("DELETE", f"notes/{note_id}")

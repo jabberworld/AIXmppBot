@@ -151,12 +151,31 @@ def _cross_validate(config: AppConfig) -> None:
 
     _cross_validate_url_fetch(config)
     _cross_validate_http_upload(config)
+    _cross_validate_nextcloud(config)
     _cross_validate_tasks(config)
     _cross_validate_room_presence_triggers(config)
     _cross_validate_presence_triggers(config)
     _cross_validate_webhooks(config)
     _cross_validate_pubsub(config)
     _cross_validate_mcp(config)
+
+
+def _cross_validate_nextcloud(config: AppConfig) -> None:
+    raw = config.skills.nextcloud
+    if not raw:
+        return
+    if "max_note_chars" in raw:
+        value = raw["max_note_chars"]
+        if isinstance(value, bool) or not isinstance(value, int) or not 1000 <= value <= 1000000:
+            raise ConfigError(
+                "skills.nextcloud.max_note_chars must be an integer between 1000 and 1000000."
+            )
+    if "search_max_notes" in raw:
+        value = raw["search_max_notes"]
+        if isinstance(value, bool) or not isinstance(value, int) or not 10 <= value <= 2000:
+            raise ConfigError(
+                "skills.nextcloud.search_max_notes must be an integer between 10 and 2000."
+            )
 
 
 def _cross_validate_http_upload(config: AppConfig) -> None:

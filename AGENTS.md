@@ -220,6 +220,13 @@ errors, so regressions should be treated as failures.
   `remind_before_minutes` on bot-created items), expands recurrences, skips
   completed VTODOs, deduplicates in `data/state/nextcloud_reminder_state.json`
   and uses 09:00 local fallback for date-only due reminders.
+  Nextcloud Notes uses the Notes REST API (`/index.php/apps/notes/api/v1/`) with
+  JSON through `SafeFetcher.request`, not WebDAV: list metadata, local bounded
+  search (no server search endpoint), get/create/update/delete, ETag
+  `If-Match` conflict handling, and `max_note_chars`/`search_max_notes` caps.
+  Any authorized PM member may read Notes; writes require `MANAGE_NEXTCLOUD`.
+  Future access levels (`none`/`read`/`full`) and XEP-0317 Hats are a later
+  phase. Notes API attachments (v1.4) are also staged.
   `MANAGE_NEXTCLOUD` defaults to owner+admin.
 - `upload_text_file` (XEP-0363) accepts only generated UTF-8 text (no paths/URLs),
   caps size by config and server `max-file-size`, checks filename/content-type/

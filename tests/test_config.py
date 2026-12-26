@@ -78,6 +78,28 @@ def test_c2s_requires_credentials(tmp_path: Path) -> None:
         validate_config(_write(tmp_path, body))
 
 
+def test_nextcloud_notes_config_validation(tmp_path: Path) -> None:
+    body = (
+        VALID
+        + """
+[skills.nextcloud]
+max_note_chars = 50000
+search_max_notes = 250
+"""
+    )
+    config = validate_config(_write(tmp_path, body))
+    assert config.skills.nextcloud["max_note_chars"] == 50000
+
+    for invalid in (
+        "[skills.nextcloud]\nmax_note_chars = 10\n",
+        "[skills.nextcloud]\nmax_note_chars = 2000000\n",
+        "[skills.nextcloud]\nsearch_max_notes = 5\n",
+        "[skills.nextcloud]\nsearch_max_notes = true\n",
+    ):
+        with pytest.raises(ConfigError):
+            validate_config(_write(tmp_path, VALID + "\n" + invalid))
+
+
 def test_http_upload_config_validation(tmp_path: Path) -> None:
     body = (
         VALID

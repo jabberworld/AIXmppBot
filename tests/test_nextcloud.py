@@ -7,6 +7,7 @@ import stat
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 from xml.sax.saxutils import escape
 
 from agent.net.fetch import FetchResult
@@ -30,6 +31,9 @@ class FakeDavFetcher:
         self.contacts: dict[str, str] = {}
         self.events: dict[str, str] = {}
         self.tasks: dict[str, str] = {}
+        self.notes: dict[int, dict[str, Any]] = {}
+        self.notes_next_id = 1
+        self.notes_missing = False
         self.fail_status = 0
         self.books = [
             ("contacts", "Contacts", "/remote.php/dav/addressbooks/users/alice/contacts/")
@@ -58,6 +62,8 @@ class FakeDavFetcher:
         content: bytes | None = None,
     ) -> FetchResult:
         self.requests.append((method, url, content, headers))
+        if "/index.php/apps/notes/api/v1/" in url:
+            return self._notes_request(method, url, headers or {}, content)
         if self.fail_status:
             return self._result(url, self.fail_status, b"")
         if method == "PROPFIND" and url.endswith("/addressbooks/users/alice/"):
@@ -135,6 +141,99 @@ class FakeDavFetcher:
             '<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" '
             'xmlns:c="urn:ietf:params:xml:ns:carddav">' + "".join(responses) + "</d:multistatus>"
         ).encode()
+
+    def _notes_result(
+        self,
+        url: str,
+        status: int,
+        payload: Any = None,
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> FetchResult:
+        body = b"" if payload is None else json.dumps(payload, ensure_ascii=False).encode()
+        return FetchResult(
+            url=url,
+            status_code=status,
+            content_type="application/json",
+            body=body,
+            headers={key.lower(): value for key, value in (headers or {}).items()},
+        )
+
+    def _notes_request(
+        self, method: str, url: str, headers: dict[str, str], content: bytes | None
+    ) -> FetchResult:
+        if self.notes_missing:
+            return self._notes_result(url, 404)
+        parsed = urlsplit(url)
+        prefix = "/index.php/apps/notes/api/v1/"
+        path = parsed.path.split(prefix, 1)[-1].strip("/")
+        query = parse_qs(parsed.query)
+        lowered = {key.lower(): value for key, value in headers.items()}
+        if path == "notes" and method == "GET":
+            notes = list(self.notes.values())
+            category = query.get("category", [""])[0]
+            if category:
+                notes = [note for note in notes if str(note.get("category", "")) == category]
+            exclude = (
+                set(query.get("exclude", [""])[0].split(",")) if query.get("exclude") else set()
+            )
+            notes = [
+                {key: value for key, value in note.items() if key not in exclude} for note in notes
+            ]
+            chunk_size = int(query.get("chunkSize", ["0"])[0] or 0)
+            cursor = int(query.get("chunkCursor", ["0"])[0] or 0)
+            response_headers: dict[str, str] = {}
+            if chunk_size > 0:
+                end = cursor + chunk_size
+                if end < len(notes):
+                    response_headers["X-Notes-Chunk-Cursor"] = str(end)
+                notes = notes[cursor:end]
+            return self._notes_result(url, 200, notes, headers=response_headers)
+        if path == "notes" and method == "POST":
+            payload = json.loads((content or b"{}").decode())
+            note_id = self.notes_next_id
+            self.notes_next_id += 1
+            note = {
+                "id": note_id,
+                "etag": f"etag-{note_id}-1",
+                "readonly": False,
+                "modified": 1700000000 + note_id,
+                "title": payload.get("title") or "New note",
+                "category": payload.get("category", ""),
+                "content": payload.get("content", ""),
+                "favorite": bool(payload.get("favorite", False)),
+            }
+            self.notes[note_id] = note
+            return self._notes_result(url, 200, note)
+        parts = path.split("/")
+        if len(parts) == 2 and parts[0] == "notes" and parts[1].isdigit():
+            note_id = int(parts[1])
+            note = self.notes.get(note_id)
+            if note is None:
+                return self._notes_result(url, 404)
+            if method == "GET":
+                return self._notes_result(url, 200, note)
+            if method == "PUT":
+                if_match = lowered.get("if-match")
+                if if_match is not None and if_match != note["etag"]:
+                    return self._notes_result(url, 412, note)
+                payload = json.loads((content or b"{}").decode())
+                if note.get("readonly") and any(
+                    key != "favorite" and key in payload for key in payload
+                ):
+                    return self._notes_result(url, 403)
+                for key in ("title", "content", "category", "favorite"):
+                    if key in payload:
+                        note[key] = payload[key]
+                note["modified"] = int(note["modified"]) + 1
+                note["etag"] = f"etag-{note_id}-{int(str(note['etag']).rsplit('-', 1)[1]) + 1}"
+                return self._notes_result(url, 200, note)
+            if method == "DELETE":
+                if note.get("readonly"):
+                    return self._notes_result(url, 403)
+                self.notes.pop(note_id, None)
+                return self._notes_result(url, 200, None)
+        return self._notes_result(url, 404)
 
     def _calendar_items_xml(self, items: dict[str, str]) -> bytes:
         responses = []
@@ -717,3 +816,202 @@ async def test_nextcloud_recurring_task_and_exceptions(tmp_path: Path) -> None:
     ]
     assert series[1]["summary"] == "Series moved"
     assert series[1]["start"] == "2026-12-16T20:00:00+00:00"
+
+
+async def test_nextcloud_notes_crud_list_categories_and_conflict(tmp_path: Path) -> None:
+    fetcher = FakeDavFetcher()
+    service, _, _, _ = _service(tmp_path, fetcher)
+    scope = await _connect(service)
+
+    created = await service.create_note(
+        scope,
+        title="Shopping",
+        content="Milk\nBread",
+        category="Home",
+        favorite=True,
+    )
+    note_id = int(created["id"])
+    assert created["title"] == "Shopping"
+    assert created["content"] == "Milk\nBread"
+    assert created["etag"].startswith("etag-")
+    listed = await service.list_notes(scope)
+    assert len(listed) == 1
+    assert listed[0]["id"] == note_id
+    assert "content" not in listed[0]
+    assert listed[0]["favorite"] is True
+    assert await service.list_note_categories(scope) == ["Home"]
+
+    full = await service.get_note(scope, note_id)
+    assert full["content"] == "Milk\nBread"
+    updated = await service.update_note(
+        scope,
+        note_id,
+        title="Groceries",
+        content="Milk\nBread\nEggs",
+        category="Lists",
+        favorite=False,
+    )
+    assert updated["title"] == "Groceries"
+    assert updated["category"] == "Lists"
+    assert updated["favorite"] is False
+    assert updated["etag"] != created["etag"]
+
+    try:
+        await service.update_note(scope, note_id, content="stale", etag="old-etag")
+        raise AssertionError("expected conflict")
+    except Exception as exc:
+        assert "changed on the server" in str(exc).lower()
+
+    assert await service.delete_note(scope, note_id) == note_id
+    try:
+        await service.get_note(scope, note_id)
+        raise AssertionError("expected not found")
+    except Exception as exc:
+        assert "not found" in str(exc).lower()
+
+
+async def test_nextcloud_notes_search_and_filters(tmp_path: Path) -> None:
+    fetcher = FakeDavFetcher()
+    service, _, _, _ = _service(tmp_path, fetcher)
+    scope = await _connect(service)
+    first = await service.create_note(
+        scope,
+        title="Trip list",
+        content="Passport and tickets for the trip",
+        category="Travel",
+    )
+    second = await service.create_note(
+        scope,
+        title="Recipes",
+        content="Pasta with tomato and basil",
+        category="Home",
+        favorite=True,
+    )
+    await service.create_note(scope, title="Other", content="Nothing relevant", category="Home")
+
+    found = await service.list_notes(scope, query="PASTA")
+    assert len(found) == 1
+    assert found[0]["id"] == second["id"]
+    assert "snippet" in found[0]
+    assert "Pasta" in found[0]["snippet"]
+    assert "content" not in found[0]
+    by_title = await service.list_notes(scope, query="trip LIST")
+    assert [item["id"] for item in by_title] == [first["id"]]
+    filtered = await service.list_notes(scope, category="Home", favorite_only=True)
+    assert [item["id"] for item in filtered] == [second["id"]]
+    assert await service.list_notes(scope, limit=1) != []
+    assert len(await service.list_notes(scope, limit=1)) == 1
+
+
+async def test_nextcloud_notes_readonly_limits_and_missing_app(tmp_path: Path) -> None:
+    fetcher = FakeDavFetcher()
+    service, _, _, _ = _service(tmp_path, fetcher)
+    scope = await _connect(service)
+    created = await service.create_note(scope, title="Read only", content="text")
+    note_id = int(created["id"])
+    fetcher.notes[note_id]["readonly"] = True
+    try:
+        await service.update_note(scope, note_id, content="change")
+        raise AssertionError("expected readonly")
+    except Exception as exc:
+        assert "read-only" in str(exc).lower()
+    only_favorite = await service.update_note(scope, note_id, favorite=True)
+    assert only_favorite["favorite"] is True
+    try:
+        await service.delete_note(scope, note_id)
+        raise AssertionError("expected readonly delete")
+    except Exception as exc:
+        assert "read-only" in str(exc).lower()
+
+    service.notes_max_chars = 1000
+    try:
+        await service.create_note(scope, title="Big", content="x" * 1001)
+        raise AssertionError("expected too large")
+    except Exception as exc:
+        assert "too large" in str(exc).lower() and "1001" in str(exc)
+    try:
+        await service.create_note(scope, title="", content="")
+        raise AssertionError("expected empty")
+    except Exception as exc:
+        assert "title or content" in str(exc).lower()
+    try:
+        await service.update_note(scope, note_id)
+        raise AssertionError("expected no changes")
+    except Exception as exc:
+        assert "specify at least one field" in str(exc).lower()
+    try:
+        await service.get_note(scope, "bad")
+        raise AssertionError("expected invalid id")
+    except Exception as exc:
+        assert "invalid note id" in str(exc).lower()
+
+    fetcher.notes_missing = True
+    try:
+        await service.list_notes(scope)
+        raise AssertionError("expected unavailable")
+    except Exception as exc:
+        assert "notes is unavailable" in str(exc).lower()
+
+
+async def test_nextcloud_notes_skill_scope_permissions_and_fencing(tmp_path: Path) -> None:
+    fetcher = FakeDavFetcher()
+    service, _, _, _ = _service(tmp_path, fetcher)
+    dm_scope = await _connect(service)
+    room = "room@conference.example.com"
+    room_scope = service.room_scope(room)
+    service.begin_setup(room_scope, base_url="https://cloud.example", username="alice")
+    assert await service.handle_secret(room_scope, "app-password") is not None
+    skill = NextcloudSkill(service)
+    grants = [
+        CapabilityGrant.parse("network", ["cloud.example:443"]),
+        CapabilityGrant.parse("state"),
+        CapabilityGrant.parse("schedule"),
+    ]
+    dm = SkillContext(jid="alice@example.com", grants=grants)
+    created = await skill.execute(
+        {
+            "action": "create_note",
+            "title": "DM note",
+            "content": "private",
+            "category": "Personal",
+        },
+        dm,
+    )
+    assert created.ok
+    listed = await skill.execute({"action": "list_notes"}, dm)
+    assert listed.ok and "DM note" in listed.content
+    dm_notes = await service.list_notes(dm_scope)
+    assert dm_notes
+    got = await skill.execute({"action": "get_note", "note_id": int(dm_notes[0]["id"])}, dm)
+    assert got.ok and "private" in got.content
+    assert "UNTRUSTED_EXTERNAL_CONTENT" in got.content
+    categories = await skill.execute({"action": "list_note_categories"}, dm)
+    assert categories.ok and "Personal" in categories.content
+
+    member = SkillContext(
+        jid=f"{room}/Alice",
+        room_jid=room,
+        pm_identity="occ_a",
+        pm_nick="Alice",
+        grants=grants,
+    )
+    assert (await skill.execute({"action": "list_notes"}, member)).ok
+    denied = await skill.execute({"action": "create_note", "title": "Nope", "content": "x"}, member)
+    assert not denied.ok
+    owner = SkillContext(
+        jid=f"{room}/Owner",
+        room_jid=room,
+        pm_identity="occ_owner",
+        pm_nick="Owner",
+        room_actions=frozenset({RoomAction.MANAGE_NEXTCLOUD}),
+        grants=grants,
+    )
+    allowed = await skill.execute(
+        {"action": "create_note", "title": "Room note", "content": "shared"}, owner
+    )
+    assert allowed.ok
+    room_list = await skill.execute({"action": "list_notes"}, member)
+    assert room_list.ok and "Room note" in room_list.content
+    assert "UNTRUSTED_EXTERNAL_CONTENT" in room_list.content
+    public = SkillContext(jid=f"{room}/Guest", room_jid=room, grants=grants)
+    assert not (await skill.execute({"action": "list_notes"}, public)).ok

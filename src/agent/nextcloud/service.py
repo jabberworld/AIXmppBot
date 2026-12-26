@@ -74,6 +74,12 @@ class NextcloudService:
         self.reminder_grace_seconds = max(
             60, int(self.config.get("reminder_grace_seconds", 3600) or 3600)
         )
+        self.notes_max_chars = max(
+            1000, min(1_000_000, int(self.config.get("max_note_chars", 200000) or 200000))
+        )
+        self.notes_search_max = max(
+            10, min(2000, int(self.config.get("search_max_notes", 500) or 500))
+        )
 
     # -- setup / status -------------------------------------------------
 
@@ -1025,6 +1031,295 @@ class NextcloudService:
         start = _parse_iso(str(item.get("start", "")))
         end = _parse_iso(str(item.get("end", item.get("start", ""))))
         return start < to_dt and end > from_dt
+
+    # -- Nextcloud Notes ------------------------------------------------
+
+    def _notes_error(
+        self,
+        exc: NextcloudError,
+        *,
+        unavailable: bool = False,
+        read_only: bool = False,
+        note_id: int | None = None,
+    ) -> NextcloudError:
+        tr = get_translator()
+        status = exc.status_code
+        if status == 404:
+            key = (
+                "nextcloud.notes.not_found"
+                if note_id is not None
+                else "nextcloud.notes.unavailable"
+            )
+            return NextcloudError(str(tr.t(key, id=note_id if note_id is not None else "")))
+        if status == 401:
+            return NextcloudError(str(tr.t("nextcloud.notes.auth")))
+        if status == 403:
+            key = "nextcloud.notes.readonly" if read_only else "nextcloud.notes.forbidden"
+            return NextcloudError(str(tr.t(key)))
+        if status == 405:
+            return NextcloudError(str(tr.t("nextcloud.notes.unavailable")))
+        if status == 412:
+            return NextcloudError(str(tr.t("nextcloud.notes.conflict")))
+        if status == 507:
+            return NextcloudError(str(tr.t("nextcloud.notes.storage")))
+        if status == 400:
+            return NextcloudError(str(tr.t("nextcloud.notes.bad_request")))
+        detail = str(exc).lower()
+        if "invalid json" in detail or "invalid note" in detail or "invalid list" in detail:
+            return NextcloudError(str(tr.t("nextcloud.notes.invalid_response")))
+        return NextcloudError(str(tr.t("nextcloud.notes.network")))
+
+    def _note_id(self, value: object) -> int:
+        tr = get_translator()
+        if isinstance(value, bool):
+            raise NextcloudError(str(tr.t("nextcloud.notes.invalid_id")))
+        try:
+            note_id = int(str(value).strip())
+        except (TypeError, ValueError) as exc:
+            raise NextcloudError(str(tr.t("nextcloud.notes.invalid_id"))) from exc
+        if note_id <= 0:
+            raise NextcloudError(str(tr.t("nextcloud.notes.invalid_id")))
+        return note_id
+
+    def _note_text(self, value: object, *, field: str, max_chars: int) -> str:
+        tr = get_translator()
+        text = str(value if value is not None else "").strip()
+        if not text:
+            raise NextcloudError(str(tr.t("nextcloud.notes.title_required", field=field)))
+        if len(text) > max_chars or any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+            raise NextcloudError(str(tr.t("nextcloud.notes.invalid_field", field=field)))
+        return text
+
+    def _note_category(self, value: object) -> str:
+        tr = get_translator()
+        text = str(value if value is not None else "").strip()
+        if len(text) > 255 or any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+            raise NextcloudError(str(tr.t("nextcloud.notes.invalid_field", field="category")))
+        return text
+
+    def _note_content(self, value: object) -> str:
+        tr = get_translator()
+        text = str(value if value is not None else "")
+        if len(text) > self.notes_max_chars:
+            raise NextcloudError(
+                str(
+                    tr.t(
+                        "nextcloud.notes.content_too_large",
+                        size=len(text),
+                        limit=self.notes_max_chars,
+                    )
+                )
+            )
+        if "\x00" in text:
+            raise NextcloudError(str(tr.t("nextcloud.notes.invalid_field", field="content")))
+        return text
+
+    @staticmethod
+    def _public_note(
+        note: dict[str, Any],
+        *,
+        include_content: bool = False,
+        snippet: str = "",
+    ) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key in ("id", "etag", "title", "category", "favorite", "modified", "readonly"):
+            if key in note:
+                result[key] = note[key]
+        if note.get("error"):
+            result["error"] = True
+        if include_content:
+            result["content"] = str(note.get("content", ""))
+        if snippet:
+            result["snippet"] = snippet
+        return result
+
+    @staticmethod
+    def _note_snippet(content: str, query: str, *, limit: int = 200) -> str:
+        q = query.casefold()
+        text = content
+        lowered = text.casefold()
+        index = lowered.find(q)
+        if index < 0:
+            return text[:limit] + ("…" if len(text) > limit else "")
+        start = max(0, index - 80)
+        end = min(len(text), start + limit)
+        prefix = "… " if start > 0 else ""
+        suffix = " …" if end < len(text) else ""
+        return prefix + text[start:end] + suffix
+
+    async def _collect_notes(
+        self,
+        scope: str,
+        *,
+        category: str,
+        include_content: bool,
+        max_notes: int,
+    ) -> list[dict[str, Any]]:
+        client = self._client(scope)
+        notes: list[dict[str, Any]] = []
+        cursor = ""
+        try:
+            while len(notes) < max_notes:
+                page, headers = await client.list_notes(
+                    category=category,
+                    exclude_content=not include_content,
+                    chunk_size=min(100, max_notes - len(notes)),
+                    chunk_cursor=cursor,
+                )
+                if not page:
+                    break
+                notes.extend(page[: max_notes - len(notes)])
+                next_cursor = headers.get("x-notes-chunk-cursor", "").strip()
+                if not next_cursor or next_cursor == cursor:
+                    break
+                cursor = next_cursor
+        except NextcloudError as exc:
+            raise self._notes_error(exc, unavailable=True) from exc
+        return notes
+
+    async def list_notes(
+        self,
+        scope: str,
+        *,
+        category: str = "",
+        query: str = "",
+        limit: int = 20,
+        favorite_only: bool = False,
+    ) -> list[dict[str, Any]]:
+        limit = max(1, min(100, int(limit)))
+        category_value = self._note_category(category) if category.strip() else ""
+        search = query.strip()
+        notes = await self._collect_notes(
+            scope,
+            category=category_value,
+            include_content=bool(search),
+            max_notes=self.notes_search_max,
+        )
+        if category_value:
+            notes = [note for note in notes if str(note.get("category", "")) == category_value]
+        if favorite_only:
+            notes = [note for note in notes if bool(note.get("favorite", False))]
+        if not search:
+            notes.sort(key=lambda note: int(note.get("modified", 0) or 0), reverse=True)
+            return [self._public_note(note) for note in notes[:limit]]
+        needle = search.casefold()
+        ranked: list[tuple[int, int, dict[str, Any]]] = []
+        for note in notes:
+            title = str(note.get("title", ""))
+            content = str(note.get("content", ""))
+            title_hit = needle in title.casefold()
+            content_hit = needle in content.casefold()
+            if not title_hit and not content_hit:
+                continue
+            snippet = self._note_snippet(content, search) if content_hit else ""
+            public = self._public_note(note, snippet=snippet)
+            ranked.append((0 if title_hit else 1, -int(note.get("modified", 0) or 0), public))
+        ranked.sort(key=lambda item: (item[0], item[1]))
+        return [item[2] for item in ranked[:limit]]
+
+    async def get_note(self, scope: str, note_id: object) -> dict[str, Any]:
+        parsed = self._note_id(note_id)
+        try:
+            note = await self._client(scope).get_note(parsed)
+        except NextcloudError as exc:
+            raise self._notes_error(exc, note_id=parsed) from exc
+        if note.get("error"):
+            raise NextcloudError(str(get_translator().t("nextcloud.notes.read_failed")))
+        return self._public_note(note, include_content=True)
+
+    async def create_note(
+        self,
+        scope: str,
+        *,
+        title: str = "",
+        content: str = "",
+        category: str = "",
+        favorite: bool = False,
+    ) -> dict[str, Any]:
+        tr = get_translator()
+        title_value = title.strip()
+        content_value = str(content if content is not None else "")
+        category_value = self._note_category(category) if category.strip() else ""
+        if not title_value and not content_value.strip():
+            raise NextcloudError(str(tr.t("nextcloud.notes.empty")))
+        fields: dict[str, Any] = {}
+        if title_value:
+            fields["title"] = self._note_text(title_value, field="title", max_chars=255)
+        if content_value or not title_value:
+            fields["content"] = self._note_content(content_value)
+        if category_value:
+            fields["category"] = category_value
+        fields["favorite"] = bool(favorite)
+        try:
+            note = await self._client(scope).create_note(fields)
+        except NextcloudError as exc:
+            raise self._notes_error(exc, unavailable=True) from exc
+        return self._public_note(note, include_content=True)
+
+    async def update_note(
+        self,
+        scope: str,
+        note_id: object,
+        *,
+        title: str | None = None,
+        content: str | None = None,
+        category: str | None = None,
+        favorite: bool | None = None,
+        etag: str | None = None,
+    ) -> dict[str, Any]:
+        tr = get_translator()
+        parsed = self._note_id(note_id)
+        fields: dict[str, Any] = {}
+        if title is not None:
+            fields["title"] = self._note_text(title, field="title", max_chars=255)
+        if content is not None:
+            fields["content"] = self._note_content(content)
+        if category is not None:
+            fields["category"] = self._note_category(category)
+        if favorite is not None:
+            if not isinstance(favorite, bool):
+                raise NextcloudError(str(tr.t("nextcloud.notes.invalid_field", field="favorite")))
+            fields["favorite"] = favorite
+        if not fields:
+            raise NextcloudError(str(tr.t("nextcloud.notes.no_changes")))
+        client = self._client(scope)
+        expected = str(etag or "").strip()
+        if expected and (
+            len(expected) > 256 or any(ord(ch) < 32 or ord(ch) == 127 for ch in expected)
+        ):
+            raise NextcloudError(str(tr.t("nextcloud.notes.invalid_field", field="etag")))
+        try:
+            if not expected:
+                current = await client.get_note(parsed)
+                if current.get("readonly") and any(key != "favorite" for key in fields):
+                    raise NextcloudError(str(tr.t("nextcloud.notes.readonly")))
+                expected = str(current.get("etag", "") or "")
+            updated = await client.update_note(parsed, fields, etag=expected)
+        except NextcloudError as exc:
+            if str(exc) == str(tr.t("nextcloud.notes.readonly")):
+                raise
+            raise self._notes_error(exc, note_id=parsed, read_only=True) from exc
+        return self._public_note(updated, include_content=True)
+
+    async def delete_note(self, scope: str, note_id: object) -> int:
+        parsed = self._note_id(note_id)
+        try:
+            await self._client(scope).delete_note(parsed)
+        except NextcloudError as exc:
+            raise self._notes_error(exc, note_id=parsed, read_only=True) from exc
+        return parsed
+
+    async def list_note_categories(self, scope: str) -> list[str]:
+        notes = await self._collect_notes(
+            scope, category="", include_content=False, max_notes=self.notes_search_max
+        )
+        return sorted(
+            {
+                str(note.get("category", "")).strip()
+                for note in notes
+                if str(note.get("category", "")).strip()
+            }
+        )
 
     async def poll_once(self, now: datetime | None = None) -> list[str]:
         current = now or self.clock()

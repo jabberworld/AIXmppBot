@@ -974,7 +974,7 @@ min_poll_interval = 300
 
 ### Nextcloud
 
-Статус: ✅ (CardDAV-контакты, `VEVENT`/`VTODO`, RRULE, напоминания с `VALARM`).
+Статус: ✅ (CardDAV-контакты, `VEVENT`/`VTODO`, RRULE, напоминания с `VALARM`, Nextcloud Notes).
 
 ```toml
 [skills.nextcloud]
@@ -983,6 +983,8 @@ allow_private = false   # true для LAN/self-hosted
 timeout = 20.0
 poll_interval = 60
 lookahead_days = 7
+max_note_chars = 200000     # лимит содержимого заметки
+search_max_notes = 500      # максимум заметок при локальном поиске
 ```
 
 - Подключение настраивается через tool `nextcloud` в DM (личный scope) или в PM
@@ -1017,6 +1019,23 @@ lookahead_days = 7
 - Date-only `DUE` с напоминанием: `DUE` остаётся date-only, напоминание
   считается от fallback `09:00` локального времени; ответ содержит
   `time_fallback=true` и подсказку установить точное время.
+- Nextcloud Notes (REST API приложения Notes, `/index.php/apps/notes/api/v1/`):
+  - `list_notes` (метаданные, `category`, `favorite_only`, `limit` 1–100),
+    `get_note`, `create_note`, `update_note`, `delete_note`,
+    `list_note_categories`;
+  - `list_notes(query=...)` — локальный поиск по title/content с ограничением
+    `search_max_notes`; возвращает метаданные + короткий snippet, без полного
+    содержимого (для полного — `get_note`);
+  - `update_note` использует `If-Match`/ETag: при отсутствии `etag` сначала
+    читает заметку; при `412` возвращает понятную ошибку конфликта;
+  - title/content/category/favorite; `max_note_chars` ограничивает содержимое;
+  - Notes API доступен в DM и PM (как и остальные Nextcloud-данные): читать
+    может любой авторизованный участник PM, создавать/изменять/удалять —
+    только `manage_nextcloud` (owner/admin/ботадмин); в публичной комнате
+    tool недоступен; вложения Notes API v1.4 — следующим этапом;
+  - ошибки: Notes not installed, note not found, read-only, 412 conflict,
+    507 storage, 400/401/network, invalid response — локализованы;
+  - содержимое заметок — untrusted/fenced.
 - RRULE: `FREQ` (`DAILY`/`WEEKLY`/`MONTHLY`/`YEARLY`), `INTERVAL`, `COUNT`,
   `UNTIL`, `BYDAY` (включая `1FR`/`-1FR`), `BYMONTHDAY`, `BYMONTH`, `WKST`;
   также `EXDATE`, `RDATE`, `RECURRENCE-ID`. Неподдерживаемые части
@@ -1465,6 +1484,13 @@ C2S-режиме и проверяет, что сессия действител
 Значения — роли `owner`, `admin`, `member`; по умолчанию только `owner`
 (кроме `schedule_tasks`, `manage_triggers`, `manage_public_tasks`, `manage_ttrss` и `manage_nextcloud` — owner + admin);
 ботадмины всегда.
+
+Будущий этап для Nextcloud (контакты/календарь/задачи/заметки): уровни доступа
+`none`/`read`/`full` на ресурс и XEP-0317 Hats (например, «пользователям с
+шапкой Редактор — полный доступ к заметкам»); правила должны проверяться
+fail-closed и не отменять проверку `manage_nextcloud` без явного решения
+администратора. Сейчас Notes использует существующую модель: чтение — любой
+авторизованный участник PM, запись — `manage_nextcloud`.
 Runtime-изменения прав хранятся в `data/state/room_permissions.json`; сам
 `change_permissions` через `/permission` не меняется.
 

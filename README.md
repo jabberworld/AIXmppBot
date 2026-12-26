@@ -112,6 +112,9 @@ loop with tools, and persists per-user / per-room history and memory.
   polling watches with room/PM/DM delivery (`[skills.ttrss]`).
   `room_presence_lookup`/`/lastseen` answers when a participant was last in the
   current room.
+- **Nextcloud Notes**: list/get/search/create/update/delete text notes and
+  categories through the Notes REST API, ETag conflict handling and localized
+  errors, scoped to DM/PM with read/write permissions (`[skills.nextcloud]`).
 - **Nextcloud**: per-user DM and per-room PM CardDAV/CalDAV connections with
   secure app-password onboarding, contact CRUD, contact-birthday reminders via
   the scheduler, `VEVENT`/`VTODO` CRUD, RRULE recurrence and polling reminders
