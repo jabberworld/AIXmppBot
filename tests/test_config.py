@@ -645,3 +645,15 @@ prompt = "Private reminder"
     invalid = body.replace('pm_nick = "Alice"', 'pm_occupant_id = "abc"')
     with pytest.raises(ConfigError):
         validate_config(_write(tmp_path, invalid))
+
+
+def test_email_skill_config_validation(tmp_path: Path) -> None:
+    bad = VALID + '\n[skills.email]\nconfirm_send = "yes"\n'
+    with pytest.raises(ConfigError, match="confirm_send"):
+        validate_config(_write(tmp_path, bad))
+    bad = VALID + "\n[skills.email]\nmax_recipients = 0\n"
+    with pytest.raises(ConfigError, match="max_recipients"):
+        validate_config(_write(tmp_path, bad))
+    good = VALID + "\n[skills.email]\nconfirm_send = false\nmax_recipients = 5\n"
+    config = validate_config(_write(tmp_path, good))
+    assert config.skills.email["max_recipients"] == 5

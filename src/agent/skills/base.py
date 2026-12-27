@@ -116,6 +116,14 @@ class SkillContext:
     nextcloud_access: Any | None = None
     #: Currently observed XEP-0317 hats in the room (uri, title).
     known_room_hats: tuple[tuple[str, str], ...] = ()
+    #: Resolved email resource levels for the current room actor.
+    email_levels: dict[str, str] | None = None
+    #: Email access policy service for access-management actions.
+    email_access: Any | None = None
+    #: True for scheduled/webhook/trigger turns that cannot ask a user.
+    unattended: bool = False
+    #: True when the current execution was already confirmed by the user.
+    confirmed: bool = False
     #: 0 for the main agent, 1 inside a sub-agent (max depth is 1).
     agent_depth: int = 0
     #: Skills the current agent may execute. ``None`` means all enabled skills.

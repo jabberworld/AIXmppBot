@@ -152,6 +152,7 @@ def _cross_validate(config: AppConfig) -> None:
     _cross_validate_url_fetch(config)
     _cross_validate_http_upload(config)
     _cross_validate_nextcloud(config)
+    _cross_validate_email(config)
     _cross_validate_tasks(config)
     _cross_validate_room_presence_triggers(config)
     _cross_validate_presence_triggers(config)
@@ -176,6 +177,42 @@ def _cross_validate_nextcloud(config: AppConfig) -> None:
             raise ConfigError(
                 "skills.nextcloud.search_max_notes must be an integer between 10 and 2000."
             )
+
+
+def _cross_validate_email(config: AppConfig) -> None:
+    raw = config.skills.email
+    if not raw:
+        return
+    for key in ("allow_private", "confirm_send"):
+        if key in raw and not isinstance(raw[key], bool):
+            raise ConfigError(f"skills.email.{key} must be a boolean.")
+    if "timeout" in raw:
+        value = raw["timeout"]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+            raise ConfigError("skills.email.timeout must be a positive number.")
+    bounds = {
+        "poll_interval": (10, 3600),
+        "min_poll_interval": (60, 86400),
+        "track_poll_interval": (60, 86400),
+        "max_watches": (1, 1000),
+        "max_tracks": (1, 1000),
+        "reply_track_days": (1, 365),
+        "max_message_bytes": (65536, 20 * 1024 * 1024),
+        "max_body_chars": (500, 200000),
+        "max_attachment_bytes": (1024, 10 * 1024 * 1024),
+        "max_attachment_chars": (500, 200000),
+        "max_recipients": (1, 100),
+        "max_outbound_body_chars": (1000, 1000000),
+        "max_outbound_attachments": (0, 20),
+        "max_outbound_attachment_bytes": (1024, 10 * 1024 * 1024),
+    }
+    for key, (low, high) in bounds.items():
+        if key in raw:
+            value = raw[key]
+            if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+                raise ConfigError(
+                    f"skills.email.{key} must be an integer between {low} and {high}."
+                )
 
 
 def _cross_validate_http_upload(config: AppConfig) -> None:

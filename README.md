@@ -126,6 +126,11 @@ loop with tools, and persists per-user / per-room history and memory.
   app-password onboarding, contact CRUD, contact-birthday reminders via the
   scheduler, `VEVENT`/`VTODO` CRUD, RRULE recurrence and polling reminders for
   items with explicit `VALARM` (`[skills.nextcloud]`).
+- **Email (IMAP/POP3/SMTP)**: per-user DM and shared per-room accounts with
+  app-password onboarding, mailbox reading/digest, safe SMTP send/reply with
+  inline text attachments, new-mail watches, reply tracking, optional public
+  room use, per-resource `inbox`/`send` access levels and confirmation for
+  interactive sends (`[skills.email]`).
 - **Deferred delivery**: proactive messages that fail while XMPP is offline are
   retried from `data/state/deferred.json` with exponential backoff.
 - **Webhooks**: optional `POST /webhook/<id>` with HMAC-SHA256, body/rate

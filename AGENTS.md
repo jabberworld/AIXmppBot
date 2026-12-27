@@ -238,6 +238,20 @@ errors, so regressions should be treated as failures.
 - `/raw` is an admin-only (dev JID + `security.allow_raw_xml`) diagnostic
   returning the last inbound raw stanza for the current DM/room/PM scope,
   capped at 4000 chars, redacted, and never written to session/LLM context.
+- Email (`agent/mail/`, `skills/email.py`) uses stdlib `imaplib`/`poplib`/
+  `smtplib` (no new dependencies) with mandatory TLS and app passwords, stored in
+  `data/state/email_accounts.json` (0600). Per-user DM and shared room accounts;
+  state files `email_access.json`, `email_watches.json`, `email_tracking.json`.
+  IMAP supports folders/flags/move/delete; POP3 is read/send/tracking only.
+  Outbound attachments are generated text only; incoming MIME HTML/body/text
+  attachments are sanitized/fenced. Interactive send/reply confirmation is on by
+  default (`[skills.email] confirm_send`); scheduled turns are `unattended` and
+  need the per-account `allow_unattended_send`. Watches poll UIDVALIDITY/UIDL;
+  reply tracking matches In-Reply-To/References. Room access uses `email_access`
+  resources `inbox`/`send`, Hats and `set_public_access` (default off);
+  setup/status/access remain PM-only and `manage_email` gates room management.
+  Cross-tool scheduled prompts work with DM accounts; room scheduled turns stay
+  fail-closed (`affiliation=""`).
 - Nextcloud access levels (`none`/`read`/`full` per `contacts`/`calendar`/
   `tasks`/`notes`) live in `data/state/nextcloud_access.json` with defaults
   owner/admin full, member read, none none, bot admin full. Role overrides and

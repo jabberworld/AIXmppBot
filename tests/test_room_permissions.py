@@ -27,6 +27,7 @@ def test_defaults_are_owner_only_with_bot_admin_bypass() -> None:
             RoomAction.MANAGE_PUBLIC_TASKS,
             RoomAction.MANAGE_TTRSS,
             RoomAction.MANAGE_NEXTCLOUD,
+            RoomAction.MANAGE_EMAIL,
         }
     )
 

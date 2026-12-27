@@ -170,6 +170,7 @@ class SkillRegistry:
 
         context.grants = list(registration.grants)
         context.skill_name = name
+        context.confirmed = name in (confirmations_required or set())
         try:
             result = await registration.skill.execute(arguments, context)
         except AuthorizationError as exc:
@@ -200,6 +201,8 @@ class SkillRegistry:
             content=context.redact(result.content),
             data=result.data,
             error=context.redact(result.error) if result.error else None,
+            confirmation_required=result.confirmation_required,
+            confirmation_prompt=context.redact(result.confirmation_prompt),
         )
 
 

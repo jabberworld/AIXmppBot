@@ -203,6 +203,31 @@ lookahead_days = 7
 max_note_chars = 200000
 search_max_notes = 500
 
+[skills.email]
+# IMAP/POP3 + SMTP accounts are configured from DM or conference PM.
+enabled = false
+# Self-hosted mail servers may live on a private/LAN address; enable explicitly.
+allow_private = false
+timeout = 20.0
+# Poller cadence (seconds) and minimum interval for chat-created watches.
+poll_interval = 30
+min_poll_interval = 300
+track_poll_interval = 300
+max_watches = 50
+max_tracks = 100
+reply_track_days = 30
+# Interactive send/reply asks for confirmation unless this is false.
+confirm_send = true
+# Message and attachment limits (bytes / chars).
+max_message_bytes = 2097152
+max_body_chars = 30000
+max_attachment_bytes = 524288
+max_attachment_chars = 12000
+max_recipients = 10
+max_outbound_body_chars = 100000
+max_outbound_attachments = 5
+max_outbound_attachment_bytes = 1048576
+
 # Declarative read-only REST skills. Only GET is supported; credentials are
 # resolved through the credential store by name, never templated from raw env.
 # JIRA and Front are just examples of this engine.

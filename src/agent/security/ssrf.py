@@ -104,6 +104,23 @@ def validate_public_url(
     )
 
 
+def validate_host_target(host: str, *, allow_private: bool = False) -> tuple[str, ...]:
+    """Validate a non-HTTP host (IMAP/POP3/SMTP) against the SSRF blocklist."""
+    candidate = str(host or "").strip().strip("[]").lower()
+    if not candidate:
+        raise SSRFError("Host is empty")
+    if not allow_private:
+        _reject_literal_ip(candidate)
+    addresses = _resolve(candidate)
+    if not allow_private:
+        for address in addresses:
+            if is_blocked_ip(address):
+                raise SSRFError(
+                    f"Refusing to connect to {candidate!r}: resolves to blocked address {address}"
+                )
+    return tuple(addresses)
+
+
 def _reject_literal_ip(host: str) -> None:
     """Reject a host that is itself an IP literal in a blocked range."""
     candidate = host.strip("[]")

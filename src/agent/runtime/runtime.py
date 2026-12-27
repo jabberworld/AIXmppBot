@@ -48,6 +48,7 @@ from agent.security.authorization import Authorizer, bare_jid
 from agent.security.capabilities import CapabilitySet
 from agent.security.confirmation import PendingActionStore, classify_reply
 from agent.security.credentials import CredentialStore, EnvCredentialStore, Redactor
+from agent.security.email_access import EmailAccessPolicy
 from agent.security.ignore_store import IgnoreStore
 from agent.security.injection import wrap_untrusted
 from agent.security.nextcloud_access import NextcloudAccessPolicy
@@ -115,6 +116,7 @@ class AgentRuntime:
         self.room_presence_store: object | None = None
         self.ttrss_service: Any | None = None
         self.nextcloud_service: Any | None = None
+        self.email_service: Any | None = None
         self.upload_service: Any | None = None
         #: App-owned callback for uploaded OOB files: (jid, room_jid, pm_nick, url, filename).
         self.file_delivery_provider: (
@@ -123,6 +125,7 @@ class AgentRuntime:
         #: App-owned provider for the admin /raw diagnostic: (jid, room_jid, pm_nick).
         self.raw_snapshot_provider: Callable[[str, str | None, str], str | None] | None = None
         self.nextcloud_access: NextcloudAccessPolicy | None = None
+        self.email_access: EmailAccessPolicy | None = None
         self.authorizer = Authorizer(config.security, ignore_store=ignore_store)
         self.commands = CommandHandler(config, translator=self.translator)
 
@@ -202,7 +205,10 @@ class AgentRuntime:
         is_dev: bool = False,
         nextcloud_levels: dict[str, str] | None = None,
         nextcloud_access: NextcloudAccessPolicy | None = None,
+        email_levels: dict[str, str] | None = None,
+        email_access: EmailAccessPolicy | None = None,
         known_room_hats: tuple[tuple[str, str], ...] = (),
+        unattended: bool = False,
         agent_depth: int = 0,
         allowed_skills: set[str] | None = None,
         agent_data: dict[str, object] | None = None,
@@ -239,7 +245,10 @@ class AgentRuntime:
             is_dev=is_dev,
             nextcloud_levels=nextcloud_levels,
             nextcloud_access=nextcloud_access,
+            email_levels=email_levels,
+            email_access=email_access,
             known_room_hats=known_room_hats,
+            unattended=unattended,
             credential_store=self.credentials,
             personas=self.personas,
             subagents=self.subagents,
@@ -320,7 +329,7 @@ class AgentRuntime:
 
     def has_pending_secret(self, jid: str, *, room_jid: str | None = None) -> bool:
         """Whether a service is waiting for a secret in this DM/room scope."""
-        for service in (self.ttrss_service, self.nextcloud_service):
+        for service in (self.ttrss_service, self.nextcloud_service, self.email_service):
             if service is None:
                 continue
             checker = getattr(service, "has_pending", None)
@@ -363,6 +372,12 @@ class AgentRuntime:
             )
             if secret_reply is not None:
                 return str(secret_reply)
+        if self.email_service is not None:
+            secret_reply = await self.email_service.handle_secret(
+                self.email_service.user_scope(jid), text
+            )
+            if secret_reply is not None:
+                return str(secret_reply)
         if is_unknown_slash_command(text):
             log.debug("Ignoring unknown slash message from %s", jid)
             return None
@@ -370,7 +385,14 @@ class AgentRuntime:
         scope = self.dm_scope(jid)
         session = self._session(scope, budget=self.config.llm.dm_history_token_budget)
 
-        confirmation = await self._resolve_confirmation(text, session, scope, jid, room=None)
+        confirmation = await self._resolve_confirmation(
+            text,
+            session,
+            scope,
+            jid,
+            room=None,
+            actor_key=self._actor_key(jid=jid),
+        )
         if confirmation is not None:
             return confirmation
 
@@ -471,7 +493,16 @@ class AgentRuntime:
         )
 
         confirmation = await self._resolve_confirmation(
-            text, session, scope, sender_jid, room=room, affiliation=affiliation
+            text,
+            session,
+            scope,
+            sender_jid,
+            room=room,
+            affiliation=affiliation,
+            nick=nick,
+            occupant_id=occupant_id,
+            anonymous=anonymous,
+            actor_key=actor_key,
         )
         if confirmation is not None:
             return confirmation
@@ -581,6 +612,12 @@ class AgentRuntime:
             )
             if secret_reply is not None:
                 return str(secret_reply)
+        if self.email_service is not None:
+            secret_reply = await self.email_service.handle_secret(
+                self.email_service.room_scope(room.jid), text
+            )
+            if secret_reply is not None:
+                return str(secret_reply)
         if is_unknown_slash_command(text):
             log.debug("Ignoring unknown slash message from %s in %s", sender_jid, room.jid)
             return None
@@ -606,7 +643,18 @@ class AgentRuntime:
             budget=room.history_token_budget or self.config.llm.muc_history_token_budget,
         )
         confirmation = await self._resolve_confirmation(
-            text, session, scope, sender_jid, room=room, affiliation=affiliation
+            text,
+            session,
+            scope,
+            sender_jid,
+            room=room,
+            affiliation=affiliation,
+            nick=nick,
+            occupant_id=occupant_id,
+            anonymous=anonymous,
+            real_jid=real_jid,
+            pm_identity=identity,
+            actor_key=actor_key,
         )
         if confirmation is not None:
             return confirmation
@@ -741,6 +789,7 @@ class AgentRuntime:
             pm_occupant_id=pm_occupant_id,
             context_events=context_events,
             actor_key=f"scheduler:{task_id}",
+            unattended=True,
         )
         self._record_usage(scope, outcome)
         self._persist_transcript(session, outcome.transcript)
@@ -806,6 +855,7 @@ class AgentRuntime:
         actor_jid: str = "",
         actor_key: str = "",
         hats: tuple[tuple[str, str], ...] = (),
+        unattended: bool = False,
     ) -> LoopOutcome:
         await self._maybe_compact(session)
 
@@ -879,6 +929,19 @@ class AgentRuntime:
                     hats=hats,
                 )
             )
+        email_policy = self.email_access
+        email_levels: dict[str, str] | None = None
+        if email_policy is not None:
+            email_levels = (
+                email_policy.full_levels()
+                if room is None
+                else email_policy.resolve_levels(
+                    room.jid,
+                    affiliation=affiliation,
+                    is_dev=is_dev,
+                    hats=hats,
+                )
+            )
         known_room_hats = self._known_room_hats(room.jid if room is not None else None)
         room_actions = (
             RoomPermissionPolicy.from_room(room).allowed_actions(
@@ -901,7 +964,10 @@ class AgentRuntime:
             is_dev=is_dev,
             nextcloud_levels=nextcloud_levels,
             nextcloud_access=access_policy,
+            email_levels=email_levels,
+            email_access=email_policy,
             known_room_hats=known_room_hats,
+            unattended=unattended,
             allowed_skills=allowed,
             agent_data={"quota_guard": quota_guard},
         )
@@ -979,6 +1045,12 @@ class AgentRuntime:
         *,
         room: RoomConfig | None,
         affiliation: str = "",
+        nick: str = "",
+        occupant_id: str = "",
+        anonymous: bool = False,
+        real_jid: str = "",
+        pm_identity: str = "",
+        actor_key: str = "",
     ) -> str | None:
         """Handle a reply to a pending confirmation.
 
@@ -1003,7 +1075,7 @@ class AgentRuntime:
         self.pending.pop(scope)
         if verdict == "no":
             return self.translator.t("runtime.cancelled")
-        is_dev = self.authorizer.is_dev(jid)
+        is_dev = self.authorizer.is_dev(real_jid or jid)
         room_actions = (
             RoomPermissionPolicy.from_room(room).allowed_actions(
                 affiliation=affiliation, is_dev=is_dev
@@ -1011,11 +1083,59 @@ class AgentRuntime:
             if room is not None
             else frozenset()
         )
+        actor_hats = (
+            self._actor_hats(
+                room,
+                real_jid="" if anonymous else (real_jid or jid),
+                nick=nick,
+                occupant_id=occupant_id,
+            )
+            if room is not None
+            else ()
+        )
+        nextcloud_levels = None
+        if self.nextcloud_access is not None:
+            nextcloud_levels = (
+                self.nextcloud_access.full_levels()
+                if room is None
+                else self.nextcloud_access.resolve_levels(
+                    room.jid, affiliation=affiliation, is_dev=is_dev, hats=actor_hats
+                )
+            )
+        email_levels = None
+        if self.email_access is not None:
+            email_levels = (
+                self.email_access.full_levels()
+                if room is None
+                else self.email_access.resolve_levels(
+                    room.jid, affiliation=affiliation, is_dev=is_dev, hats=actor_hats
+                )
+            )
+        if not actor_key:
+            actor_key = self._actor_key(
+                jid=jid,
+                room_jid=room.jid if room is not None else None,
+                real_jid=real_jid or jid,
+                anonymous=anonymous,
+                occupant_id=occupant_id,
+            )
         context = self._skill_context(
             jid,
             scope,
             room_jid=room.jid if room else None,
             room_actions=room_actions,
+            pm_identity=pm_identity,
+            pm_nick=nick,
+            pm_occupant_id=occupant_id,
+            actor_key=actor_key,
+            affiliation=affiliation,
+            is_dev=is_dev,
+            nextcloud_levels=nextcloud_levels,
+            nextcloud_access=self.nextcloud_access,
+            email_levels=email_levels,
+            email_access=self.email_access,
+            known_room_hats=(self._known_room_hats(room.jid) if room is not None else ()),
+            unattended=False,
         )
         result = await self.skills.execute(
             action.skill,

@@ -159,6 +159,7 @@ runtime/       авторизация → сессии → команды → ag
 | GitHub read-only | ✅ | `[skills.github]` |
 | TTRSS | ✅ | `[skills.ttrss]` |
 | Nextcloud CardDAV/CalDAV (`VEVENT`, `VTODO`, RRULE) | ✅ | `[skills.nextcloud]` |
+| Email (IMAP/POP3/SMTP, watches, digests, reply tracking) | ✅ | `[skills.email]` |
 | Declarative REST (GET) | ✅ | `[skills.rest.<id>]` |
 | Capabilities + confirmations | ✅ | `[skills.capabilities.*]`, `[security.confirmations]` |
 | Prompt-injection hardening | ✅ | — |
@@ -427,6 +428,10 @@ recall_limit = 200
 | `data/state/nextcloud_accounts.json` | Nextcloud-подключения (0600, секреты) |
 | `data/state/nextcloud_reminder_state.json` | Nextcloud reminder dedupe/state и target доставки |
 | `data/state/nextcloud_access.json` | уровни доступа Nextcloud, Hats-правила и публичный флаг комнат |
+| `data/state/email_accounts.json` | почтовые аккаунты и app passwords (0600) |
+| `data/state/email_access.json` | уровни доступа почты, Hats-правила и публичный флаг комнат |
+| `data/state/email_watches.json` | наблюдения за новыми письмами и их курсоры |
+| `data/state/email_tracking.json` | отслеживание ответов на отправленные письма |
 | `data/state/missed_reminders.json` | очередь missed-уведомлений |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/ignored.json` | ignore-list |
@@ -1077,6 +1082,94 @@ search_max_notes = 500      # максимум заметок при локал�
   `data/state/nextcloud_reminder_state.json`,
   `data/state/nextcloud_access.json`.
 
+### Email (IMAP/POP3/SMTP)
+
+Статус: ✅ (IMAP/POP3 чтение, SMTP отправка, watches, digest, reply tracking, XEP-0317 Hats; OAuth2 и бинарные вложения — staged).
+
+```toml
+[skills.email]
+enabled = true
+allow_private = false       # true для LAN/self-hosted
+timeout = 20.0
+poll_interval = 30
+min_poll_interval = 300
+track_poll_interval = 300
+max_watches = 50
+max_tracks = 100
+reply_track_days = 30
+confirm_send = true         # интерактивная отправка требует подтверждения
+max_message_bytes = 2097152
+max_body_chars = 30000
+max_attachment_bytes = 524288
+max_attachment_chars = 12000
+max_recipients = 10
+max_outbound_body_chars = 100000
+max_outbound_attachments = 5
+max_outbound_attachment_bytes = 1048576
+```
+
+- Подключение настраивается в DM (личный scope) или PM конференции
+  (общий аккаунт комнаты): `configure` принимает email, username, `protocol`
+  (`imap`/`pop3`), `incoming_host/port/security`, `smtp_host/port/security`,
+  `display_name`, `default_folder`; app password вводится следующим сообщением,
+  перехватывается до LLM/сессии, хранится в `email_accounts.json` (`0600`) и
+  регистрируется в `Redactor`. Пароль не принимается в аргументах tool.
+- TLS обязателен: только `ssl` или `starttls` с проверкой сертификата; plaintext
+  и OAuth2 не поддерживаются. Хосты проходят SSRF-проверку, `allow_private=true`
+  — только явный административный флаг. Настройка проверяет IMAP/POP3 login и
+  SMTP AUTH без отправки тестового письма.
+- `status`, `configure`, `update`, `remove` доступны только в DM/PM; в комнате
+  требуют `manage_email` (owner/admin/ботадмин). `update` меняет несекретные
+  поля и `allow_unattended_send`, сохраняя пароль.
+- Чтение (`inbox=read`): `list_folders`, `list_messages` (folder/query/unread/
+  since/until/limit), `get_message`, `digest`. `get_message` возвращает текст
+  тела и текст текстовых вложений; HTML извлекается в безопасный текст,
+  вложения ограничиваются по размеру/числу и феnсятся вместе с письмом.
+- Изменение (`inbox=full`): `mark_read`/`mark_unread`, `move_message`,
+  `delete_message` (для IMAP); POP3 поддерживает чтение, отправку и
+  reply-tracking, но не папки/флаги/move/delete.
+- Отправка (`send=full`): `send` и `reply` с получателями `to/cc/bcc`, темой,
+  телом и inline-вложениями `{filename, content, content_type}` только
+  `text/plain`, `text/markdown`, `text/csv`, `application/json`. Вложения
+  ограничены по размеру/количеству; исходящие данные проверяются на известные
+  секреты и признаки секретов; CRLF/header injection отклоняются. `reply`
+  подставляет `Re:`, `In-Reply-To` и `References`.
+- Подтверждение: при `confirm_send = true` интерактивный `send`/`reply` требует
+  `yes/no`-подтверждения (pending-action в scope, как для других skills).
+  Scheduled/webhook/trigger-ходы помечены `unattended`; отправка из них
+  разрешена только при `allow_unattended_send=true` у аккаунта (по умолчанию
+  false), иначе возвращается ошибка без pending. `allow_unattended_send`
+  меняется в DM/PM через `update`.
+- `digest` возвращает детерминированную сводку писем по папке/запросу/периоду
+  (fenced untrusted); для ежедневного дайджеста можно использовать
+  `schedule_task` с prompt, вызывающим `email digest`.
+- `watch_create`/`watch_list`/`watch_delete` (folder/query, `interval_seconds` >=
+  `min_poll_interval`, доставка room/pm/dm): первый poll запоминает baseline без
+  уведомлений, новые письма определяются по UIDVALIDITY/UID или POP3 UIDL и
+  Message-ID; уведомление содержит отправителя, тему и дату, редактируется
+  `Redactor` и ограничено по длине. В комнате watches требуют `manage_email`;
+  в публичной комнате доставка только в комнату.
+- `track_reply=true` у `send`/`reply` сохраняет Message-ID, получателей, тему
+  и канал доставки (`email_tracking.json`). Poller сверяет `In-Reply-To` и
+  `References` входящих с отслеживаемым Message-ID; после успешной доставки
+  уведомления трек закрывается; срок хранения — `reply_track_days`. Из DM
+  уведомление идёт в DM, из PM — в PM, из публичной комнаты — только в комнату.
+- Права комнаты: `email_access.json`, ресурсы `inbox` и `send`, уровни
+  `none`/`read`/`full`, дефолты owner/admin `full`, member `read` (отправка
+  только при `full`), none `none`, ботадмин `full`; Hats только повышают.
+  Управление — PM-only: `list_access`, `set_access`, `reset_access`,
+  `list_room_hats`, `set_public_access enabled` при `manage_email`. Публичный
+  MUC по умолчанию выключен; после включения ему доступны data-действия и
+  watches (доставка только в комнату), а setup/status/access остаются PM-only.
+- Смешанный сценарий: в DM-задании `schedule_task` агент может за один ход
+  вызвать `ttrss`, затем `nextcloud` (email контакта), затем `email send` с
+  inline-вложением и `track_reply=true`; reply-watcher уведомит автора. В
+  комнатных scheduled-задачах текущий контекст остаётся fail-closed
+  (`affiliation=""`), поэтому общие комнатные аккаунты там не используются.
+- State: `data/state/email_accounts.json` (0600),
+  `data/state/email_access.json`, `data/state/email_watches.json`,
+  `data/state/email_tracking.json`.
+
 ### Личные сообщения в конференции (MUC PM)
 
 Статус: ✅.
@@ -1506,10 +1599,10 @@ C2S-режиме и проверяет, что сессия действител
 
 `[rooms.permissions]`: `reset_session`, `clear_memory`, `manage_persona`,
 `change_mode`, `change_access`, `manage_triggers`, `manage_public_tasks`,
-`manage_ttrss`, `manage_nextcloud`, `change_permissions`,
+`manage_ttrss`, `manage_nextcloud`, `manage_email`, `change_permissions`,
 `ignore_nicks`, `set_subject`, `invite`, `schedule_tasks`.
 Значения — роли `owner`, `admin`, `member`; по умолчанию только `owner`
-(кроме `schedule_tasks`, `manage_triggers`, `manage_public_tasks`, `manage_ttrss` и `manage_nextcloud` — owner + admin);
+(кроме `schedule_tasks`, `manage_triggers`, `manage_public_tasks`, `manage_ttrss`, `manage_nextcloud` и `manage_email` — owner + admin);
 ботадмины всегда.
 
 Nextcloud access levels: `contacts`/`calendar`/`tasks`/`notes` имеют
@@ -1524,6 +1617,14 @@ data-действия после включения `public_enabled` и `remind_
 дополнительном `manage_public_tasks`.
 Runtime-изменения прав хранятся в `data/state/room_permissions.json`; сам
 `change_permissions` через `/permission` не меняется.
+
+Email access levels: `inbox` и `send` имеют уровни `none`/`read`/`full`;
+дефолты owner/admin = `full`, member = `read`, none = `none`, ботадмин =
+`full`. Hats только повышают уровень; флаг `public_enabled` по умолчанию
+выключен. Управление — `email` actions `set_access`/`reset_access`/
+`list_access`/`list_room_hats`/`set_public_access` в PM при `manage_email`;
+в публичной комнате после включения доступны data-действия и watches с
+доставкой в комнату, setup/status/access остаются PM-only.
 
 ### `[[tasks]]`, `[[presence_triggers]]`, `[[room_presence_triggers]]`
 
@@ -1591,6 +1692,10 @@ Runtime-изменения прав хранятся в `data/state/room_permiss
 | `data/state/nextcloud_accounts.json` | Nextcloud-подключения (0600, секреты) |
 | `data/state/nextcloud_reminder_state.json` | Nextcloud reminder dedupe/state и target доставки |
 | `data/state/nextcloud_access.json` | уровни доступа Nextcloud, Hats-правила и публичный флаг комнат |
+| `data/state/email_accounts.json` | почтовые аккаунты и app passwords (0600) |
+| `data/state/email_access.json` | уровни доступа почты, Hats-правила и публичный флаг комнат |
+| `data/state/email_watches.json` | наблюдения за новыми письмами и их курсоры |
+| `data/state/email_tracking.json` | отслеживание ответов на отправленные письма |
 | `data/state/missed_reminders.json` | очередь missed-уведомлений |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/agent.db` | sessions, memory, usage, scheduler, dynamic tasks и deferred при `backend="sqlite"` |
@@ -1661,6 +1766,10 @@ State-файлы:
 | `data/state/nextcloud_accounts.json` | Nextcloud-подключения (0600, секреты) |
 | `data/state/nextcloud_reminder_state.json` | Nextcloud reminder dedupe/state и target доставки |
 | `data/state/nextcloud_access.json` | уровни доступа Nextcloud, Hats-правила и публичный флаг комнат |
+| `data/state/email_accounts.json` | почтовые аккаунты и app passwords (0600) |
+| `data/state/email_access.json` | уровни доступа почты, Hats-правила и публичный флаг комнат |
+| `data/state/email_watches.json` | наблюдения за новыми письмами и их курсоры |
+| `data/state/email_tracking.json` | отслеживание ответов на отправленные письма |
 | `data/state/missed_reminders.json` | очередь missed-уведомлений |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/agent.db` | sessions, memory, usage, scheduler, dynamic tasks и deferred при `backend="sqlite"` |

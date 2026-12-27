@@ -24,6 +24,10 @@ from agent.errors import AgentError, ConfigError
 from agent.errors_presenter import present_error
 from agent.llm.router import LLMRouter
 from agent.llm.tokenizer import TokenEstimator
+from agent.mail.backends import StdlibMailBackend
+from agent.mail.mime import MimeLimits
+from agent.mail.service import MailService
+from agent.mail.store import MailAccountStore, MailWatchStore, ReplyTrackStore
 from agent.memory.store import DataLayout, MemoryStore
 from agent.memory.summarize import Compactor
 from agent.net.attachments import AttachmentHandler
@@ -64,6 +68,7 @@ from agent.search.base import SearchProvider
 from agent.security.authorization import bare_jid
 from agent.security.capabilities import CapabilityGrant
 from agent.security.credentials import EnvCredentialStore, Redactor
+from agent.security.email_access import EmailAccessPolicy, EmailAccessStore
 from agent.security.ignore_store import IgnoreStore
 from agent.security.nextcloud_access import NextcloudAccessPolicy, NextcloudAccessStore
 from agent.security.policy import CapabilityPolicy
@@ -112,6 +117,7 @@ class AgentApplication:
         self.ttrss_fetcher: SafeFetcher | None = None
         self.nextcloud: NextcloudService | None = None
         self.nextcloud_fetcher: SafeFetcher | None = None
+        self.email: MailService | None = None
         self.upload_service: UploadService | None = None
         self.upload_fetcher: SafeFetcher | None = None
         store = self.storage.sessions
@@ -302,6 +308,49 @@ class AgentApplication:
             )
             if "nextcloud" in self.skill_state.disabled:
                 self.skills.set_enabled("nextcloud", False)
+        email_config = self.config.skills.email
+        if email_config.get("enabled"):
+            email_limits = MimeLimits(
+                max_message_bytes=int(email_config.get("max_message_bytes", 2 * 1024 * 1024)),
+                max_body_chars=int(email_config.get("max_body_chars", 30000)),
+                max_attachment_bytes=int(email_config.get("max_attachment_bytes", 512 * 1024)),
+                max_attachment_chars=int(email_config.get("max_attachment_chars", 12000)),
+                max_recipients=int(email_config.get("max_recipients", 10)),
+                max_outbound_body_chars=int(email_config.get("max_outbound_body_chars", 100000)),
+                max_outbound_attachments=int(email_config.get("max_outbound_attachments", 5)),
+                max_outbound_attachment_bytes=int(
+                    email_config.get("max_outbound_attachment_bytes", 1024 * 1024)
+                ),
+            )
+            backend = StdlibMailBackend(
+                timeout=float(email_config.get("timeout", 20.0) or 20.0),
+                limits=email_limits,
+            )
+            mail_accounts = MailAccountStore(
+                layout.state_dir / "email_accounts.json", redactor=self.redactor
+            ).load()
+            mail_watches = MailWatchStore(layout.state_dir / "email_watches.json").load()
+            mail_tracks = ReplyTrackStore(layout.state_dir / "email_tracking.json").load()
+            self.email = MailService(
+                mail_accounts,
+                mail_watches,
+                mail_tracks,
+                backend,
+                email_config,
+                redactor=self.redactor,
+                deliver_watch=self._deliver_email_watch,
+                deliver_reply=self._deliver_email_reply,
+            )
+            self.runtime.email_service = self.email
+            from agent.skills.email import EmailSkill
+
+            self._register_with_defaults(
+                self.skills,
+                EmailSkill(self.email),
+                [CapabilityGrant.parse("network"), CapabilityGrant.parse("state")],
+            )
+            if "email" in self.skill_state.disabled:
+                self.skills.set_enabled("email", False)
         upload_config = self.config.skills.http_upload
         if upload_config.get("enabled", True):
             self.upload_fetcher = SafeFetcher(
@@ -352,6 +401,9 @@ class AgentApplication:
         ).load()
         self.nextcloud_access = NextcloudAccessPolicy(self.nextcloud_access_store)
         self.runtime.nextcloud_access = self.nextcloud_access
+        self.email_access_store = EmailAccessStore(layout.state_dir / "email_access.json").load()
+        self.email_access = EmailAccessPolicy(self.email_access_store)
+        self.runtime.email_access = self.email_access
         self.room_presence_lookup = RoomPresenceLookup(self.room_presence, self.timezone)
         self.missed = MissedReminderStore(layout.state_dir / "missed_reminders.json").load()
         self.room_trigger_store = RoomPresenceTriggerStore(
@@ -585,6 +637,8 @@ class AgentApplication:
             await self.ttrss.start()
         if self.nextcloud is not None:
             await self.nextcloud.start()
+        if self.email is not None:
+            await self.email.start()
         await self.deferred_worker.start()
         if self.config.webhooks.enabled:
             try:
@@ -612,6 +666,8 @@ class AgentApplication:
             await self.ttrss.stop()
         if self.nextcloud is not None:
             await self.nextcloud.stop()
+        if self.email is not None:
+            await self.email.stop()
         await self.deferred_worker.stop()
         try:
             await self.transport.disconnect()
@@ -838,6 +894,69 @@ class AgentApplication:
                         nick = current
             return await self._deliver_proactive_pm(room_jid, nick, body)
         return await self._deliver_proactive_dm(target.get("target_jid", ""), body)
+
+    async def _deliver_email_watch(self, watch: Any, messages: list[Any]) -> bool:
+        tr = self.runtime.translator
+        lines = [tr.t("email.watch.header", count=len(messages), folder=watch.folder)]
+        for item in messages[:20]:
+            lines.append(
+                tr.t(
+                    "email.watch.item",
+                    sender=item.sender,
+                    subject=item.subject,
+                    date=item.date,
+                )
+            )
+        body = self.redactor.redact("\n".join(lines)[:4000])
+        return await self._deliver_email_target(
+            watch.deliver,
+            watch.room_jid,
+            watch.target_jid,
+            watch.target_nick,
+            watch.target_identity,
+            body,
+        )
+
+    async def _deliver_email_reply(self, track: Any, item: Any) -> bool:
+        tr = self.runtime.translator
+        body = self.redactor.redact(
+            tr.t(
+                "email.reply.notification",
+                subject=track.subject,
+                sender=item.sender,
+                date=item.date,
+            )[:4000]
+        )
+        return await self._deliver_email_target(
+            track.deliver,
+            track.room_jid,
+            track.target_jid,
+            track.target_nick,
+            track.target_identity,
+            body,
+        )
+
+    async def _deliver_email_target(
+        self,
+        deliver: str,
+        room_jid: str,
+        target_jid: str,
+        target_nick: str,
+        target_identity: str,
+        body: str,
+    ) -> bool:
+        if deliver == "room":
+            return await self._deliver_proactive_muc(room_jid, body)
+        if deliver == "pm":
+            nick = target_nick
+            if target_identity and room_jid:
+                room = self.transport.room_for(room_jid)
+                if room is not None:
+                    current = self.room_presence.nick_for_occupant_id(room.jid, target_identity)
+                    if current:
+                        nick = current
+            return await self._deliver_proactive_pm(room_jid, nick, body)
+        return await self._deliver_proactive_dm(target_jid, body)
 
     async def _deliver_uploaded_file(
         self,
