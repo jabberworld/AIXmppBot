@@ -115,9 +115,11 @@ def _hat_matches(selector: str, hats: Sequence[tuple[str, str]]) -> bool:
 class NextcloudAccessStore:
     path: Path
     rooms: dict[str, dict[str, dict[str, dict[str, str]]]] = field(default_factory=dict)
+    public_rooms: set[str] = field(default_factory=set)
 
     def load(self) -> NextcloudAccessStore:
         self.rooms = {}
+        self.public_rooms = set()
         if not self.path.is_file():
             return self
         try:
@@ -126,6 +128,13 @@ class NextcloudAccessStore:
             log.warning("Ignoring corrupt Nextcloud access store at %s", self.path)
             return self
         rooms = raw.get("rooms", {}) if isinstance(raw, dict) else {}
+        public_raw = raw.get("public_rooms", []) if isinstance(raw, dict) else []
+        if isinstance(public_raw, list):
+            self.public_rooms = {
+                str(item).strip().lower()
+                for item in public_raw
+                if isinstance(item, str) and str(item).strip()
+            }
         if not isinstance(rooms, dict):
             return self
         for room_jid, room_data in rooms.items():
@@ -171,11 +180,25 @@ class NextcloudAccessStore:
             self.rooms[room] = data
         self._flush()
 
+    def set_public_room(self, room_jid: str, enabled: bool) -> None:
+        room = room_jid.strip().lower()
+        if enabled:
+            self.public_rooms.add(room)
+        else:
+            self.public_rooms.discard(room)
+        self._flush()
+
     def _flush(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(self.path.suffix + ".tmp")
         tmp.write_text(
-            json.dumps({"rooms": self.rooms}, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            json.dumps(
+                {"rooms": self.rooms, "public_rooms": sorted(self.public_rooms)},
+                ensure_ascii=False,
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n",
             encoding="utf-8",
         )
         try:
@@ -218,6 +241,15 @@ class NextcloudAccessPolicy:
                     levels[resource] = level
         return levels
 
+    def public_enabled(self, room_jid: str) -> bool:
+        return room_jid.strip().lower() in self.store.public_rooms
+
+    def set_public_access(self, room_jid: str, enabled: bool) -> None:
+        room = room_jid.strip().lower()
+        if not room:
+            raise NextcloudAccessError("room_required")
+        self.store.set_public_room(room, enabled)
+
     def list_access(self, room_jid: str) -> dict[str, Any]:
         room = self.store.room_for(room_jid)
         return {
@@ -227,6 +259,7 @@ class NextcloudAccessPolicy:
             "defaults": {role: default_role_levels(role) for role in ROLES},
             "role_overrides": {key: dict(value) for key, value in room["roles"].items()},
             "hat_rules": {key: dict(value) for key, value in room["hats"].items()},
+            "public_enabled": self.public_enabled(room_jid),
         }
 
     def set_role(self, room_jid: str, resource: str, role: str, level: str) -> None:

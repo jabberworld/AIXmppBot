@@ -114,14 +114,18 @@ loop with tools, and persists per-user / per-room history and memory.
   current room.
 - **Nextcloud access policy**: per-room `none`/`read`/`full` levels for
   contacts, calendar, tasks and notes, with XEP-0317 Hats grants and an
-  admin/owner tool (`nextcloud` `set_access`/`list_access`/`reset_access`).
+  admin/owner tool (`nextcloud` `set_access`/`list_access`/`reset_access`);
+  public rooms can opt in to the shared room account via `set_public_access`
+  while setup, status and access management remain PM-only.
 - **Nextcloud Notes**: list/get/search/create/update/delete text notes and
   categories through the Notes REST API, ETag conflict handling and localized
-  errors, scoped to DM/PM with read/write permissions (`[skills.nextcloud]`).
-- **Nextcloud**: per-user DM and per-room PM CardDAV/CalDAV connections with
-  secure app-password onboarding, contact CRUD, contact-birthday reminders via
-  the scheduler, `VEVENT`/`VTODO` CRUD, RRULE recurrence and polling reminders
-  for items with explicit `VALARM` (`[skills.nextcloud]`).
+  errors, scoped to DM, PM and opted-in public rooms with read/write
+  permissions (`[skills.nextcloud]`).
+- **Nextcloud**: per-user DM and shared per-room CardDAV/CalDAV connections
+  (usable from PM and, when explicitly enabled, public rooms) with secure
+  app-password onboarding, contact CRUD, contact-birthday reminders via the
+  scheduler, `VEVENT`/`VTODO` CRUD, RRULE recurrence and polling reminders for
+  items with explicit `VALARM` (`[skills.nextcloud]`).
 - **Deferred delivery**: proactive messages that fail while XMPP is offline are
   retried from `data/state/deferred.json` with exponential backoff.
 - **Webhooks**: optional `POST /webhook/<id>` with HMAC-SHA256, body/rate

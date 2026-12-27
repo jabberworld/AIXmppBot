@@ -301,5 +301,12 @@
   "nextcloud.access.subject_required": "Укажи ресурс и ровно одно из role или hat, а для set_access — ещё и level.",
   "nextcloud.access.resource_required": "Укажи ресурс при сбросе правила role или hat.",
   "nextcloud.access.updated": "Доступ Nextcloud обновлён: {resource} для {subject} = {level}.",
-  "nextcloud.access.reset": "Правила доступа Nextcloud сброшены: resource={resource}, subject={subject}."
+  "nextcloud.access.reset": "Правила доступа Nextcloud сброшены: resource={resource}, subject={subject}.",
+  "nextcloud.access.public_enabled": "Доступ к Nextcloud из публичной комнаты включён для {room}.",
+  "nextcloud.access.public_disabled": "Доступ к Nextcloud из публичной комнаты выключен для {room}.",
+  "nextcloud.access.invalid_enabled": "Поле enabled должно быть true или false.",
+  "nextcloud.public.disabled": "Nextcloud не включён для использования в этой публичной комнате. Администратор комнаты может включить его в PM.",
+  "nextcloud.public.pm_only": "Это действие Nextcloud доступно только в DM или в приватном чате комнаты.",
+  "nextcloud.public.deliver_room_only": "В публичной комнате напоминания Nextcloud можно доставлять только в комнату.",
+  "nextcloud.public.birthday_denied": "Создание напоминаний о днях рождения в публичной комнате требует права manage_public_tasks."
 }

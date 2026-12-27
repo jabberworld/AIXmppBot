@@ -301,5 +301,12 @@
   "nextcloud.access.subject_required": "Specify at least one resource and exactly one of role or hat, plus level for set_access.",
   "nextcloud.access.resource_required": "Specify a resource when resetting a role or hat rule.",
   "nextcloud.access.updated": "Nextcloud access updated: {resource} for {subject} = {level}.",
-  "nextcloud.access.reset": "Nextcloud access overrides reset: resource={resource}, subject={subject}."
+  "nextcloud.access.reset": "Nextcloud access overrides reset: resource={resource}, subject={subject}.",
+  "nextcloud.access.public_enabled": "Public room access to Nextcloud is enabled for {room}.",
+  "nextcloud.access.public_disabled": "Public room access to Nextcloud is disabled for {room}.",
+  "nextcloud.access.invalid_enabled": "The enabled field must be true or false.",
+  "nextcloud.public.disabled": "Nextcloud is not enabled for use in this public room. A room admin can enable it in PM.",
+  "nextcloud.public.pm_only": "This Nextcloud action is available only in DM or MUC PM.",
+  "nextcloud.public.deliver_room_only": "In a public room, Nextcloud reminders can be delivered only to the room.",
+  "nextcloud.public.birthday_denied": "Creating birthday reminders in a public room requires the manage_public_tasks permission."
 }

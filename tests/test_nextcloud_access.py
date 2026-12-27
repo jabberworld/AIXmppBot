@@ -227,6 +227,7 @@ async def test_runtime_injects_room_levels_from_hats(tmp_path: Path) -> None:
     )
     policy, _ = _policy(tmp_path)
     policy.set_hat(ROOM, "notes", "Редактор", "full", ((EDITOR, "Редактор"),))
+    policy.set_public_access(ROOM, True)
     runtime.nextcloud_access = policy
     presence = RoomPresenceStore(tmp_path / "presence.json")
     presence.update(
@@ -259,6 +260,7 @@ async def test_runtime_injects_room_levels_from_hats(tmp_path: Path) -> None:
     assert context.nextcloud_levels["calendar"] == "read"
     assert context.known_room_hats == ((EDITOR, "Редактор"),)
     assert context.nextcloud_access is policy
+    assert context.nextcloud_access.public_enabled(ROOM)
     assert runtime._actor_hats(  # noqa: SLF001
         room, real_jid="alice@example.com", nick="Alice"
     ) == ((EDITOR, "Редактор"),)
@@ -267,17 +269,63 @@ async def test_runtime_injects_room_levels_from_hats(tmp_path: Path) -> None:
 class FakeAccessService:
     def __init__(self) -> None:
         self.calls: list[str] = []
+        self.last_scope = ""
+        self.last_kwargs: dict[str, Any] = {}
 
     def account_for(self, scope: str) -> Any:
         return None
 
     async def list_notes(self, scope: str, **kwargs: Any) -> list[dict[str, Any]]:
         self.calls.append("list_notes")
+        self.last_scope = scope
         return [{"id": 1, "title": "Note"}]
 
     async def create_note(self, scope: str, **kwargs: Any) -> dict[str, Any]:
         self.calls.append("create_note")
+        self.last_scope = scope
         return {"id": 1, "title": "Note", "content": kwargs.get("content", "")}
+
+    async def list_contacts(self, scope: str, **kwargs: Any) -> list[dict[str, Any]]:
+        self.calls.append("list_contacts")
+        self.last_scope = scope
+        return [{"uid": "c1", "name": "Bob"}]
+
+    async def add_contact(self, scope: str, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append("add_contact")
+        self.last_scope = scope
+        return {"uid": "c1", "name": kwargs.get("name", "")}
+
+    async def get_contact(self, scope: str, selector: str, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append("get_contact")
+        self.last_scope = scope
+        return {
+            "uid": "c1",
+            "name": "Bob",
+            "birthday": "--12-20",
+            "birthday_parsed": {"month": 12, "day": 20},
+        }
+
+    async def list_events(self, scope: str, **kwargs: Any) -> list[dict[str, Any]]:
+        self.calls.append("list_events")
+        self.last_scope = scope
+        return []
+
+    async def add_event(self, scope: str, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append("add_event")
+        self.last_scope = scope
+        self.last_kwargs = dict(kwargs)
+        return {"uid": "e1"}
+
+    async def list_tasks(self, scope: str, **kwargs: Any) -> list[dict[str, Any]]:
+        self.calls.append("list_tasks")
+        self.last_scope = scope
+        return []
+
+    async def add_task(self, scope: str, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append("add_task")
+        self.last_scope = scope
+        self.last_kwargs = dict(kwargs)
+        return {"uid": "t1", "time_fallback": False}
 
 
 def _pm_context(
@@ -292,6 +340,24 @@ def _pm_context(
         pm_identity="occ_a",
         pm_nick="Alice",
         room_actions=actions,
+        nextcloud_levels=levels,
+        nextcloud_access=policy,
+        known_room_hats=((EDITOR, "Редактор"),),
+    )
+
+
+def _public_context(
+    policy: NextcloudAccessPolicy | None,
+    *,
+    levels: dict[str, str] | None = None,
+    actions: frozenset[RoomAction] = frozenset(),
+    actor_key: str = "occ:alice",
+) -> SkillContext:
+    return SkillContext(
+        jid=f"{ROOM}/Alice",
+        room_jid=ROOM,
+        room_actions=actions,
+        actor_key=actor_key,
         nextcloud_levels=levels,
         nextcloud_access=policy,
         known_room_hats=((EDITOR, "Редактор"),),
@@ -407,3 +473,183 @@ async def test_data_actions_enforce_levels_and_admin_actions_stay_separate(
     )
     assert not configure.ok
     assert "permission" in (configure.error or "").lower()
+
+
+async def test_public_access_flag_action_and_legacy_store(tmp_path: Path) -> None:
+    policy, _ = _policy(tmp_path)
+    assert not policy.public_enabled(ROOM)
+
+    legacy = tmp_path / "legacy_access.json"
+    legacy.write_text('{"rooms": {}}\n', encoding="utf-8")
+    legacy_policy = NextcloudAccessPolicy(NextcloudAccessStore(legacy).load())
+    assert not legacy_policy.public_enabled(ROOM)
+
+    skill = NextcloudSkill(FakeAccessService())
+    owner = _pm_context(policy)
+    enabled = await skill.execute({"action": "set_public_access", "enabled": True}, owner)
+    assert enabled.ok
+    assert policy.public_enabled(ROOM)
+    assert policy.list_access(ROOM)["public_enabled"] is True
+
+    reloaded = NextcloudAccessPolicy(
+        NextcloudAccessStore(tmp_path / "nextcloud_access.json").load()
+    )
+    assert reloaded.public_enabled(ROOM)
+    policy.set_role(ROOM, "notes", "member", "none")
+    assert policy.reset_all(ROOM)
+    assert policy.public_enabled(ROOM)
+
+    member = _pm_context(policy, actions=frozenset())
+    denied = await skill.execute({"action": "set_public_access", "enabled": False}, member)
+    assert not denied.ok
+    public = _public_context(policy, levels=reloaded.full_levels())
+    assert not (await skill.execute({"action": "set_public_access", "enabled": False}, public)).ok
+    dm = SkillContext(jid="alice@example.com")
+    assert not (await skill.execute({"action": "set_public_access", "enabled": False}, dm)).ok
+    invalid = await skill.execute({"action": "set_public_access", "enabled": "yes"}, owner)
+    assert not invalid.ok
+    assert policy.public_enabled(ROOM)
+
+    disabled = await skill.execute({"action": "set_public_access", "enabled": False}, owner)
+    assert disabled.ok
+    assert not policy.public_enabled(ROOM)
+
+
+async def test_public_room_data_uses_levels_hats_and_shared_scope(tmp_path: Path) -> None:
+    policy, _ = _policy(tmp_path)
+    policy.set_public_access(ROOM, True)
+    service = FakeAccessService()
+    skill = NextcloudSkill(service)
+
+    member_levels = policy.resolve_levels(ROOM, affiliation="member")
+    member = _public_context(policy, levels=member_levels)
+    for action in ("list_contacts", "list_events", "list_tasks", "list_notes"):
+        assert (await skill.execute({"action": action}, member)).ok
+    assert service.last_scope == f"room:{ROOM}"
+    calls_before = len(service.calls)
+    writes = (
+        ({"action": "add_contact", "name": "Bob"}, "add_contact"),
+        ({"action": "add_event", "summary": "Meeting", "start": "2026-12-10T10:00"}, "add_event"),
+        ({"action": "add_task", "summary": "Pay", "due": "2026-12-10"}, "add_task"),
+        ({"action": "create_note", "title": "x", "content": "y"}, "create_note"),
+    )
+    for payload, _call in writes:
+        assert not (await skill.execute(payload, member)).ok
+    assert len(service.calls) == calls_before
+
+    owner = _public_context(policy, levels=policy.resolve_levels(ROOM, affiliation="owner"))
+    for payload, call in writes:
+        assert (await skill.execute(payload, owner)).ok
+        assert service.calls[-1] == call
+        assert service.last_scope == f"room:{ROOM}"
+
+    guest = _public_context(policy, levels=policy.resolve_levels(ROOM, affiliation="none"))
+    assert not (await skill.execute({"action": "list_notes"}, guest)).ok
+
+    policy.set_hat(ROOM, "notes", "Редактор", "full", ((EDITOR, "Редактор"),))
+    hat_levels = policy.resolve_levels(ROOM, affiliation="member", hats=((EDITOR, "Редактор"),))
+    hat_member = _public_context(policy, levels=hat_levels)
+    assert (
+        await skill.execute({"action": "create_note", "title": "x", "content": "y"}, hat_member)
+    ).ok
+    assert not (
+        await skill.execute({"action": "add_task", "summary": "x", "due": "2026-12-10"}, hat_member)
+    ).ok
+
+
+async def test_public_room_requires_opt_in_and_blocks_pm_actions(tmp_path: Path) -> None:
+    policy, _ = _policy(tmp_path)
+    service = FakeAccessService()
+    skill = NextcloudSkill(service)
+    full = _public_context(policy, levels=policy.full_levels())
+    assert not (await skill.execute({"action": "list_notes"}, full)).ok
+    assert service.calls == []
+
+    policy.set_public_access(ROOM, True)
+    for payload in (
+        {"action": "status"},
+        {"action": "configure", "base_url": "https://cloud.example", "username": "room"},
+        {"action": "update", "base_url": "https://cloud.example", "username": "room"},
+        {"action": "remove"},
+    ):
+        result = await skill.execute(payload, full)
+        assert not result.ok
+    assert service.calls == []
+
+
+async def test_public_reminders_deliver_room_only_and_birthday_permission(tmp_path: Path) -> None:
+    policy, _ = _policy(tmp_path)
+    policy.set_public_access(ROOM, True)
+    service = FakeAccessService()
+    skill = NextcloudSkill(service)
+    levels = policy.resolve_levels(ROOM, affiliation="owner")
+    ctx = _public_context(policy, levels=levels)
+    event = await skill.execute(
+        {
+            "action": "add_event",
+            "summary": "Meeting",
+            "start": "2026-12-10T10:00",
+            "remind_before_minutes": 10,
+        },
+        ctx,
+    )
+    assert event.ok
+    target = service.last_kwargs["target"]
+    assert target["deliver"] == "room"
+    assert target["room_jid"] == ROOM
+    assert target["target_nick"] == ""
+    task = await skill.execute(
+        {
+            "action": "add_task",
+            "summary": "Pay",
+            "due": "2026-12-10T09:00",
+            "remind_before_minutes": 30,
+        },
+        ctx,
+    )
+    assert task.ok
+    assert service.last_kwargs["target"]["deliver"] == "room"
+
+    calls_before = len(service.calls)
+    pm_delivery = await skill.execute(
+        {
+            "action": "add_event",
+            "summary": "Meeting",
+            "start": "2026-12-10T10:00",
+            "remind_before_minutes": 10,
+            "deliver": "pm",
+        },
+        ctx,
+    )
+    assert not pm_delivery.ok
+    assert len(service.calls) == calls_before
+
+    class FakeScheduling:
+        def __init__(self) -> None:
+            self.kwargs: dict[str, Any] = {}
+
+        def create(self, **kwargs: Any) -> tuple[Any, str]:
+            self.kwargs = kwargs
+            task_obj = type("Task", (), {"id": "dyn_1"})()
+            return type("Stored", (), {"task": task_obj})(), ""
+
+    scheduling = FakeScheduling()
+    ctx.scheduling = scheduling
+    denied = await skill.execute(
+        {"action": "remind_birthday", "contact": "Bob", "time": "09:30"}, ctx
+    )
+    assert not denied.ok
+    assert scheduling.kwargs == {}
+    assert "get_contact" not in service.calls
+
+    ctx.room_actions = frozenset({RoomAction.MANAGE_PUBLIC_TASKS})
+    ctx.actor_key = "jid:owner@example.com"
+    allowed = await skill.execute(
+        {"action": "remind_birthday", "contact": "Bob", "time": "09:30"}, ctx
+    )
+    assert allowed.ok
+    assert scheduling.kwargs["schedule"] == "30 9 20 12 *"
+    assert scheduling.kwargs["visibility"] == "room"
+    assert scheduling.kwargs["actor_key"] == "jid:owner@example.com"
+    assert scheduling.kwargs["pm_identity"] == ""
+    assert scheduling.kwargs["pm_nick"] == ""

@@ -426,7 +426,7 @@ recall_limit = 200
 | `data/state/ttrss_watches.json` | TTRSS watches/состояние polling |
 | `data/state/nextcloud_accounts.json` | Nextcloud-подключения (0600, секреты) |
 | `data/state/nextcloud_reminder_state.json` | Nextcloud reminder dedupe/state и target доставки |
-| `data/state/nextcloud_access.json` | уровни доступа Nextcloud и Hats-правила комнат |
+| `data/state/nextcloud_access.json` | уровни доступа Nextcloud, Hats-правила и публичный флаг комнат |
 | `data/state/missed_reminders.json` | очередь missed-уведомлений |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/ignored.json` | ignore-list |
@@ -988,10 +988,15 @@ max_note_chars = 200000     # лимит содержимого заметки
 search_max_notes = 500      # максимум заметок при локальном поиске
 ```
 
-- Подключение настраивается через tool `nextcloud` в DM (личный scope) или в PM
-  конференции (scope комнаты). В PM писать/удалять/менять можно только
-  owner/admin (`manage_nextcloud`); читать контакты, календарь, ДР и события
-  может любой авторизованный участник. В публичной комнате tool недоступен.
+- Подключение настраивается через tool `nextcloud` только в DM (личный scope)
+  или в PM конференции (общий scope комнаты). `status`, `configure`, `update`,
+  `remove` и управление access/Hats доступны только в DM/PM и требуют
+  `manage_nextcloud` для комнатного аккаунта.
+- В публичной комнате data-действия (контакты, календарь, задачи, заметки)
+  доступны только после явного `set_public_access enabled=true` в PM и
+  работают с тем же общим аккаунтом комнаты. По умолчанию публичный доступ
+  выключен. Уровни `none`/`read`/`full`, роли и Hats применяются одинаково в
+  PM и публичной комнате; гости (`none`) доступа не получают.
 - Пароль — app password, вводится следующим сообщением, перехватывается до
   LLM/сессии, хранится в `data/state/nextcloud_accounts.json` (`0600`) и
   регистрируется в `Redactor`.
@@ -1008,7 +1013,8 @@ search_max_notes = 500      # максимум заметок при локал�
   `delete_contact`; `BDAY` поддерживает `YYYY-MM-DD` и `--MM-DD`.
   `birthdays` показывает ближайшие ДР, `remind_birthday` создаёт ежегодную
   задачу через `ScheduleService` в текущем канале (по умолчанию 09:00;
-  29 февраля — 28 февраля).
+  29 февраля — 28 февраля); в публичной комнате для этого дополнительно нужно
+  право `manage_public_tasks` и задача создаётся публичной.
 - Календарь: `list_events`/`add_event`/`delete_event` для `VEVENT`.
   `add_event` без `remind_before_minutes` не создаёт `VALARM`; при указании
   добавляет `VALARM TRIGGER:-PT<N>M`.
@@ -1030,10 +1036,11 @@ search_max_notes = 500      # максимум заметок при локал�
   - `update_note` использует `If-Match`/ETag: при отсутствии `etag` сначала
     читает заметку; при `412` возвращает понятную ошибку конфликта;
   - title/content/category/favorite; `max_note_chars` ограничивает содержимое;
-  - Notes API доступен в DM и PM (как и остальные Nextcloud-данные): читать
-    может любой авторизованный участник PM, создавать/изменять/удалять —
-    только `manage_nextcloud` (owner/admin/ботадмин); в публичной комнате
-    tool недоступен; вложения Notes API v1.4 — следующим этапом;
+  - Notes API доступен в DM, PM и (после `set_public_access enabled=true`)
+    в публичной комнате: чтение требует `read`, создание/изменение/удаление —
+    `full` по ресурсу `notes`; `manage_nextcloud` нужен для настройки аккаунта
+    и управления access, но не для записи при выданном `full`; вложения
+    Notes API v1.4 — следующим этапом;
   - ошибки: Notes not installed, note not found, read-only, 412 conflict,
     507 storage, 400/401/network, invalid response — локализованы;
   - содержимое заметок — untrusted/fenced.
@@ -1047,19 +1054,25 @@ search_max_notes = 500      # максимум заметок при локал�
   VTODO, дедуплицирует по component/календарю/UID/вхождению/времени и
   доставляет в сохранённый канал (room/pm/dm) или default scope. События из
   UI с настроенным напоминанием тоже поддерживаются; календарные
-  события-ДР не дублируют contact `BDAY`.
+  события-ДР не дублируют contact `BDAY`. Из PM можно выбрать `deliver="room"`
+  или `deliver="pm"`; из публичной комнаты напоминания доставляются только в
+  комнату (`deliver="pm"` отклоняется).
 - Уровни доступа комнаты: `contacts`/`calendar`/`tasks`/`notes` ×
   `none`/`read`/`full`. По умолчанию `owner`/`admin` — `full`, `member` —
   `read`, `none` — `none`, ботадмин — `full`. Hats-правила повышают уровень
-  (до `max` с ролью) и никогда не понижают. Доступ действует только в DM/PM;
-  публичная комната по-прежнему получает `only_dm_pm`.
+  (до `max` с ролью) и никогда не понижают. В публичной комнате уровни
+  применяются после включения `public_enabled`.
 - Управление доступом — tool `nextcloud` в PM:
   `list_access`, `set_access resource, level, role|hat`,
-  `reset_access [resource] [role|hat]`, `list_room_hats`; требуется
-  `manage_nextcloud`. Пример:
-  `set_access(resource="notes", hat="Редактор", level="full")`.
+  `reset_access [resource] [role|hat]`, `list_room_hats`,
+  `set_public_access enabled`; требуется `manage_nextcloud`. Пример:
+  `set_access(resource="notes", hat="Редактор", level="full")`,
+  `set_public_access(enabled=true)`. `reset_access` не меняет публичный флаг.
   Hats читаются из XEP-0317 presence (`urn:xmpp:hats:0`), только чтение;
   title/URI матчатся, неоднозначный title требует URI.
+- Публичный доступ по умолчанию выключен; включает только owner/admin/ботадмин
+  через `set_public_access` в PM. `configure`/`update`/`remove`/`status` и
+  access-действия из публичной комнаты отклоняются.
 - State: `data/state/nextcloud_accounts.json` (0600),
   `data/state/nextcloud_reminder_state.json`,
   `data/state/nextcloud_access.json`.
@@ -1499,12 +1512,16 @@ C2S-режиме и проверяет, что сессия действител
 (кроме `schedule_tasks`, `manage_triggers`, `manage_public_tasks`, `manage_ttrss` и `manage_nextcloud` — owner + admin);
 ботадмины всегда.
 
-Nextcloud access levels (PM): `contacts`/`calendar`/`tasks`/`notes` имеют
+Nextcloud access levels: `contacts`/`calendar`/`tasks`/`notes` имеют
 уровни `none`/`read`/`full`; дефолты `owner`/`admin` = `full`, `member` =
-`read`, `none` = `none`, ботадмин = `full`. Role-overrides и Hats-правила
-хранятся в `data/state/nextcloud_access.json`; hats только повышают уровень.
-Управление — `nextcloud` action `set_access`/`reset_access`/`list_access`/
-`list_room_hats` при `manage_nextcloud`; `manage_nextcloud` не даётся hats.
+`read`, `none` = `none`, ботадмин = `full`. Role-overrides, Hats-правила и
+флаг `public_enabled` (по умолчанию выключен) хранятся в
+`data/state/nextcloud_access.json`; hats только повышают уровень. Управление —
+`nextcloud` action `set_access`/`reset_access`/`list_access`/
+`list_room_hats`/`set_public_access` в PM при `manage_nextcloud`;
+`manage_nextcloud` не даётся hats. В публичной комнате доступны только
+data-действия после включения `public_enabled` и `remind_birthday` при
+дополнительном `manage_public_tasks`.
 Runtime-изменения прав хранятся в `data/state/room_permissions.json`; сам
 `change_permissions` через `/permission` не меняется.
 
@@ -1573,7 +1590,7 @@ Runtime-изменения прав хранятся в `data/state/room_permiss
 | `data/state/ttrss_watches.json` | TTRSS watches/состояние polling |
 | `data/state/nextcloud_accounts.json` | Nextcloud-подключения (0600, секреты) |
 | `data/state/nextcloud_reminder_state.json` | Nextcloud reminder dedupe/state и target доставки |
-| `data/state/nextcloud_access.json` | уровни доступа Nextcloud и Hats-правила комнат |
+| `data/state/nextcloud_access.json` | уровни доступа Nextcloud, Hats-правила и публичный флаг комнат |
 | `data/state/missed_reminders.json` | очередь missed-уведомлений |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/agent.db` | sessions, memory, usage, scheduler, dynamic tasks и deferred при `backend="sqlite"` |
@@ -1643,7 +1660,7 @@ State-файлы:
 | `data/state/ttrss_watches.json` | TTRSS watches/состояние polling |
 | `data/state/nextcloud_accounts.json` | Nextcloud-подключения (0600, секреты) |
 | `data/state/nextcloud_reminder_state.json` | Nextcloud reminder dedupe/state и target доставки |
-| `data/state/nextcloud_access.json` | уровни доступа Nextcloud и Hats-правила комнат |
+| `data/state/nextcloud_access.json` | уровни доступа Nextcloud, Hats-правила и публичный флаг комнат |
 | `data/state/missed_reminders.json` | очередь missed-уведомлений |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/agent.db` | sessions, memory, usage, scheduler, dynamic tasks и deferred при `backend="sqlite"` |

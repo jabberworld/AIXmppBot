@@ -211,7 +211,8 @@ errors, so regressions should be treated as failures.
   self-hosted instances; all API POSTs go through `SafeFetcher.post_json`.
   Watches poll TTRSS and deliver to the same room/PM/DM channel.
 - Nextcloud (`agent/nextcloud/`, `skills/nextcloud.py`) stores per-user (DM) and
-  per-room (PM) accounts in `data/state/nextcloud_accounts.json` (0600); the app
+  shared per-room accounts in `data/state/nextcloud_accounts.json` (0600),
+  configured in PM and usable from PM or an explicitly opted-in public room; the app
   password follows the same pending-secret interception and `Redactor`
   registration as TTRSS. CardDAV covers contacts and contact `BDAY` reminders
   (scheduled via `ScheduleService`); CalDAV covers `VEVENT` and `VTODO` CRUD,
@@ -225,9 +226,10 @@ errors, so regressions should be treated as failures.
   search (no server search endpoint), get/create/update/delete, ETag
   `If-Match` conflict handling, and `max_note_chars`/`search_max_notes` caps.
   Access levels and Hats apply to Notes like other Nextcloud resources; by
-  default members may read and writes require `full` plus `MANAGE_NEXTCLOUD`.
-  `MANAGE_NEXTCLOUD` defaults to owner+admin. Notes API attachments (v1.4) are
-  staged.
+  default members may read and writes require `full`. `MANAGE_NEXTCLOUD` is
+  needed for account setup/removal and access management, defaults to
+  owner+admin, and is not required for a data write when the level is `full`.
+  Notes API attachments (v1.4) are staged.
 - `upload_text_file` (XEP-0363) accepts only generated UTF-8 text (no paths/URLs),
   caps size by config and server `max-file-size`, checks filename/content-type/
   secrets, performs PUT via `SafeFetcher`, and delivers an OOB URL in the current
@@ -240,9 +242,13 @@ errors, so regressions should be treated as failures.
   `tasks`/`notes`) live in `data/state/nextcloud_access.json` with defaults
   owner/admin full, member read, none none, bot admin full. Role overrides and
   XEP-0317 Hats grants are merged (hats only raise); access management uses
-  `nextcloud` actions under `manage_nextcloud` and is PM-only. Presence hats are
-  parsed from `urn:xmpp:hats:0` and stored in `room_presence.json`; the bot
-  only reads hats.
+  `nextcloud` actions under `manage_nextcloud` and is PM-only. Public MUC data
+  actions use the same shared room account and levels only after explicit PM
+  `set_public_access enabled=true` (default off); setup/status/access remain
+  PM-only, `remind_birthday` additionally needs `manage_public_tasks`, and
+  public-created reminders deliver to the room only. Presence hats are parsed
+  from `urn:xmpp:hats:0` and stored in `room_presence.json`; the bot only reads
+  hats.
 - Runtime room permission overrides live in `data/state/room_permissions.json`.
   `manage_triggers` and `manage_public_tasks` default owner+admin;
   `change_permissions` is owner-only and cannot be changed via runtime commands.

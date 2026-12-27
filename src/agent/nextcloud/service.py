@@ -1534,8 +1534,6 @@ def room_scope(room_jid: str) -> str:
 
 
 def scope_for_context(jid: str, room_jid: str | None, pm_identity: str) -> str:
-    if room_jid and pm_identity:
-        return room_scope(room_jid)
     if room_jid:
-        return ""
+        return room_scope(room_jid)
     return user_scope(bare_jid(jid))
