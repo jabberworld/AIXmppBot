@@ -28,6 +28,8 @@ from agent.mail.backends import StdlibMailBackend
 from agent.mail.mime import MimeLimits
 from agent.mail.service import MailService
 from agent.mail.store import MailAccountStore, MailWatchStore, ReplyTrackStore
+from agent.mam.service import MamService
+from agent.mam.state import MamStateStore
 from agent.memory.store import DataLayout, MemoryStore
 from agent.memory.summarize import Compactor
 from agent.net.attachments import AttachmentHandler
@@ -118,6 +120,7 @@ class AgentApplication:
         self.nextcloud: NextcloudService | None = None
         self.nextcloud_fetcher: SafeFetcher | None = None
         self.email: MailService | None = None
+        self.mam: MamService | None = None
         self.upload_service: UploadService | None = None
         self.upload_fetcher: SafeFetcher | None = None
         store = self.storage.sessions
@@ -201,6 +204,24 @@ class AgentApplication:
             timezone=self.timezone,
         )
         self.runtime.raw_snapshot_provider = self._raw_snapshot
+        if config.mam.enabled:
+            mam_state = MamStateStore(layout.state_dir / "mam_state.json").load()
+            self.mam = MamService(
+                self.storage.archive,
+                mam_state,
+                self.transport,
+                config.mam,
+                redactor=self.redactor,
+            )
+            self.runtime.mam_service = self.mam
+            from agent.skills.history import HistoryRecallSkill
+
+            self.skills.register(
+                HistoryRecallSkill(self.mam),
+                grants=[CapabilityGrant.parse("state")],
+            )
+            if "history_recall" in self.skill_state.disabled:
+                self.skills.set_enabled("history_recall", False)
         scheduler_state: SchedulerStateStore | Path
         if self.storage.database is not None:
             from agent.storage.state import SQLiteDeferredStore, SQLiteSchedulerStore
@@ -639,6 +660,8 @@ class AgentApplication:
             await self.nextcloud.start()
         if self.email is not None:
             await self.email.start()
+        if self.mam is not None:
+            await self.mam.start()
         await self.deferred_worker.start()
         if self.config.webhooks.enabled:
             try:
@@ -668,6 +691,8 @@ class AgentApplication:
             await self.nextcloud.stop()
         if self.email is not None:
             await self.email.stop()
+        if self.mam is not None:
+            await self.mam.stop()
         await self.deferred_worker.stop()
         try:
             await self.transport.disconnect()
@@ -992,6 +1017,17 @@ class AgentApplication:
 
     async def _handle_connected(self) -> None:
         log.info("XMPP session ready for %s", self.config.xmpp.effective_jid())
+        if self.mam is not None:
+            asyncio.create_task(self._sync_mam_on_connect())
+
+    async def _sync_mam_on_connect(self) -> None:
+        assert self.mam is not None
+        try:
+            await self.mam.sync_known_once()
+            for room_jid in self.mam.config.rooms:
+                await self.mam.sync_room(room_jid, force=False)
+        except Exception:  # noqa: BLE001 - MAM must never block connection
+            log.exception("MAM reconnect sync failed")
 
     async def _handle_disconnected(self) -> None:
         if self.config.xmpp.reconnect:

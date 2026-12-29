@@ -11,6 +11,7 @@ skills = [
     "url_fetch",
     "memory_store",
     "memory_recall",
+    "history_recall",
     "schedule_task",
     "room_presence_trigger",
     "room_permissions",

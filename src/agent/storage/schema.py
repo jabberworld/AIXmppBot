@@ -9,7 +9,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 def _v1(connection: sqlite3.Connection) -> None:
@@ -146,10 +146,39 @@ def _v5(connection: sqlite3.Connection) -> None:
     )
 
 
+def _v6(connection: sqlite3.Connection) -> None:
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS archive_messages (
+            id TEXT PRIMARY KEY,
+            scope TEXT NOT NULL,
+            timestamp TEXT NOT NULL,
+            sender TEXT NOT NULL DEFAULT '',
+            role TEXT NOT NULL DEFAULT '',
+            body TEXT NOT NULL,
+            source TEXT NOT NULL DEFAULT 'live',
+            message_id TEXT NOT NULL DEFAULT '',
+            stanza_id TEXT NOT NULL DEFAULT '',
+            archive_id TEXT NOT NULL DEFAULT '',
+            dedupe_key TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    connection.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_archive_scope_dedupe "
+        "ON archive_messages(scope, dedupe_key)"
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_archive_scope_time ON archive_messages(scope, timestamp)"
+    )
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _v1,
     2: _v2,
     3: _v3,
     4: _v4,
     5: _v5,
+    6: _v6,
 }

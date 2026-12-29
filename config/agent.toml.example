@@ -148,6 +148,22 @@ download_timeout = 30.0
 # Empty list exposes every registered skill. List names to narrow the surface.
 enabled = []
 
+[mam]
+# XEP-0313 Message Archive Management sync and local conversation archive.
+# Sync cursors/bootstrap state live in data/state/mam_state.json.
+enabled = false
+dm = true
+sync_on_activity = true
+sync_interval_seconds = 300
+initial_days = 30
+page_size = 50
+max_messages_per_sync = 500
+request_timeout = 20.0
+bootstrap_context_messages = 30
+max_message_chars = 12000
+# Explicit room allowlist (including public rooms opted in to history sync).
+rooms = []
+
 # Per-skill capability policy (SPEC §31). When an entry exists it replaces the
 # skill's declared capabilities, so a deployment can narrow what a skill may
 # reach. Targets are host:port for 'network' and credential names for

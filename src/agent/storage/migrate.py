@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from agent.memory.archive import ArchiveMessage
 from agent.memory.session import read_jsonl_lenient
 from agent.memory.store import DataLayout
+from agent.storage.archive import SQLiteArchiveStore
 from agent.storage.db import Database
 from agent.storage.memory import SQLiteMemoryStore
 from agent.storage.sessions import SQLiteSessionStore
@@ -29,6 +32,7 @@ class MigrationReport:
     usage_rows: int = 0
     scheduler_tasks: int = 0
     deferred_tasks: int = 0
+    archive_messages: int = 0
 
     def render(self) -> str:
         lines = [
@@ -39,6 +43,7 @@ class MigrationReport:
             f"Usage rows imported: {self.usage_rows}",
             f"Scheduler tasks imported: {self.scheduler_tasks}",
             f"Deferred tasks imported: {self.deferred_tasks}",
+            f"Archive messages imported: {self.archive_messages}",
         ]
         return "\n".join(lines)
 
@@ -61,6 +66,7 @@ def migrate_to_sqlite(
     database.initialize()
     sessions = SQLiteSessionStore(database)
     memory = SQLiteMemoryStore(database)
+    archive = SQLiteArchiveStore(database)
 
     for path in sorted(layout.memory_dir.rglob("history.jsonl")):
         try:
@@ -85,6 +91,26 @@ def migrate_to_sqlite(
         entries = len([line for line in content.splitlines() if line.strip().startswith("- ")])
         memory.write(key, content)
         report.memory_entries += entries
+
+    for path in sorted(layout.memory_dir.rglob("archive.jsonl")):
+        try:
+            scope = str(path.parent.relative_to(layout.memory_dir))
+        except ValueError:
+            continue
+        messages: list[ArchiveMessage] = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                raw = json.loads(line)
+                if isinstance(raw, dict):
+                    message = ArchiveMessage.from_dict(raw)
+                    if message.scope == scope:
+                        messages.append(message)
+            except Exception:  # noqa: BLE001 - skip corrupt archive row
+                continue
+        if messages:
+            report.archive_messages += archive.add_many(messages)
 
     source_usage = layout.state_dir / "usage.db"
     if source_usage.is_file() and source_usage.resolve() != database_path.resolve():

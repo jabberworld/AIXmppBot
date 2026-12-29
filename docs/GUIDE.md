@@ -160,6 +160,7 @@ runtime/       авторизация → сессии → команды → ag
 | TTRSS | ✅ | `[skills.ttrss]` |
 | Nextcloud CardDAV/CalDAV (`VEVENT`, `VTODO`, RRULE) | ✅ | `[skills.nextcloud]` |
 | Email (IMAP/POP3/SMTP, watches, digests, reply tracking) | ✅ | `[skills.email]` |
+| MAM archive sync, local archive and `history_recall` | ✅ | `[mam]` |
 | Declarative REST (GET) | ✅ | `[skills.rest.<id>]` |
 | Capabilities + confirmations | ✅ | `[skills.capabilities.*]`, `[security.confirmations]` |
 | Prompt-injection hardening | ✅ | — |
@@ -395,6 +396,57 @@ default_persona = "general-assistant"
 - Markdown (`memory.md`) — экспорт для человека, а не источник истины в SQLite.
 - Секреты в память не сохраняются (эвристики + redaction).
 
+## MAM-архив и восстановление памяти
+
+```toml
+[mam]
+enabled = false
+dm = true
+sync_on_activity = true
+sync_interval_seconds = 300
+initial_days = 30
+page_size = 50
+max_messages_per_sync = 500
+request_timeout = 20.0
+bootstrap_context_messages = 30
+max_message_chars = 12000
+rooms = []                 # явный allowlist комнат (включая публичные opt-in)
+```
+
+- Архив хранит сообщения отдельно от активной сессии, поэтому `/new`,
+  compaction и перезапуск не стирают историю. В SQLite это таблица
+  `archive_messages` (`SCHEMA_VERSION = 6`), в файловом backend —
+  `data/memory/<scope>/archive.jsonl`.
+- Scope-изоляция: личные DM — `users/<jid>`, комнаты — `rooms/<room>`,
+  MUC PM — `rooms/<room>/pm/<identity>`. Поиск никогда не смешивает scope.
+- XEP-0313 (`xep_0313`): в C2S личный MAM запрашивается с фильтром `with`
+  для DM; для комнат из `[mam] rooms` запрашивается MAM комнаты. В component
+  mode личный DM-архив недоступен (возвращается fail-soft `unsupported`);
+  MUC MAM пробуется, если сервер его поддерживает. MUC PM синхронизируется
+  только через live-архив, если сервер не умеет надёжно сопоставлять PM.
+- Синхронизация выполняется при активности scope (ограниченно, с таймаутом),
+  периодически/после reconnect для известных scope и вручную через
+  `history_recall(sync=true)`. Ошибки MAM, timeout, `feature-not-implemented`
+  и отсутствие поддержки не ломают чат. Курсор хранит timestamp/archive_id,
+  использует окно перекрытия и дедупликацию; `has_more` продолжает backfill
+  на следующем проходе. В архив не попадают секреты (Redactor +
+  `looks_like_secret`), сырой XML и бинарные вложения.
+- `history_recall` ищет по локальному архиву текущего scope: `query`,
+  `from`/`to`, `sender`, `limit`; результаты отдаются как fenced
+  untrusted-данные. Модель использует его, когда пользователь спрашивает о
+  прошлых разговорах.
+- Bootstrap: при пустой локальной сессии (новый data dir/data loss) последние
+  `bootstrap_context_messages` сообщений MAM подставляются в контекст как
+  исторические данные, а не новые инструкции. `/new` подавляет
+  автоподмешивание (`bootstrap_suppressed`), но архив остаётся доступен через
+  `history_recall`.
+- `/forget` очищает сессию, долговременную память, **локальный MAM-архив** и
+  сдвигает курсор, чтобы старые сообщения не импортировались заново.
+  Серверный архив при этом не удаляется.
+- MAM-сообщения никогда не реплеятся как новые входящие и не вызывают
+  автоответов; live-сообщения и ответы агента тоже записываются в архив и
+  дедуплицируются с MAM.
+
 ## Хранение данных и миграция
 
 ```toml
@@ -415,7 +467,7 @@ recall_limit = 200
 
 | Хранилище | Данные |
 | --- | --- |
-| `data/state/agent.db` | `session_events`, `memory_entries`, `usage`, `scheduler_tasks`, `scheduled_task_defs`, `deferred_tasks`, `schema_migrations` |
+| `data/state/agent.db` | `session_events`, `memory_entries`, `archive_messages`, `usage`, `scheduler_tasks`, `scheduled_task_defs`, `deferred_tasks`, `schema_migrations` |
 | `data/personas/`, user/room personas | файлы (persona.toml + Markdown) |
 | `data/state/rooms.json` | runtime-комнаты |
 | `data/state/room_settings.json` | runtime-настройки комнат (override только whitelisted-полей) |
@@ -432,6 +484,8 @@ recall_limit = 200
 | `data/state/email_access.json` | уровни доступа почты, Hats-правила и публичный флаг комнат |
 | `data/state/email_watches.json` | наблюдения за новыми письмами и их курсоры |
 | `data/state/email_tracking.json` | отслеживание ответов на отправленные письма |
+| `data/state/mam_state.json` | курсоры MAM, bootstrap и ошибки синхронизации |
+| `data/memory/<scope>/archive.jsonl` | локальный архив переписки (`filesystem` backend) |
 | `data/state/missed_reminders.json` | очередь missed-уведомлений |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/ignored.json` | ignore-list |
@@ -1720,6 +1774,8 @@ Email access levels: `inbox` и `send` имеют уровни `none`/`read`/`fu
 | `data/state/email_access.json` | уровни доступа почты, Hats-правила и публичный флаг комнат |
 | `data/state/email_watches.json` | наблюдения за новыми письмами и их курсоры |
 | `data/state/email_tracking.json` | отслеживание ответов на отправленные письма |
+| `data/state/mam_state.json` | курсоры MAM, bootstrap и ошибки синхронизации |
+| `data/memory/<scope>/archive.jsonl` | локальный архив переписки (`filesystem` backend) |
 | `data/state/missed_reminders.json` | очередь missed-уведомлений |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/agent.db` | sessions, memory, usage, scheduler, dynamic tasks и deferred при `backend="sqlite"` |
@@ -1794,6 +1850,8 @@ State-файлы:
 | `data/state/email_access.json` | уровни доступа почты, Hats-правила и публичный флаг комнат |
 | `data/state/email_watches.json` | наблюдения за новыми письмами и их курсоры |
 | `data/state/email_tracking.json` | отслеживание ответов на отправленные письма |
+| `data/state/mam_state.json` | курсоры MAM, bootstrap и ошибки синхронизации |
+| `data/memory/<scope>/archive.jsonl` | локальный архив переписки (`filesystem` backend) |
 | `data/state/missed_reminders.json` | очередь missed-уведомлений |
 | `data/state/skills.json` | выключенные skills |
 | `data/state/agent.db` | sessions, memory, usage, scheduler, dynamic tasks и deferred при `backend="sqlite"` |

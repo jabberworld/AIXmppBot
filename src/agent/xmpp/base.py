@@ -11,6 +11,7 @@ import logging
 import re
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -21,6 +22,7 @@ from slixmpp.xmlstream import ET, JID, tostring
 from agent.agents.protocol import AGENT_NAMESPACE
 from agent.config.models import AppConfig, RoomConfig
 from agent.errors import SecurityError, TimeoutError_, XMPPError
+from agent.mam.models import MAMMessage, MAMResult
 from agent.net.upload import UploadError, UploadSlot
 from agent.pubsub import PEP_NAMESPACES
 from agent.security.authorization import bare_jid
@@ -153,6 +155,8 @@ class BaseTransport:
         plugins = list(BASE_PLUGINS)
         if self.config.skills.http_upload.get("enabled", True):
             plugins.extend(("xep_0128", "xep_0363"))
+        if self.config.mam.enabled:
+            plugins.append("xep_0313")
         for plugin in plugins:
             try:
                 xmpp.register_plugin(plugin)
@@ -779,6 +783,81 @@ class BaseTransport:
                 pass
         return ""
 
+    # -- XEP-0313 MAM -----------------------------------------------------
+
+    async def fetch_mam(
+        self,
+        *,
+        target_jid: str | None,
+        with_jid: str | None,
+        start: str,
+        end: str | None,
+        page_size: int,
+        max_messages: int,
+        timeout: float,
+    ) -> MAMResult:
+        """Query XEP-0313 MAM and return transport-neutral messages.
+
+        Personal DM archives are only available in C2S mode. Component mode
+        returns ``unsupported`` for personal archives and tries MUC MAM only
+        when a target room JID is given.
+        """
+        if self.xmpp is None or not self._connected.is_set():
+            return MAMResult(supported=False, error="not connected")
+        if self.config.xmpp.mode == "component" and not target_jid:
+            return MAMResult(supported=False, error="component personal archive unsupported")
+        plugin = None
+        try:
+            plugin = self.xmpp.plugin["xep_0313"]
+        except Exception:  # noqa: BLE001 - plugin may be unavailable
+            plugin = getattr(getattr(self.xmpp, "plugin", None), "get", lambda _k: None)("xep_0313")
+        if plugin is None or not hasattr(plugin, "iterate"):
+            return MAMResult(supported=False, error="MAM is not supported by this transport")
+        start_dt = _parse_mam_time(start)
+        end_dt = _parse_mam_time(end) if end else None
+        own_jid = str(getattr(self.xmpp.boundjid, "bare", "")).lower()
+        room = self._rooms.get(str(target_jid or "").lower())
+        room_nick = room.nick if room is not None else ""
+
+        async def _collect() -> list[MAMMessage]:
+            messages: list[MAMMessage] = []
+            iterator = plugin.iterate(
+                jid=JID(target_jid) if target_jid else None,
+                start=start_dt,
+                end=end_dt,
+                with_jid=JID(with_jid) if with_jid else None,
+                reverse=False,
+                rsm={"max": max(1, int(page_size))},
+                total=max(1, int(max_messages)),
+            )
+            async for stanza in iterator:
+                parsed = parse_mam_stanza(
+                    stanza,
+                    own_jid=own_jid,
+                    target_jid=target_jid,
+                    room_nick=room_nick,
+                )
+                if parsed is not None:
+                    messages.append(parsed)
+                if len(messages) >= max_messages:
+                    break
+            return messages
+
+        try:
+            messages = await asyncio.wait_for(_collect(), timeout=max(0.1, float(timeout)))
+        except TimeoutError:
+            log.warning("MAM query timed out for %s", target_jid or "personal archive")
+            return MAMResult(supported=True, error="timeout")
+        except Exception as exc:  # noqa: BLE001 - MAM errors must stay fail-soft
+            log.warning(
+                "MAM query failed for %s: %s",
+                target_jid or "personal archive",
+                type(exc).__name__,
+            )
+            return MAMResult(supported=True, error=type(exc).__name__)
+        has_more = len(messages) >= max_messages
+        return MAMResult(messages=messages, complete=not has_more, has_more=has_more)
+
     # -- outbound messaging ----------------------------------------------
 
     async def send_message(
@@ -1249,3 +1328,98 @@ def strip_mention(body: str, room: RoomConfig) -> str:
         stripped = remainder.lstrip(":,;-—– \t").strip()
         return stripped
     return body.strip()
+
+
+def _parse_mam_time(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    raw = str(value).strip()
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
+def _local_name(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1].rsplit(":", 1)[-1] if isinstance(tag, str) else ""
+
+
+def _first_descendant(element: Any, name: str) -> Any | None:
+    for child in element.iter():
+        if _local_name(str(child.tag)) == name:
+            return child
+    return None
+
+
+def _direct_child(element: Any, name: str) -> Any | None:
+    for child in list(element):
+        if _local_name(str(child.tag)) == name:
+            return child
+    return None
+
+
+def parse_mam_stanza(
+    stanza: Any,
+    *,
+    own_jid: str = "",
+    target_jid: str | None = None,
+    room_nick: str = "",
+) -> MAMMessage | None:
+    """Convert one Slixmpp MAM result stanza into a safe transport record."""
+    xml = getattr(stanza, "xml", None)
+    if xml is None:
+        return None
+    result_el = xml if _local_name(str(xml.tag)) == "result" else _first_descendant(xml, "result")
+    if result_el is None:
+        return None
+    archive_id = str(result_el.get("id", "") or "")
+    forwarded = _first_descendant(result_el, "forwarded")
+    if forwarded is None:
+        return None
+    inner = _first_descendant(forwarded, "message")
+    if inner is None:
+        return None
+    body_el = _direct_child(inner, "body")
+    body = "".join(body_el.itertext()).strip() if body_el is not None else ""
+    if not body:
+        return None
+    from_jid = str(inner.get("from", "") or "")
+    to_jid = str(inner.get("to", "") or "")
+    message_id = str(inner.get("id", "") or "")
+    message_type = str(inner.get("type", "chat") or "chat")
+    stanza_id = ""
+    for element in inner.iter():
+        if _local_name(str(element.tag)) in {"stanza-id", "origin-id"}:
+            candidate = str(element.get("id", "") or "")
+            if candidate:
+                stanza_id = candidate
+                break
+    delay = _first_descendant(forwarded, "delay")
+    stamp = str(delay.get("stamp", "") or "") if delay is not None else ""
+    timestamp = stamp or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    role = "user"
+    if target_jid:
+        sender_bare = str(JID(from_jid).bare).lower() if from_jid else ""
+        if sender_bare == str(target_jid).lower():
+            nick = str(JID(from_jid).resource or "") if from_jid else ""
+            if room_nick and nick == room_nick:
+                role = "assistant"
+    elif own_jid and from_jid:
+        if str(JID(from_jid).bare).lower() == own_jid.lower():
+            role = "assistant"
+    return MAMMessage(
+        archive_id=archive_id,
+        stanza_id=stanza_id,
+        message_id=message_id,
+        timestamp=timestamp,
+        sender=from_jid,
+        recipient=to_jid,
+        role=role,
+        body=body,
+        message_type=message_type,
+    )

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from agent.config.models import AppConfig
 from agent.errors import ConfigError
+from agent.memory.archive import ArchiveStore, FilesystemArchiveStore
 from agent.memory.store import (
     DataLayout,
     FilesystemMemoryStore,
@@ -14,6 +15,7 @@ from agent.memory.store import (
     MemoryStore,
     SessionStore,
 )
+from agent.storage.archive import SQLiteArchiveStore
 from agent.storage.db import Database
 from agent.storage.memory import SQLiteMemoryStore
 from agent.storage.sessions import SQLiteSessionStore
@@ -25,6 +27,7 @@ class Storage:
     layout: DataLayout
     sessions: SessionStore
     memory: MemoryStore
+    archive: ArchiveStore
     database: Database | None = None
 
     @property
@@ -42,6 +45,7 @@ def build_storage(config: AppConfig, layout: DataLayout) -> Storage:
             layout=layout,
             sessions=FilesystemSessionStore(layout.memory_dir),
             memory=FilesystemMemoryStore(layout.memory_dir),
+            archive=FilesystemArchiveStore(layout.memory_dir),
         )
     if backend == "sqlite":
         database_path = Path(config.storage.database)
@@ -54,6 +58,7 @@ def build_storage(config: AppConfig, layout: DataLayout) -> Storage:
             layout=layout,
             sessions=SQLiteSessionStore(database),
             memory=SQLiteMemoryStore(database),
+            archive=SQLiteArchiveStore(database),
             database=database,
         )
     raise ConfigError(f"Unsupported storage backend: {backend!r}")

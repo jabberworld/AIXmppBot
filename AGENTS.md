@@ -238,6 +238,16 @@ errors, so regressions should be treated as failures.
 - `/raw` is an admin-only (dev JID + `security.allow_raw_xml`) diagnostic
   returning the last inbound raw stanza for the current DM/room/PM scope,
   capped at 4000 chars, redacted, and never written to session/LLM context.
+- MAM (`agent/mam/`, `memory/archive.py`, `storage/archive.py`,
+  `skills/history.py`) stores raw history in `archive_messages` (SQLite schema
+  v6) or `data/memory/<scope>/archive.jsonl`, isolated by user/room/PM scope.
+  `MamService` syncs XEP-0313 in C2S (personal DM with `with`, room MAM only for
+  `[mam] rooms`) and fail-soft; component personal DM MAM is unsupported. Sync
+  cursors/bootstrap state live in `data/state/mam_state.json`; live messages and
+  assistant replies are archived too. `history_recall` searches only current
+  scope and fences results; bootstrap fills empty sessions unless `/new`
+  suppressed it; `/forget` clears local archive and advances cursor (server
+  archive untouched). MAM messages are never replayed as live inputs.
 - Email (`agent/mail/`, `skills/email.py`) uses stdlib `imaplib`/`poplib`/
   `smtplib` (no new dependencies) with mandatory TLS and app passwords, stored in
   `data/state/email_accounts.json` (0600). Per-user DM and shared room accounts;

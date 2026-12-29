@@ -438,6 +438,27 @@ class MemoryConfig(BaseModel):
         return value
 
 
+class MamConfig(BaseModel):
+    """XEP-0313 Message Archive Management sync and local archive settings."""
+
+    enabled: bool = False
+    dm: bool = True
+    sync_on_activity: bool = True
+    sync_interval_seconds: int = 300
+    initial_days: int = 30
+    page_size: int = 50
+    max_messages_per_sync: int = 500
+    request_timeout: float = 20.0
+    bootstrap_context_messages: int = 30
+    max_message_chars: int = 12000
+    rooms: list[str] = Field(default_factory=list)
+
+    @field_validator("rooms")
+    @classmethod
+    def _normalise_rooms(cls, value: list[str]) -> list[str]:
+        return [item.strip().lower() for item in value if str(item).strip()]
+
+
 class StorageConfig(BaseModel):
     backend: Literal["filesystem", "sqlite"] = "filesystem"
     data_dir: str = "data"
@@ -470,6 +491,7 @@ class AppConfig(BaseModel):
     skills: SkillsConfig = Field(default_factory=SkillsConfig)
     storage: StorageConfig = Field(default_factory=StorageConfig)
     memory: MemoryConfig = Field(default_factory=MemoryConfig)
+    mam: MamConfig = Field(default_factory=MamConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
 
     rooms: list[RoomConfig] = Field(default_factory=list)

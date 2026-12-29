@@ -69,7 +69,7 @@
   "context.budget": "Бюджет: {budget}",
   "context.events": "Сохранено событий: {events}",
   "history.usage": "Использование: /history [количество]",
-  "history.empty": "(пусто)",
+  "history.empty": "В архиве переписки ничего не найдено.",
   "tier.active": "Активный уровень: {tier}",
   "tier.configured": "Настроенные уровни: {tiers}",
   "tier.default_model": "(модель по умолчанию)",
@@ -372,5 +372,7 @@
   "nextcloud.http.auth_no": "нет",
   "nextcloud.http.401": "Аутентификация для этого эндпоинта не прошла; проверь app password/логин или запусти doctor.",
   "nextcloud.http.path": "Возможно, неверен путь эндпоинта или HTTP-метод.",
-  "nextcloud.http.rate": "Сервер ограничивает частоту запросов."
+  "nextcloud.http.rate": "Сервер ограничивает частоту запросов.",
+  "history.unavailable": "Архив переписки недоступен.",
+  "history.error": "Не удалось прочитать архив переписки: {error}."
 }

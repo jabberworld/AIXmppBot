@@ -69,7 +69,7 @@
   "context.budget": "Budget: {budget}",
   "context.events": "Events stored: {events}",
   "history.usage": "Usage: /history [count]",
-  "history.empty": "(empty)",
+  "history.empty": "No archived conversation messages matched.",
   "tier.active": "Active tier: {tier}",
   "tier.configured": "Configured tiers: {tiers}",
   "tier.default_model": "(default model)",
@@ -372,5 +372,7 @@
   "nextcloud.http.auth_no": "no",
   "nextcloud.http.401": "Authentication failed for this endpoint; check the app password/login or run doctor.",
   "nextcloud.http.path": "Endpoint path or HTTP method may be wrong.",
-  "nextcloud.http.rate": "The server is rate limiting requests."
+  "nextcloud.http.rate": "The server is rate limiting requests.",
+  "history.unavailable": "Conversation archive is unavailable.",
+  "history.error": "Could not read the conversation archive: {error}."
 }

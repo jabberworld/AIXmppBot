@@ -120,6 +120,8 @@ class SkillContext:
     email_levels: dict[str, str] | None = None
     #: Email access policy service for access-management actions.
     email_access: Any | None = None
+    #: Conversation archive/MAM service for history_recall.
+    history: Any | None = None
     #: True for scheduled/webhook/trigger turns that cannot ask a user.
     unattended: bool = False
     #: True when the current execution was already confirmed by the user.

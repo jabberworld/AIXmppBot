@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from agent.mam.models import MAMResult
+
 
 @dataclass(frozen=True)
 class MessageEvent:
@@ -158,3 +160,15 @@ class XMPPTransport(Protocol):
     async def set_muc_subject(self, room_jid: str, subject: str) -> None: ...
 
     async def invite_to_muc(self, room_jid: str, jid: str, reason: str = "") -> None: ...
+
+    async def fetch_mam(
+        self,
+        *,
+        target_jid: str | None,
+        with_jid: str | None,
+        start: str,
+        end: str | None,
+        page_size: int,
+        max_messages: int,
+        timeout: float,
+    ) -> MAMResult: ...

@@ -153,6 +153,7 @@ def _cross_validate(config: AppConfig) -> None:
     _cross_validate_http_upload(config)
     _cross_validate_nextcloud(config)
     _cross_validate_email(config)
+    _cross_validate_mam(config)
     _cross_validate_tasks(config)
     _cross_validate_room_presence_triggers(config)
     _cross_validate_presence_triggers(config)
@@ -388,6 +389,27 @@ def _cross_validate_presence_triggers(config: AppConfig) -> None:
             raise ConfigError(
                 f"Presence trigger {trigger.id!r} targets an unauthorized JID: {trigger.jid}"
             )
+
+
+def _cross_validate_mam(config: AppConfig) -> None:
+    mam = config.mam
+    bounds = {
+        "sync_interval_seconds": (10, 86400),
+        "initial_days": (1, 3650),
+        "page_size": (1, 200),
+        "max_messages_per_sync": (1, 10000),
+        "bootstrap_context_messages": (0, 500),
+        "max_message_chars": (200, 200000),
+    }
+    for key, (low, high) in bounds.items():
+        value = getattr(mam, key)
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise ConfigError(f"mam.{key} must be an integer between {low} and {high}.")
+    if mam.request_timeout <= 0:
+        raise ConfigError("mam.request_timeout must be positive.")
+    for room in mam.rooms:
+        if "@" not in room or "/" in room or any(ch.isspace() for ch in room):
+            raise ConfigError(f"mam.rooms contains an invalid room JID: {room!r}")
 
 
 def _cross_validate_tasks(config: AppConfig) -> None:
