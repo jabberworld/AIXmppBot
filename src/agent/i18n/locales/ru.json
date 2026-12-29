@@ -363,5 +363,14 @@
   "email.unattended_disabled": "Автоматическая отправка почты выключена для этого аккаунта; включи allow_unattended_send в PM/DM.",
   "email.watch.header": "{count} новых писем в {folder}:",
   "email.watch.item": "- {sender} | {subject} | {date}",
-  "email.reply.notification": "Получен ответ на твоё письмо «{subject}» от {sender} ({date})."
+  "email.reply.notification": "Получен ответ на твоё письмо «{subject}» от {sender} ({date}).",
+  "nextcloud.setup.stored_credential_rejected": "Сохранённый credential отклонён сервером; повтори configure с keep_password=false и введи новый app password.",
+  "nextcloud.setup.auth_failed": "Ошибка аутентификации Nextcloud для {username} на {url}: app password отклонён. Отправь новый app password или /cancel. Детали: {error}",
+  "nextcloud.status.run_doctor": "Запусти действие Nextcloud doctor, чтобы сравнить эндпоинты (Notes API и DAV).",
+  "nextcloud.http.error": "Nextcloud {method} {path} вернул HTTP {status} (заголовок Authorization присутствует: {auth}).",
+  "nextcloud.http.auth_yes": "да",
+  "nextcloud.http.auth_no": "нет",
+  "nextcloud.http.401": "Аутентификация для этого эндпоинта не прошла; проверь app password/логин или запусти doctor.",
+  "nextcloud.http.path": "Возможно, неверен путь эндпоинта или HTTP-метод.",
+  "nextcloud.http.rate": "Сервер ограничивает частоту запросов."
 }

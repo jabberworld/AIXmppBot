@@ -252,7 +252,13 @@ errors, so regressions should be treated as failures.
   setup/status/access remain PM-only and `manage_email` gates room management.
   Cross-tool scheduled prompts work with DM accounts; room scheduled turns stay
   fail-closed (`affiliation=""`).
-- Nextcloud access levels (`none`/`read`/`full` per `contacts`/`calendar`/
+- Nextcloud diagnostics: `NextcloudError` carries safe HTTP method/path/status/
+  auth-present fields; `NextcloudClient` logs requests only at DEBUG without
+  Authorization/body/query and exposes independent `doctor` probes (`status.php`,
+  Notes, principals, CardDAV, CalDAV). `status` probes Notes on DAV failure.
+  `keep_password=true` 401 reports stored credential rejection. Non-interactive
+  secrets are provisioned only via CLI `--set-nextcloud-secret` from
+  `--password-stdin` or a 0600 `--password-file`; never via tool arguments.
   `tasks`/`notes`) live in `data/state/nextcloud_access.json` with defaults
   owner/admin full, member read, none none, bot admin full. Role overrides and
   XEP-0317 Hats grants are merged (hats only raise); access management uses

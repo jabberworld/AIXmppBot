@@ -10,6 +10,8 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 from xml.sax.saxutils import escape
 
+import pytest
+
 from agent.net.fetch import FetchResult
 from agent.nextcloud.client import build_event_ical, parse_ical_events
 from agent.nextcloud.service import NextcloudService
@@ -64,8 +66,16 @@ class FakeDavFetcher:
         self.requests.append((method, url, content, headers))
         if "/index.php/apps/notes/api/v1/" in url:
             return self._notes_request(method, url, headers or {}, content)
+        if method == "GET" and url.endswith("/status.php"):
+            return self._result(url, 200, b'{"installed": true}')
         if self.fail_status:
             return self._result(url, self.fail_status, b"")
+        if method == "PROPFIND" and "/remote.php/dav/principals/users/alice/" in url:
+            return self._result(
+                url,
+                207,
+                b'<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"></d:multistatus>',
+            )
         if method == "PROPFIND" and url.endswith("/addressbooks/users/alice/"):
             return self._result(url, 207, self._books_xml())
         if method == "PROPFIND" and url.endswith("/calendars/alice/"):
@@ -1015,3 +1025,138 @@ async def test_nextcloud_notes_skill_scope_permissions_and_fencing(tmp_path: Pat
     assert "UNTRUSTED_EXTERNAL_CONTENT" in room_list.content
     public = SkillContext(jid=f"{room}/Guest", room_jid=room, grants=grants)
     assert not (await skill.execute({"action": "list_notes"}, public)).ok
+
+
+async def test_nextcloud_dav_requests_carry_authorization_and_safe_logs(
+    tmp_path: Path, caplog: Any
+) -> None:
+    import logging
+
+    caplog.set_level(logging.DEBUG, logger="agent.nextcloud.client")
+    fetcher = FakeDavFetcher()
+    service, _, _, _ = _service(tmp_path, fetcher)
+    scope = await _connect(service)
+    await service.list_calendars(scope)
+    await service.list_notes(scope)
+    dav_requests = [
+        (method, url, headers)
+        for method, url, _content, headers in fetcher.requests
+        if "/remote.php/dav/" in url and method in {"PROPFIND", "REPORT"}
+    ]
+    assert dav_requests
+    for _method, _url, headers in dav_requests:
+        assert headers is not None
+        assert headers.get("Authorization", "").startswith("Basic ")
+    notes_requests = [
+        headers
+        for _method, url, _content, headers in fetcher.requests
+        if "/index.php/apps/notes/api/v1/" in url
+    ]
+    assert notes_requests and all(
+        headers is not None and headers.get("Authorization", "").startswith("Basic ")
+        for headers in notes_requests
+    )
+    text = "\n".join(record.getMessage() for record in caplog.records)
+    assert "auth_header_present=True" in text
+    assert "app-password" not in text
+    assert "Authorization" not in text or "auth_header_present" in text
+    assert "Basic " not in text
+
+
+async def test_nextcloud_error_diagnostics_and_doctor_matrix(tmp_path: Path) -> None:
+    from agent.nextcloud.errors import NextcloudError
+
+    fetcher = FakeDavFetcher()
+    service, _, _, _ = _service(tmp_path, fetcher)
+    scope = await _connect(service)
+    fetcher.fail_status = 401
+    matrix = await service.doctor(scope)
+    assert matrix["configured"] is True and matrix["ok"] is False
+    checks = {item["layer"]: item for item in matrix["checks"]}
+    assert checks["status.php"]["status"] == 200 and checks["status.php"]["ok"] is True
+    assert checks["notes"]["status"] == 200 and checks["notes"]["ok"] is True
+    for layer in ("dav_principals", "carddav", "caldav"):
+        assert checks[layer]["status"] == 401
+        assert checks[layer]["ok"] is False
+        assert checks[layer]["auth_header_present"] is True
+        assert checks[layer]["method"] == "PROPFIND"
+        assert checks[layer]["path"].startswith("/remote.php/dav/")
+    serialized = json.dumps(matrix)
+    assert "app-password" not in serialized
+    assert "Basic " not in serialized
+
+    status = await service.status(scope)
+    assert status["connected"] is False
+    assert status["notes_check"]["ok"] is True
+    assert "HTTP 401" in status["error"]
+    assert "PROPFIND" in status["error"]
+    assert "Authorization" in status["error"]
+
+    with pytest.raises(NextcloudError) as exc:
+        await service.list_calendars(scope)
+    assert exc.value.status_code == 401
+    assert exc.value.method == "PROPFIND"
+    assert exc.value.path == "/remote.php/dav/calendars/alice/"
+    assert exc.value.auth_header_present is True
+    assert "HTTP 401" in str(exc.value)
+    assert "Authorization header present: yes" in str(exc.value)
+
+
+async def test_nextcloud_keep_password_rejected_explains_stored_credential(tmp_path: Path) -> None:
+    fetcher = FakeDavFetcher()
+    service, accounts, _, _ = _service(tmp_path, fetcher)
+    scope = await _connect(service)
+    before = accounts.get(scope)
+    fetcher.fail_status = 401
+    skill = NextcloudSkill(service)
+    ctx = SkillContext(
+        jid="alice@example.com",
+        grants=[
+            CapabilityGrant.parse("network", ["cloud.example:443"]),
+            CapabilityGrant.parse("state"),
+            CapabilityGrant.parse("schedule"),
+        ],
+    )
+    result = await skill.execute(
+        {
+            "action": "configure",
+            "base_url": "https://cloud.example",
+            "username": "alice",
+            "keep_password": True,
+        },
+        ctx,
+    )
+    assert not result.ok
+    text = (result.error or "").lower()
+    assert "stored credential" in text
+    assert "keep_password=false" in text
+    assert "app password" in text
+    assert "app-password" not in text
+    assert accounts.get(scope) is before
+
+
+async def test_nextcloud_doctor_skill_and_error_classification(tmp_path: Path) -> None:
+    fetcher = FakeDavFetcher()
+    service, _, _, _ = _service(tmp_path, fetcher)
+    await _connect(service)
+    skill = NextcloudSkill(service)
+    ctx = SkillContext(
+        jid="alice@example.com",
+        grants=[
+            CapabilityGrant.parse("network", ["cloud.example:443"]),
+            CapabilityGrant.parse("state"),
+            CapabilityGrant.parse("schedule"),
+        ],
+    )
+    healthy = await skill.execute({"action": "doctor"}, ctx)
+    assert healthy.ok
+    assert '"ok": true' in healthy.content
+    fetcher.fail_status = 429
+    limited = await skill.execute({"action": "doctor"}, ctx)
+    assert limited.ok
+    assert '"status": 429' in limited.content
+    error = await skill.execute({"action": "list_calendars"}, ctx)
+    assert not error.ok
+    assert "429" in (error.error or "")
+    assert "rate" in (error.error or "").lower()
+    assert "calendars/alice" in (error.error or "")

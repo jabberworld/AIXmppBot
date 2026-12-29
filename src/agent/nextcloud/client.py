@@ -23,6 +23,13 @@ log = logging.getLogger(__name__)
 _DAV = "DAV:"
 _CARD = "urn:ietf:params:xml:ns:carddav"
 _CAL = "urn:ietf:params:xml:ns:caldav"
+_PROPFIND_BODY = (
+    b'<?xml version="1.0" encoding="utf-8"?>'
+    b'<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:carddav" '
+    b'xmlns:cal="urn:ietf:params:xml:ns:caldav">'
+    b"<d:prop><d:displayname/><d:resourcetype/>"
+    b"<cal:supported-calendar-component-set/></d:prop></d:propfind>"
+)
 
 
 class DavFetcher(Protocol):
@@ -51,6 +58,32 @@ def normalize_base_url(value: str) -> str:
         raise NextcloudError("Nextcloud URL must not contain query or fragment.")
     path = parsed.path.rstrip("/")
     return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
+
+
+def _display_path(url: str) -> str:
+    """Return a safe path-only label for diagnostics (never query or userinfo)."""
+    try:
+        path = urlsplit(url).path or "/"
+    except ValueError:
+        return "/"
+    return path[:300]
+
+
+def _http_error_message(method: str, path: str, status: int, auth_present: bool) -> str:
+    auth = "yes" if auth_present else "no"
+    detail = (
+        f"Nextcloud {method.upper()} {path} returned HTTP {status} "
+        f"(Authorization header present: {auth})."
+    )
+    if status == 401:
+        detail += (
+            " The server rejected the credentials or requires re-authentication for this endpoint."
+        )
+    elif status in {404, 405}:
+        detail += " The endpoint path or HTTP method may be wrong."
+    elif status == 429:
+        detail += " The server is rate limiting requests."
+    return detail
 
 
 def parse_iso_datetime(value: str) -> datetime:
@@ -721,6 +754,13 @@ class NextcloudClient:
             raise NextcloudError("Nextcloud returned a resource outside the configured server.")
         return resolved
 
+    def _request_headers(self, extra: dict[str, str] | None = None) -> tuple[dict[str, str], bool]:
+        request_headers = self._headers(extra)
+        auth_present = any(
+            key.lower() == "authorization" and bool(value) for key, value in request_headers.items()
+        )
+        return request_headers, auth_present
+
     async def _request(
         self,
         method: str,
@@ -729,31 +769,174 @@ class NextcloudClient:
         body: bytes | None = None,
         headers: dict[str, str] | None = None,
     ) -> FetchResult:
+        path = _display_path(url)
+        request_headers, auth_present = self._request_headers(headers)
         try:
-            result = await self.fetcher.request(
-                method, url, headers=self._headers(headers), content=body
-            )
+            result = await self.fetcher.request(method, url, headers=request_headers, content=body)
         except SecurityError as exc:
-            raise NextcloudError(f"Nextcloud request blocked: {exc}") from exc
+            log.debug(
+                "Nextcloud %s %s blocked (auth_header_present=%s)",
+                method.upper(),
+                path,
+                auth_present,
+            )
+            raise NextcloudError(
+                f"Nextcloud {method.upper()} {path} request blocked: {exc}",
+                method=method.upper(),
+                path=path,
+                auth_header_present=auth_present,
+                http_diagnostic=True,
+            ) from exc
         except Exception as exc:  # noqa: BLE001 - transport failures
-            raise NextcloudError(f"Nextcloud request failed: {exc}") from exc
+            log.debug(
+                "Nextcloud %s %s failed (auth_header_present=%s): %s",
+                method.upper(),
+                path,
+                auth_present,
+                type(exc).__name__,
+            )
+            raise NextcloudError(
+                f"Nextcloud {method.upper()} {path} request failed: {type(exc).__name__}",
+                method=method.upper(),
+                path=path,
+                auth_header_present=auth_present,
+                http_diagnostic=True,
+            ) from exc
+        log.debug(
+            "Nextcloud %s %s -> HTTP %s (auth_header_present=%s)",
+            method.upper(),
+            path,
+            result.status_code,
+            auth_present,
+        )
         if result.status_code >= 400:
             raise NextcloudError(
-                f"Nextcloud returned HTTP {result.status_code}.",
+                _http_error_message(method, path, result.status_code, auth_present),
                 status_code=result.status_code,
+                method=method.upper(),
+                path=path,
+                auth_header_present=auth_present,
+                http_diagnostic=True,
             )
         return result
 
-    async def _propfind(self, url: str) -> ET.Element:
-        body = (
-            b'<?xml version="1.0" encoding="utf-8"?>'
-            b'<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:carddav" '
-            b'xmlns:cal="urn:ietf:params:xml:ns:caldav">'
-            b"<d:prop><d:displayname/><d:resourcetype/>"
-            b"<cal:supported-calendar-component-set/></d:prop></d:propfind>"
+    async def _probe(
+        self,
+        layer: str,
+        method: str,
+        url: str,
+        *,
+        body: bytes | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        path = _display_path(url)
+        request_headers, auth_present = self._request_headers(headers)
+        try:
+            result = await self.fetcher.request(method, url, headers=request_headers, content=body)
+        except SecurityError as exc:
+            log.debug(
+                "Nextcloud doctor %s %s %s blocked (auth_header_present=%s)",
+                layer,
+                method.upper(),
+                path,
+                auth_present,
+            )
+            return {
+                "layer": layer,
+                "method": method.upper(),
+                "path": path,
+                "status": 0,
+                "ok": False,
+                "auth_header_present": auth_present,
+                "error": f"request blocked: {type(exc).__name__}",
+            }
+        except Exception as exc:  # noqa: BLE001 - probe must not abort other layers
+            log.debug(
+                "Nextcloud doctor %s %s %s failed (auth_header_present=%s): %s",
+                layer,
+                method.upper(),
+                path,
+                auth_present,
+                type(exc).__name__,
+            )
+            return {
+                "layer": layer,
+                "method": method.upper(),
+                "path": path,
+                "status": 0,
+                "ok": False,
+                "auth_header_present": auth_present,
+                "error": f"request failed: {type(exc).__name__}",
+            }
+        ok = 200 <= result.status_code < 300
+        log.debug(
+            "Nextcloud doctor %s %s %s -> HTTP %s (auth_header_present=%s)",
+            layer,
+            method.upper(),
+            path,
+            result.status_code,
+            auth_present,
         )
+        entry: dict[str, Any] = {
+            "layer": layer,
+            "method": method.upper(),
+            "path": path,
+            "status": result.status_code,
+            "ok": ok,
+            "auth_header_present": auth_present,
+        }
+        if not ok:
+            entry["error"] = _http_error_message(method, path, result.status_code, auth_present)
+        return entry
+
+    async def doctor_checks(self) -> list[dict[str, Any]]:
+        """Probe each Nextcloud layer independently without raising."""
+        user = quote(self.username, safe="")
+        dav_xml = {"Depth": "0", "Content-Type": "application/xml"}
+        collections = {"Depth": "1", "Content-Type": "application/xml"}
+        return [
+            await self._probe("status.php", "GET", f"{self.base_url}/status.php"),
+            await self._probe(
+                "notes",
+                "GET",
+                self._notes_url("notes") + "?exclude=content&chunkSize=1",
+            ),
+            await self._probe(
+                "dav_principals",
+                "PROPFIND",
+                self._dav_url(f"principals/users/{user}/"),
+                body=_PROPFIND_BODY,
+                headers=dav_xml,
+            ),
+            await self._probe(
+                "carddav",
+                "PROPFIND",
+                self._addressbook_home(),
+                body=_PROPFIND_BODY,
+                headers=collections,
+            ),
+            await self._probe(
+                "caldav",
+                "PROPFIND",
+                self._calendar_home(),
+                body=_PROPFIND_BODY,
+                headers=collections,
+            ),
+        ]
+
+    async def probe_notes(self) -> dict[str, Any]:
+        return await self._probe(
+            "notes",
+            "GET",
+            self._notes_url("notes") + "?exclude=content&chunkSize=1",
+        )
+
+    async def _propfind(self, url: str) -> ET.Element:
         result = await self._request(
-            "PROPFIND", url, body=body, headers={"Depth": "1", "Content-Type": "application/xml"}
+            "PROPFIND",
+            url,
+            body=_PROPFIND_BODY,
+            headers={"Depth": "1", "Content-Type": "application/xml"},
         )
         try:
             return ET.fromstring(result.body)

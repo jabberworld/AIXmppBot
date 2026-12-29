@@ -151,7 +151,16 @@ class NextcloudService:
                         "nextcloud.setup.not_found",
                         username=pending.username,
                         url=pending.base_url,
-                        error=exc,
+                        error=self.format_error(exc),
+                    )
+                )
+            if exc.status_code == 401:
+                return str(
+                    tr.t(
+                        "nextcloud.setup.auth_failed",
+                        username=pending.username,
+                        url=pending.base_url,
+                        error=self.format_error(exc),
                     )
                 )
             return str(
@@ -159,7 +168,7 @@ class NextcloudService:
                     "nextcloud.setup.failed",
                     username=pending.username,
                     url=pending.base_url,
-                    error=exc,
+                    error=self.format_error(exc),
                 )
             )
         except Exception as exc:  # noqa: BLE001 - setup must not crash the handler
@@ -190,14 +199,72 @@ class NextcloudService:
         user = username.strip()
         if not user:
             raise NextcloudError("Nextcloud username is required.")
-        await self._save_and_test(
-            scope,
-            base_url=base,
-            username=user,
-            password=account.password,
-            created_at=account.created_at,
-        )
+        try:
+            await self._save_and_test(
+                scope,
+                base_url=base,
+                username=user,
+                password=account.password,
+                created_at=account.created_at,
+            )
+        except NextcloudError as exc:
+            if exc.status_code == 401:
+                raise NextcloudError(
+                    str(
+                        tr.t(
+                            "nextcloud.setup.stored_credential_rejected",
+                            username=user,
+                            url=base,
+                        )
+                    ),
+                    status_code=exc.status_code,
+                    method=exc.method,
+                    path=exc.path,
+                    auth_header_present=exc.auth_header_present,
+                    http_diagnostic=False,
+                ) from exc
+            raise
         return str(tr.t("nextcloud.updated", username=user, url=base))
+
+    def format_error(self, exc: NextcloudError) -> str:
+        """Format a Nextcloud failure with safe HTTP diagnostics."""
+        tr = get_translator()
+        if not exc.status_code or not exc.http_diagnostic:
+            return str(exc)
+        auth = tr.t(
+            "nextcloud.http.auth_yes" if exc.auth_header_present else "nextcloud.http.auth_no"
+        )
+        detail = str(
+            tr.t(
+                "nextcloud.http.error",
+                method=exc.method or "?",
+                path=exc.path or "?",
+                status=exc.status_code,
+                auth=auth,
+            )
+        )
+        if exc.status_code == 401:
+            detail += " " + str(tr.t("nextcloud.http.401"))
+        elif exc.status_code in {404, 405}:
+            detail += " " + str(tr.t("nextcloud.http.path"))
+        elif exc.status_code == 429:
+            detail += " " + str(tr.t("nextcloud.http.rate"))
+        return detail
+
+    async def provision_secret(
+        self,
+        scope: str,
+        *,
+        base_url: str,
+        username: str,
+        password: str,
+    ) -> tuple[bool, str]:
+        """Programmatic setup/rotation used by the CLI stdin/file command."""
+        before = self.accounts.get(scope)
+        self.begin_setup(scope, base_url=base_url, username=username)
+        reply = await self.handle_secret(scope, password)
+        after = self.accounts.get(scope)
+        return after is not None and after is not before, str(reply or "")
 
     async def _save_and_test(
         self,
@@ -275,8 +342,33 @@ class NextcloudService:
             result["calendars"] = [item["name"] for item in _calendars_for(calendars, "VEVENT")]
             result["task_calendars"] = [item["name"] for item in _calendars_for(calendars, "VTODO")]
         except NextcloudError as exc:
-            result["error"] = str(exc)
+            result["error"] = self.format_error(exc)
+            if exc.status_code:
+                result["status_code"] = exc.status_code
+                result["method"] = exc.method
+                result["path"] = exc.path
+                result["auth_header_present"] = exc.auth_header_present
+            result["hint"] = str(get_translator().t("nextcloud.status.run_doctor"))
+            try:
+                result["notes_check"] = await self._client(scope).probe_notes()
+            except Exception:  # noqa: BLE001 - status must stay available
+                log.debug("Could not probe Notes during status", exc_info=True)
         return result
+
+    async def doctor(self, scope: str) -> dict[str, Any]:
+        """Run independent endpoint checks and return a diagnostic matrix."""
+        account = self.accounts.get(scope)
+        if account is None:
+            return {"configured": False, "ok": False, "checks": []}
+        client = self._client(scope)
+        checks = await client.doctor_checks()
+        return {
+            "configured": True,
+            "ok": all(bool(item.get("ok")) for item in checks),
+            "base_url": account.base_url,
+            "username": account.username,
+            "checks": checks,
+        }
 
     def _client(self, scope: str) -> NextcloudClient:
         account = self.accounts.get(scope)
@@ -1044,30 +1136,41 @@ class NextcloudService:
     ) -> NextcloudError:
         tr = get_translator()
         status = exc.status_code
+
+        def wrap(key: str, **params: Any) -> NextcloudError:
+            return NextcloudError(
+                str(tr.t(key, **params)),
+                status_code=exc.status_code,
+                method=exc.method,
+                path=exc.path,
+                auth_header_present=exc.auth_header_present,
+                http_diagnostic=exc.http_diagnostic,
+            )
+
         if status == 404:
             key = (
                 "nextcloud.notes.not_found"
                 if note_id is not None
                 else "nextcloud.notes.unavailable"
             )
-            return NextcloudError(str(tr.t(key, id=note_id if note_id is not None else "")))
+            return wrap(key, id=note_id if note_id is not None else "")
         if status == 401:
-            return NextcloudError(str(tr.t("nextcloud.notes.auth")))
+            return wrap("nextcloud.notes.auth")
         if status == 403:
             key = "nextcloud.notes.readonly" if read_only else "nextcloud.notes.forbidden"
-            return NextcloudError(str(tr.t(key)))
+            return wrap(key)
         if status == 405:
-            return NextcloudError(str(tr.t("nextcloud.notes.unavailable")))
+            return wrap("nextcloud.notes.unavailable")
         if status == 412:
-            return NextcloudError(str(tr.t("nextcloud.notes.conflict")))
+            return wrap("nextcloud.notes.conflict")
         if status == 507:
-            return NextcloudError(str(tr.t("nextcloud.notes.storage")))
+            return wrap("nextcloud.notes.storage")
         if status == 400:
-            return NextcloudError(str(tr.t("nextcloud.notes.bad_request")))
+            return wrap("nextcloud.notes.bad_request")
         detail = str(exc).lower()
         if "invalid json" in detail or "invalid note" in detail or "invalid list" in detail:
-            return NextcloudError(str(tr.t("nextcloud.notes.invalid_response")))
-        return NextcloudError(str(tr.t("nextcloud.notes.network")))
+            return wrap("nextcloud.notes.invalid_response")
+        return wrap("nextcloud.notes.network")
 
     def _note_id(self, value: object) -> int:
         tr = get_translator()

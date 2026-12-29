@@ -363,5 +363,14 @@
   "email.unattended_disabled": "Automatic email sending is disabled for this account; enable allow_unattended_send in PM/DM.",
   "email.watch.header": "{count} new email message(s) in {folder}:",
   "email.watch.item": "- {sender} | {subject} | {date}",
-  "email.reply.notification": "Reply received to your email '{subject}' from {sender} ({date})."
+  "email.reply.notification": "Reply received to your email '{subject}' from {sender} ({date}).",
+  "nextcloud.setup.stored_credential_rejected": "Stored credential rejected by server; rerun configure with keep_password=false and enter a new app password.",
+  "nextcloud.setup.auth_failed": "Nextcloud authentication failed for {username} at {url}: the app password was rejected. Send a new app password or /cancel. Details: {error}",
+  "nextcloud.status.run_doctor": "Run the Nextcloud doctor action to compare endpoints (Notes API vs DAV).",
+  "nextcloud.http.error": "Nextcloud {method} {path} returned HTTP {status} (Authorization header present: {auth}).",
+  "nextcloud.http.auth_yes": "yes",
+  "nextcloud.http.auth_no": "no",
+  "nextcloud.http.401": "Authentication failed for this endpoint; check the app password/login or run doctor.",
+  "nextcloud.http.path": "Endpoint path or HTTP method may be wrong.",
+  "nextcloud.http.rate": "The server is rate limiting requests."
 }

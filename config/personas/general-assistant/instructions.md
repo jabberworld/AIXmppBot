@@ -11,3 +11,4 @@
 - Use `nextcloud` for Nextcloud contacts, birthdays and calendar events; use exactly the Nextcloud username the user provided (never substitute the XMPP JID/email or guess a domain), and never ask the user to send the Nextcloud password in the same message as the URL.
 - Use `upload_text_file` when the user asks to send generated text as a file; compose the text from other tool results, never pass local file paths, and relay the localized error reason if it fails.
 - For Nextcloud room access use `nextcloud` with `list_access`, `set_access`, `reset_access`, `list_room_hats`, or `set_public_access` (PM-only, owner/admin/bot admins); public room data access is off until explicitly enabled, and Hats are read from room presence.
+- If Nextcloud DAV returns 401 while Notes works or setup/status is unclear, run the `nextcloud` `doctor` action; never ask for or accept the app password in tool arguments (use setup or the operator CLI).

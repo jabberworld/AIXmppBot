@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import logging
 import os
+import stat
 import sys
 from pathlib import Path
 
@@ -52,7 +53,94 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Import filesystem sessions/memory/state into the configured SQLite database",
     )
+    parser.add_argument(
+        "--set-nextcloud-secret",
+        action="store_true",
+        help="Validate and store a Nextcloud app password without starting XMPP",
+    )
+    parser.add_argument("--jid", default="", help="Target DM JID for --set-nextcloud-secret")
+    parser.add_argument("--room", default="", help="Target room JID for --set-nextcloud-secret")
+    parser.add_argument("--base-url", default="", help="Nextcloud base URL")
+    parser.add_argument("--username", default="", help="Nextcloud username")
+    parser.add_argument(
+        "--password-stdin",
+        action="store_true",
+        help="Read the Nextcloud app password from stdin",
+    )
+    parser.add_argument(
+        "--password-file",
+        default="",
+        help="Read the Nextcloud app password from a regular 0600 file",
+    )
     return parser
+
+
+def _read_cli_secret(args: argparse.Namespace) -> str:
+    if bool(args.password_stdin) == bool(args.password_file):
+        raise ValueError("Use exactly one of --password-stdin or --password-file")
+    if args.password_stdin:
+        secret = sys.stdin.read()
+    else:
+        path = Path(args.password_file).expanduser()
+        try:
+            info = path.stat()
+        except OSError as exc:
+            raise ValueError(f"Cannot read password file: {exc}") from exc
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("Password file must be a regular file")
+        if info.st_mode & 0o077:
+            raise ValueError("Password file must not be accessible by group/others (use chmod 600)")
+        try:
+            secret = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise ValueError(f"Cannot read password file: {exc}") from exc
+    secret = secret.rstrip("\r\n")
+    if not secret.strip():
+        raise ValueError("Empty Nextcloud app password")
+    if len(secret) > 4096:
+        raise ValueError("Nextcloud app password is too long")
+    return secret
+
+
+def _set_nextcloud_secret(args: argparse.Namespace, config: object) -> int:
+    if bool(args.jid) == bool(args.room):
+        print("Use exactly one of --jid or --room with --set-nextcloud-secret", file=sys.stderr)
+        return 2
+    if not args.base_url or not args.username:
+        print("--base-url and --username are required with --set-nextcloud-secret", file=sys.stderr)
+        return 2
+    try:
+        secret = _read_cli_secret(args)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    from agent.config.models import AppConfig
+    from agent.nextcloud.errors import NextcloudError
+    from agent.nextcloud.provision import provision_nextcloud_secret
+
+    if not isinstance(config, AppConfig):
+        print("Invalid configuration", file=sys.stderr)
+        return 2
+    try:
+        ok, message = asyncio.run(
+            provision_nextcloud_secret(
+                config,
+                data_dir=args.data_dir,
+                jid=args.jid,
+                room_jid=args.room,
+                base_url=args.base_url,
+                username=args.username,
+                password=secret,
+            )
+        )
+    except (AgentError, NextcloudError, ValueError) as exc:
+        print(f"Nextcloud credential setup failed: {exc}", file=sys.stderr)
+        return 1
+    except Exception as exc:  # noqa: BLE001 - CLI must not print secrets
+        print(f"Nextcloud credential setup failed: {type(exc).__name__}", file=sys.stderr)
+        return 1
+    print(message)
+    return 0 if ok else 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -87,6 +175,9 @@ def main(argv: list[str] | None = None) -> int:
         print()
         print('Set [storage] backend = "sqlite" and restart the agent.')
         return 0
+
+    if args.set_nextcloud_secret:
+        return _set_nextcloud_secret(args, config)
 
     # Deferred import so `--check-config` never requires Slixmpp installed.
     from agent.security.credentials import Redactor

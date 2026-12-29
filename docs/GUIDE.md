@@ -1078,6 +1078,30 @@ search_max_notes = 500      # максимум заметок при локал�
 - Публичный доступ по умолчанию выключен; включает только owner/admin/ботадмин
   через `set_public_access` в PM. `configure`/`update`/`remove`/`status` и
   access-действия из публичной комнаты отклоняются.
+- Диагностика: action `doctor` (DM/PM) независимо проверяет `GET /status.php`,
+  Notes API (`GET /index.php/apps/notes/api/v1/notes?exclude=content&chunkSize=1`),
+  `PROPFIND` principals, CardDAV и CalDAV и возвращает JSON-матрицу
+  `layer/method/path/status/ok/auth_header_present/error`. Ошибки HTTP содержат
+  метод, путь, статус и признак наличия `Authorization` (без значения);
+  `401/404/405/429` различаются. Debug-лог `agent.nextcloud.client` пишет
+  method/path/status/auth-present без секретов и query. При ошибке DAV `status`
+  дополнительно проверяет Notes API и подсказывает `doctor`.
+- `configure` с `keep_password=true` при `401` сообщает, что сохранённый
+  credential отклонён сервером, и требует `keep_password=false` с новым app
+  password; аккаунт при этом не перезаписывается. При `401` интерактивный
+  `configure` оставляет ожидание пароля для повторной попытки; `404` очищает
+  pending.
+- Неинтерактивная установка app password (CLI, без XMPP/LLM):
+  ```bash
+  printf '%s' "$NC_APP_PASSWORD" | \
+    python -m agent --config config/agent.toml --set-nextcloud-secret \
+    --jid alice@example.com --base-url https://nc.example --username rain \
+    --password-stdin
+  ```
+  Вместо stdin можно указать `--password-file PATH` (обычный файл с правами
+  `0600`); для общего аккаунта комнаты используйте `--room room@conference.example`.
+  Значение пароля не принимается аргументом CLI, не печатается и проверяется
+  через DAV; успешный аккаунт сохраняется в `nextcloud_accounts.json` (0600).
 - State: `data/state/nextcloud_accounts.json` (0600),
   `data/state/nextcloud_reminder_state.json`,
   `data/state/nextcloud_access.json`.
