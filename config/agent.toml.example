@@ -153,6 +153,7 @@ enabled = []
 # Sync cursors/bootstrap state live in data/state/mam_state.json.
 enabled = false
 dm = true
+fulltext_search = true
 sync_on_activity = true
 sync_interval_seconds = 300
 initial_days = 30

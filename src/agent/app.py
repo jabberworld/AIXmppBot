@@ -215,13 +215,19 @@ class AgentApplication:
             )
             self.runtime.mam_service = self.mam
             from agent.skills.history import HistoryRecallSkill
+            from agent.skills.mam_search import MamSearchSkill
 
             self.skills.register(
                 HistoryRecallSkill(self.mam),
                 grants=[CapabilityGrant.parse("state")],
             )
-            if "history_recall" in self.skill_state.disabled:
-                self.skills.set_enabled("history_recall", False)
+            self.skills.register(
+                MamSearchSkill(self.mam),
+                grants=[CapabilityGrant.parse("state")],
+            )
+            for skill_name in ("history_recall", "mam_search"):
+                if skill_name in self.skill_state.disabled:
+                    self.skills.set_enabled(skill_name, False)
         scheduler_state: SchedulerStateStore | Path
         if self.storage.database is not None:
             from agent.storage.state import SQLiteDeferredStore, SQLiteSchedulerStore

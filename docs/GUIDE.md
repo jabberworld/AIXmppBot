@@ -402,6 +402,7 @@ default_persona = "general-assistant"
 [mam]
 enabled = false
 dm = true
+fulltext_search = true
 sync_on_activity = true
 sync_interval_seconds = 300
 initial_days = 30
@@ -446,6 +447,18 @@ rooms = []                 # явный allowlist комнат (включая �
 - MAM-сообщения никогда не реплеятся как новые входящие и не вызывают
   автоответов; live-сообщения и ответы агента тоже записываются в архив и
   дедуплицируются с MAM.
+- XEP-0431 Full Text Search in MAM (experimental/Deferred): отдельный tool
+  `mam_search` с `query`, `from`/`to`, `limit`. Перед запросом проверяется
+  feature `urn:xmpp:fulltext:0` через Service Discovery; запрос уходит в
+  MAM-форму с полем `{urn:xmpp:fulltext:0}fulltext` (FORM_TYPE
+  `urn:xmpp:mam:2`) и RSM `max`. Если сервер не объявляет feature или отвечает
+  `feature-not-implemented`, возвращается явная ошибка `fulltext_unsupported`
+  с подсказкой использовать локальный `history_recall`. `mam_search` работает
+  только в текущем DM или комнате из `[mam] rooms`; MUC PM и component personal
+  archive не поддерживаются. Найденные сообщения кешируются в локальном архиве
+  (`source=mam`) с дедупликацией, но **не сдвигают** sync-курсор
+  `last_timestamp`/`last_sync_at`. `history_recall` остаётся локальным и не
+  делает серверных запросов.
 
 ## Хранение данных и миграция
 

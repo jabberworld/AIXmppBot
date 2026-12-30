@@ -376,5 +376,12 @@
   "history.unavailable": "Архив переписки недоступен.",
   "history.error": "Не удалось прочитать архив переписки: {error}.",
   "nextcloud.http.csrf": "CSRF check not passed: запрос нёс сессионную cookie или был обработан как браузерная сессия; stateless DAV/OCS запросы не должны отправлять cookie.",
-  "nextcloud.notes.server": "Nextcloud Notes API вернул HTTP {status} (ошибка на стороне сервера); проверь nextcloud.log по app=notes."
+  "nextcloud.notes.server": "Nextcloud Notes API вернул HTTP {status} (ошибка на стороне сервера); проверь nextcloud.log по app=notes.",
+  "mam.search.unavailable": "Сервис поиска MAM недоступен.",
+  "mam.search.unsupported": "Сервер не поддерживает полнотекстовый поиск XEP-0431 в MAM; используй history_recall для локального архива.",
+  "mam.search.disabled": "Серверный полнотекстовый поиск MAM отключён в конфигурации.",
+  "mam.search.invalid_query": "Поисковый запрос пустой, слишком длинный или некорректный.",
+  "mam.search.room_not_allowed": "Эта комната не включена для поиска по MAM.",
+  "mam.search.error": "Ошибка полнотекстового поиска MAM: {error}.",
+  "mam.search.empty": "Серверный поиск MAM не вернул сообщений."
 }

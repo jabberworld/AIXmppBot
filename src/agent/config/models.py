@@ -443,6 +443,7 @@ class MamConfig(BaseModel):
 
     enabled: bool = False
     dm: bool = True
+    fulltext_search: bool = True
     sync_on_activity: bool = True
     sync_interval_seconds: int = 300
     initial_days: int = 30

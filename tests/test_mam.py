@@ -27,6 +27,10 @@ class FakeMAMProvider:
     def __init__(self, results: list[MAMResult] | None = None) -> None:
         self.results = list(results or [])
         self.calls: list[dict[str, Any]] = []
+        self.fulltext_supported = True
+
+    async def supports_mam_fulltext(self, target_jid: str | None) -> bool:
+        return self.fulltext_supported
 
     async def fetch_mam(self, **kwargs: Any) -> MAMResult:
         self.calls.append(dict(kwargs))
@@ -349,3 +353,126 @@ def test_mam_config_and_app_wiring(tmp_path: Path) -> None:
     assert app.mam is not None
     assert app.runtime.mam_service is app.mam
     assert app.skills.get("history_recall") is not None
+
+
+async def test_mam_fulltext_search_cache_cursor_and_failure_modes(tmp_path: Path) -> None:
+    provider = FakeMAMProvider(
+        [
+            MAMResult(
+                messages=[
+                    _msg(
+                        archive_id="sync-a",
+                        message_id="sync-m",
+                        body="normal sync",
+                        stamp="2026-12-10T10:00:00+00:00",
+                    )
+                ]
+            )
+        ]
+    )
+    service, archive = _service(tmp_path, provider, rooms=["room@conference.example.com"])
+    scope = scope_for_context("alice@example.com", None, "")
+    await service.sync_dm("alice@example.com")
+    before = service.state.get(scope)
+    assert before is not None
+    cursor_before = before.last_timestamp
+    provider.results.append(
+        MAMResult(
+            messages=[
+                _msg(
+                    archive_id="search-a",
+                    message_id="search-m",
+                    body="needle found on server",
+                    stamp="2026-11-01T10:00:00+00:00",
+                )
+            ]
+        )
+    )
+    result = await service.mam_search(
+        jid="alice@example.com",
+        room_jid=None,
+        pm_identity="",
+        query="needle",
+        limit=5,
+    )
+    assert result.ok and len(result.messages) == 1 and result.cached_added == 1
+    assert provider.calls[-1]["fulltext"] == "needle"
+    assert provider.calls[-1]["with_jid"] == "alice@example.com"
+    assert any(item.body == "needle found on server" for item in archive.search(scope))
+    assert service.state.get(scope).last_timestamp == cursor_before
+    # The cached hit is deduplicated on a repeated server search.
+    provider.results.append(
+        MAMResult(
+            messages=[
+                _msg(
+                    archive_id="search-a",
+                    message_id="search-m",
+                    body="needle found on server",
+                    stamp="2026-11-01T10:00:00+00:00",
+                )
+            ]
+        )
+    )
+    again = await service.mam_search(
+        jid="alice@example.com", room_jid=None, pm_identity="", query="needle"
+    )
+    assert again.ok and again.cached_added == 0
+    assert service.state.get(scope).last_timestamp == cursor_before
+
+    provider.fulltext_supported = False
+    calls = len(provider.calls)
+    unsupported = await service.mam_search(
+        jid="alice@example.com", room_jid=None, pm_identity="", query="needle"
+    )
+    assert not unsupported.ok and unsupported.error == "fulltext_unsupported"
+    assert len(provider.calls) == calls
+    room_denied = await service.mam_search(
+        jid="x@example.com", room_jid="other@conference.example.com", pm_identity="", query="x"
+    )
+    assert not room_denied.ok and room_denied.error == "room_not_allowed"
+    pm_denied = await service.mam_search(
+        jid="x@example.com",
+        room_jid="room@conference.example.com",
+        pm_identity="occ_a",
+        query="x",
+    )
+    assert not pm_denied.ok and pm_denied.error == "pm_unsupported"
+    invalid = await service.mam_search(
+        jid="alice@example.com", room_jid=None, pm_identity="", query=" "
+    )
+    assert not invalid.ok and invalid.error == "invalid_query"
+
+
+async def test_mam_search_skill_fenced_and_unsupported(tmp_path: Path) -> None:
+    provider = FakeMAMProvider(
+        [
+            MAMResult(
+                messages=[
+                    _msg(
+                        archive_id="s1",
+                        message_id="s1",
+                        body="search result body",
+                        stamp="2026-11-02T10:00:00+00:00",
+                    )
+                ]
+            )
+        ]
+    )
+    service, _ = _service(tmp_path, provider)
+    from agent.skills.mam_search import MamSearchSkill
+
+    skill = MamSearchSkill(service)
+    result = await skill.execute(
+        {"query": "find me", "limit": 3},
+        SkillContext(jid="alice@example.com", history=service),
+    )
+    assert result.ok and "search result body" in result.content
+    assert "UNTRUSTED_EXTERNAL_CONTENT" in result.content
+    assert result.data["cached_added"] == 1
+    provider.fulltext_supported = False
+    denied = await skill.execute(
+        {"query": "find me"},
+        SkillContext(jid="alice@example.com", history=service),
+    )
+    assert not denied.ok
+    assert "support" in (denied.error or "").lower()

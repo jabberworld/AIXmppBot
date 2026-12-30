@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
@@ -33,7 +33,10 @@ class MamProvider(Protocol):
         page_size: int,
         max_messages: int,
         timeout: float,
+        fulltext: str = "",
     ) -> MAMResult: ...
+
+    async def supports_mam_fulltext(self, target_jid: str | None) -> bool: ...
 
 
 @dataclass
@@ -42,6 +45,16 @@ class MamSyncResult:
     ok: bool
     added: int = 0
     fetched: int = 0
+    has_more: bool = False
+    error: str = ""
+
+
+@dataclass
+class MamSearchResult:
+    scope: str
+    ok: bool
+    messages: list[ArchiveMessage] = field(default_factory=list)
+    cached_added: int = 0
     has_more: bool = False
     error: str = ""
 
@@ -406,6 +419,80 @@ class MamService:
             until=until,
             sender=sender,
             limit=max(1, min(50, limit)),
+        )
+
+    async def mam_search(
+        self,
+        *,
+        jid: str,
+        room_jid: str | None,
+        pm_identity: str,
+        query: str,
+        start: str = "",
+        end: str | None = None,
+        limit: int = 20,
+    ) -> MamSearchResult:
+        scope = scope_for_context(jid, room_jid, pm_identity)
+        if not self.config.enabled:
+            return MamSearchResult(scope=scope, ok=False, error="disabled")
+        if not self.config.fulltext_search:
+            return MamSearchResult(scope=scope, ok=False, error="fulltext_disabled")
+        if self.provider is None:
+            return MamSearchResult(scope=scope, ok=False, error="disabled")
+        if room_jid and pm_identity:
+            return MamSearchResult(scope=scope, ok=False, error="pm_unsupported")
+        if room_jid:
+            if not self._room_allowed(room_jid):
+                return MamSearchResult(scope=scope, ok=False, error="room_not_allowed")
+            target_jid: str | None = room_jid
+            with_jid: str | None = None
+        else:
+            if not self._dm_allowed():
+                return MamSearchResult(scope=scope, ok=False, error="disabled")
+            target_jid = None
+            with_jid = jid
+        text = str(query or "").strip()
+        if not text or len(text) > 512 or any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+            return MamSearchResult(scope=scope, ok=False, error="invalid_query")
+        try:
+            limit_value = max(1, min(50, int(limit)))
+        except (TypeError, ValueError):
+            return MamSearchResult(scope=scope, ok=False, error="invalid_query")
+        supports = getattr(self.provider, "supports_mam_fulltext", None)
+        if callable(supports):
+            try:
+                if not await supports(target_jid):
+                    return MamSearchResult(scope=scope, ok=False, error="fulltext_unsupported")
+            except Exception:  # noqa: BLE001 - probe failure falls back to explicit error
+                return MamSearchResult(scope=scope, ok=False, error="fulltext_unsupported")
+        try:
+            result = await self.provider.fetch_mam(
+                target_jid=target_jid,
+                with_jid=with_jid,
+                start=start or "",
+                end=end or None,
+                page_size=min(limit_value, self.config.page_size),
+                max_messages=limit_value,
+                timeout=self.config.request_timeout,
+                fulltext=text,
+            )
+        except Exception as exc:  # noqa: BLE001 - search must be fail-soft
+            log.warning("MAM fulltext search failed for %s: %s", scope, type(exc).__name__)
+            return MamSearchResult(scope=scope, ok=False, error=type(exc).__name__)
+        if not result.supported or result.error:
+            return MamSearchResult(
+                scope=scope,
+                ok=False,
+                error=result.error or "fulltext_unsupported",
+            )
+        messages = self._to_archive(scope, result.messages)[:limit_value]
+        added = self.archive.add_many(messages)
+        return MamSearchResult(
+            scope=scope,
+            ok=True,
+            messages=messages,
+            cached_added=added,
+            has_more=bool(result.has_more or not result.complete),
         )
 
     async def sync_known_once(self) -> list[MamSyncResult]:

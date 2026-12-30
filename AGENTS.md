@@ -248,6 +248,11 @@ errors, so regressions should be treated as failures.
   scope and fences results; bootstrap fills empty sessions unless `/new`
   suppressed it; `/forget` clears local archive and advances cursor (server
   archive untouched). MAM messages are never replayed as live inputs.
+  XEP-0431 server full-text search is exposed as `mam_search` (capability
+  discovery `urn:xmpp:fulltext:0`, MAM form field
+  `{urn:xmpp:fulltext:0}fulltext`, RSM max); results are cached with
+  deduplication without moving sync cursors, and unsupported servers fail with
+  `fulltext_unsupported`; `history_recall` stays local-only.
 - Email (`agent/mail/`, `skills/email.py`) uses stdlib `imaplib`/`poplib`/
   `smtplib` (no new dependencies) with mandatory TLS and app passwords, stored in
   `data/state/email_accounts.json` (0600). Per-user DM and shared room accounts;

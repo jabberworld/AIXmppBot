@@ -18,6 +18,8 @@ from typing import Any, Literal
 import slixmpp
 from slixmpp.types import PresenceArgs
 from slixmpp.xmlstream import ET, JID, tostring
+from slixmpp.xmlstream.handler.collector import Collector
+from slixmpp.xmlstream.matcher import MatchXMLMask
 
 from agent.agents.protocol import AGENT_NAMESPACE
 from agent.config.models import AppConfig, RoomConfig
@@ -41,6 +43,8 @@ from agent.xmpp.xhtml import render_xhtml_im
 MessageType = Literal["chat", "error", "groupchat", "headline", "normal"]
 
 _MUC_USER_NS = "http://jabber.org/protocol/muc#user"
+MAM_FULLTEXT_FEATURE = "urn:xmpp:fulltext:0"
+MAM_FULLTEXT_FIELD = f"{{{MAM_FULLTEXT_FEATURE}}}fulltext"
 _OOB_NS = "jabber:x:oob"
 _OCCUPANT_ID_NS = "urn:xmpp:occupant-id:0"
 _HATS_NS = "urn:xmpp:hats:0"
@@ -90,6 +94,7 @@ class BaseTransport:
         self._reconnect_task: asyncio.Task[None] | None = None
         self._keepalive_task: asyncio.Task[None] | None = None
         self._raw_stanzas: OrderedDict[tuple[str, ...], str] = OrderedDict()
+        self._mam_fulltext_supported: dict[str, bool] = {}
 
         self.on_message: MessageCallback | None = None
         self.on_muc_message: MUCCallback | None = None
@@ -785,6 +790,111 @@ class BaseTransport:
 
     # -- XEP-0313 MAM -----------------------------------------------------
 
+    async def supports_mam_fulltext(self, target_jid: str | None) -> bool:
+        """Return whether target advertises XEP-0431 urn:xmpp:fulltext:0."""
+        if self.xmpp is None or not self._connected.is_set():
+            return False
+        if self.config.xmpp.mode == "component" and not target_jid:
+            return False
+        cache_key = (target_jid or "__personal__").lower()
+        if cache_key in self._mam_fulltext_supported:
+            return self._mam_fulltext_supported[cache_key]
+        try:
+            disco = self.xmpp.plugin["xep_0030"]
+        except Exception:  # noqa: BLE001 - discovery unavailable
+            self._mam_fulltext_supported[cache_key] = False
+            return False
+        if target_jid:
+            probes = [target_jid]
+        else:
+            bare = str(getattr(self.xmpp.boundjid, "bare", "") or "")
+            domain = str(getattr(self.xmpp.boundjid, "domain", "") or "")
+            probes = [item for item in (bare, domain) if item]
+        for probe in probes:
+            try:
+                info = await disco.get_info(JID(probe))
+                try:
+                    disco_info = info["disco_info"]
+                except (KeyError, TypeError):
+                    disco_info = info
+                features = set(disco_info.get_features())
+                if MAM_FULLTEXT_FEATURE in features:
+                    self._mam_fulltext_supported[cache_key] = True
+                    return True
+            except Exception:  # noqa: BLE001 - try next discovery target
+                continue
+        self._mam_fulltext_supported[cache_key] = False
+        return False
+
+    async def _fetch_mam_fulltext(
+        self,
+        plugin: Any,
+        *,
+        target_jid: str | None,
+        with_jid: str | None,
+        start: str,
+        end: str | None,
+        page_size: int,
+        max_messages: int,
+        timeout: float,
+        fulltext: str,
+    ) -> MAMResult:
+        """Issue a MAM query with the XEP-0431 fulltext form field."""
+        xmpp = self.xmpp
+        if xmpp is None:
+            return MAMResult(supported=False, error="not connected")
+        start_dt = _parse_mam_time(start)
+        end_dt = _parse_mam_time(end) if end else None
+        own_jid = str(getattr(xmpp.boundjid, "bare", "")).lower()
+        room = self._rooms.get(str(target_jid or "").lower())
+        room_nick = room.nick if room is not None else ""
+        limit = max(1, min(int(page_size), int(max_messages)))
+        try:
+            iq, stanza_mask = plugin._pre_mam_retrieve(
+                JID(target_jid) if target_jid else None,
+                start_dt,
+                end_dt,
+                JID(with_jid) if with_jid else None,
+                None,
+            )
+            apply_mam_fulltext_form(iq["mam"], fulltext)
+            iq["mam"]["rsm"]["max"] = str(limit)
+            query_id = str(iq["id"])
+            stanza_mask["mam_result"]["queryid"] = query_id
+            collector = Collector(f"MAM_Fulltext_{query_id}", MatchXMLMask(str(stanza_mask)))
+            xmpp.register_handler(collector)
+            try:
+                await iq.send(timeout=max(0.1, float(timeout)))
+            finally:
+                results = collector.stop()
+        except TimeoutError:
+            log.warning("MAM fulltext query timed out for %s", target_jid or "personal archive")
+            return MAMResult(supported=True, error="timeout")
+        except Exception as exc:  # noqa: BLE001 - fail-soft XEP-0431
+            text = str(exc).lower()
+            if "feature-not-implemented" in text or "service-unavailable" in text:
+                return MAMResult(supported=True, error="fulltext_unsupported")
+            log.warning(
+                "MAM fulltext query failed for %s: %s",
+                target_jid or "personal archive",
+                type(exc).__name__,
+            )
+            return MAMResult(supported=True, error=type(exc).__name__)
+        messages: list[MAMMessage] = []
+        for stanza in results:
+            parsed = parse_mam_stanza(
+                stanza,
+                own_jid=own_jid,
+                target_jid=target_jid,
+                room_nick=room_nick,
+            )
+            if parsed is not None:
+                messages.append(parsed)
+            if len(messages) >= max_messages:
+                break
+        has_more = len(messages) >= limit
+        return MAMResult(messages=messages, complete=not has_more, has_more=has_more)
+
     async def fetch_mam(
         self,
         *,
@@ -795,6 +905,7 @@ class BaseTransport:
         page_size: int,
         max_messages: int,
         timeout: float,
+        fulltext: str = "",
     ) -> MAMResult:
         """Query XEP-0313 MAM and return transport-neutral messages.
 
@@ -813,6 +924,20 @@ class BaseTransport:
             plugin = getattr(getattr(self.xmpp, "plugin", None), "get", lambda _k: None)("xep_0313")
         if plugin is None or not hasattr(plugin, "iterate"):
             return MAMResult(supported=False, error="MAM is not supported by this transport")
+        if fulltext.strip():
+            if not await self.supports_mam_fulltext(target_jid):
+                return MAMResult(supported=True, error="fulltext_unsupported")
+            return await self._fetch_mam_fulltext(
+                plugin,
+                target_jid=target_jid,
+                with_jid=with_jid,
+                start=start,
+                end=end,
+                page_size=page_size,
+                max_messages=max_messages,
+                timeout=timeout,
+                fulltext=fulltext.strip(),
+            )
         start_dt = _parse_mam_time(start)
         end_dt = _parse_mam_time(end) if end else None
         own_jid = str(getattr(self.xmpp.boundjid, "bare", "")).lower()
@@ -1361,6 +1486,11 @@ def _direct_child(element: Any, name: str) -> Any | None:
         if _local_name(str(child.tag)) == name:
             return child
     return None
+
+
+def apply_mam_fulltext_form(mam_query: Any, fulltext: str) -> None:
+    """Attach the XEP-0431 field to a MAM data form."""
+    mam_query.set_custom_field(MAM_FULLTEXT_FIELD, fulltext)
 
 
 def parse_mam_stanza(

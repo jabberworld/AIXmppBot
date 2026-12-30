@@ -12,6 +12,7 @@ skills = [
     "memory_store",
     "memory_recall",
     "history_recall",
+    "mam_search",
     "schedule_task",
     "room_presence_trigger",
     "room_permissions",

@@ -8,7 +8,12 @@ from typing import Any
 
 from slixmpp.stanza import Message
 
-from agent.xmpp.base import parse_mam_stanza
+from agent.xmpp.base import (
+    MAM_FULLTEXT_FEATURE,
+    MAM_FULLTEXT_FIELD,
+    apply_mam_fulltext_form,
+    parse_mam_stanza,
+)
 from agent.xmpp.client import C2STransport
 from agent.xmpp.component import ComponentTransport
 from tests.conftest import make_config
@@ -140,3 +145,59 @@ async def test_transport_fetch_mam_component_personal_unsupported() -> None:
     )
     assert not result.supported
     assert "component" in result.error
+
+
+def test_xep0431_field_and_capability_discovery() -> None:
+    captured: list[tuple[str, str]] = []
+
+    class FakeMam:
+        def set_custom_field(self, field: str, value: str) -> None:
+            captured.append((field, value))
+
+    apply_mam_fulltext_form(FakeMam(), "search words")
+    assert MAM_FULLTEXT_FEATURE == "urn:xmpp:fulltext:0"
+    assert MAM_FULLTEXT_FIELD == "{urn:xmpp:fulltext:0}fulltext"
+    assert captured == [(MAM_FULLTEXT_FIELD, "search words")]
+
+
+async def test_transport_supports_mam_fulltext_discovery() -> None:
+    class Info:
+        def __init__(self, features: set[str]) -> None:
+            self.disco_info = type("Disco", (), {"get_features": lambda _self: set(features)})()
+
+        def __getitem__(self, key: str):
+            if key == "disco_info":
+                return self.disco_info
+            raise KeyError(key)
+
+    class Disco:
+        def __init__(self, features: set[str]) -> None:
+            self.features = features
+            self.calls = 0
+            self.jids: list[str] = []
+
+        async def get_info(self, jid):
+            self.calls += 1
+            self.jids.append(str(jid))
+            return Info(self.features)
+
+    config = make_config()
+    config.mam.enabled = True
+    transport = C2STransport(config)
+    disco = Disco({MAM_FULLTEXT_FEATURE})
+    transport.xmpp = SimpleNamespace(
+        plugin={"xep_0030": disco},
+        boundjid=SimpleNamespace(bare="bot@example.com", domain="example.com"),
+    )  # type: ignore[assignment]
+    transport._connected.set()
+    assert await transport.supports_mam_fulltext(None) is True
+    assert await transport.supports_mam_fulltext(None) is True
+    assert disco.calls == 1
+    no_fts = C2STransport(config)
+    disco2 = Disco(set())
+    no_fts.xmpp = SimpleNamespace(
+        plugin={"xep_0030": disco2},
+        boundjid=SimpleNamespace(bare="bot@example.com", domain="example.com"),
+    )  # type: ignore[assignment]
+    no_fts._connected.set()
+    assert await no_fts.supports_mam_fulltext("room@conference.example.com") is False

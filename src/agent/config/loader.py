@@ -393,6 +393,10 @@ def _cross_validate_presence_triggers(config: AppConfig) -> None:
 
 def _cross_validate_mam(config: AppConfig) -> None:
     mam = config.mam
+    if "fulltext_search" in config.mam.model_fields_set and not isinstance(
+        mam.fulltext_search, bool
+    ):
+        raise ConfigError("mam.fulltext_search must be a boolean.")
     bounds = {
         "sync_interval_seconds": (10, 86400),
         "initial_days": (1, 3650),

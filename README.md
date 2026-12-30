@@ -132,7 +132,8 @@ loop with tools, and persists per-user / per-room history and memory.
   items with explicit `VALARM` (`[skills.nextcloud]`).
 - **MAM history archive**: XEP-0313 sync for DMs and explicitly allowed rooms,
   scope-isolated local archive (SQLite or JSONL), `history_recall` search tool,
-  bootstrap from MAM for empty sessions, and `/new`/`/forget` handling.
+  bootstrap from MAM for empty sessions, `/new`/`/forget` handling, and
+  capability-gated XEP-0431 server full-text search via `mam_search`.
 - **Email (IMAP/POP3/SMTP)**: per-user DM and shared per-room accounts with
   app-password onboarding, mailbox reading/digest, safe SMTP send/reply with
   inline text attachments, new-mail watches, reply tracking, optional public
