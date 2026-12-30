@@ -893,7 +893,12 @@ class BaseTransport:
             if len(messages) >= max_messages:
                 break
         has_more = len(messages) >= limit
-        return MAMResult(messages=messages, complete=not has_more, has_more=has_more)
+        return MAMResult(
+            messages=messages,
+            complete=not has_more,
+            has_more=has_more,
+            query_id=str(iq["id"]) if "iq" in locals() else "",
+        )
 
     async def fetch_mam(
         self,
@@ -906,6 +911,7 @@ class BaseTransport:
         max_messages: int,
         timeout: float,
         fulltext: str = "",
+        reverse: bool = False,
     ) -> MAMResult:
         """Query XEP-0313 MAM and return transport-neutral messages.
 
@@ -951,7 +957,7 @@ class BaseTransport:
                 start=start_dt,
                 end=end_dt,
                 with_jid=JID(with_jid) if with_jid else None,
-                reverse=False,
+                reverse=bool(reverse),
                 rsm={"max": max(1, int(page_size))},
                 total=max(1, int(max_messages)),
             )

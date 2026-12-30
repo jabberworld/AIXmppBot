@@ -383,5 +383,13 @@
   "mam.search.invalid_query": "Поисковый запрос пустой, слишком длинный или некорректный.",
   "mam.search.room_not_allowed": "Эта комната не включена для поиска по MAM.",
   "mam.search.error": "Ошибка полнотекстового поиска MAM: {error}.",
-  "mam.search.empty": "Серверный поиск MAM не вернул сообщений."
+  "mam.search.empty": "Серверный поиск MAM не вернул сообщений.",
+  "history.coverage": "Локальный индекс: {start} — {end}; сообщений: {count}.",
+  "history.found": "Найдено сообщений: {count}. Локальный индекс покрывает {start} — {end}.",
+  "history.empty_with_coverage": "По запросу «{query}» в локальном архиве ничего не найдено. Локальный индекс покрывает {start} — {end}; более ранние сообщения могут быть только на сервере.",
+  "history.no_range": "(пусто)",
+  "mam.search.status.ok": "Серверный полнотекстовый поиск MAM вернул результаты.",
+  "mam.search.status.no_hits": "Серверный полнотекстовый поиск MAM не нашёл сообщений.",
+  "mam.search.status.fallback_local": "Серверный поиск MAM недоступен ({reason}); показаны результаты локального архива.",
+  "mam.search.status.error": "Ошибка поиска MAM ({reason})."
 }

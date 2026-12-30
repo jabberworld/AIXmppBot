@@ -25,6 +25,8 @@ class MamScopeState:
     has_more: bool = False
     bootstrap_done: bool = False
     bootstrap_suppressed: bool = False
+    backfill_oldest: str = ""
+    backfill_done: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -39,6 +41,8 @@ class MamScopeState:
             "has_more": self.has_more,
             "bootstrap_done": self.bootstrap_done,
             "bootstrap_suppressed": self.bootstrap_suppressed,
+            "backfill_oldest": self.backfill_oldest,
+            "backfill_done": self.backfill_done,
         }
 
     @classmethod
@@ -55,6 +59,8 @@ class MamScopeState:
             has_more=bool(data.get("has_more", False)),
             bootstrap_done=bool(data.get("bootstrap_done", False)),
             bootstrap_suppressed=bool(data.get("bootstrap_suppressed", False)),
+            backfill_oldest=str(data.get("backfill_oldest", "")),
+            backfill_done=bool(data.get("backfill_done", False)),
         )
 
 

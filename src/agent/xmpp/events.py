@@ -172,6 +172,7 @@ class XMPPTransport(Protocol):
         max_messages: int,
         timeout: float,
         fulltext: str = "",
+        reverse: bool = False,
     ) -> MAMResult: ...
 
     async def supports_mam_fulltext(self, target_jid: str | None) -> bool: ...

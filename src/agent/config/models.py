@@ -444,6 +444,9 @@ class MamConfig(BaseModel):
     enabled: bool = False
     dm: bool = True
     fulltext_search: bool = True
+    debug: bool = False
+    backfill_days: int = 365
+    backfill_max_messages: int = 2000
     sync_on_activity: bool = True
     sync_interval_seconds: int = 300
     initial_days: int = 30

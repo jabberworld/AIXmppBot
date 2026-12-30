@@ -251,8 +251,11 @@ errors, so regressions should be treated as failures.
   XEP-0431 server full-text search is exposed as `mam_search` (capability
   discovery `urn:xmpp:fulltext:0`, MAM form field
   `{urn:xmpp:fulltext:0}fulltext`, RSM max); results are cached with
-  deduplication without moving sync cursors, and unsupported servers fail with
-  `fulltext_unsupported`; `history_recall` stays local-only.
+  deduplication without moving sync cursors. Unsupported/timeout/errors return
+  structured `fallback_local` with local coverage; server results are
+  date-filtered/sorted client-side; `history_recall` reports local coverage and
+  supports `order`/`backfill`, staying local-only. `[mam] debug` logs redacted
+  MAM exchanges only; archives preserve original message text.
 - Email (`agent/mail/`, `skills/email.py`) uses stdlib `imaplib`/`poplib`/
   `smtplib` (no new dependencies) with mandatory TLS and app passwords, stored in
   `data/state/email_accounts.json` (0600). Per-user DM and shared room accounts;

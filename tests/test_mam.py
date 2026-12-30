@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -146,10 +147,14 @@ async def test_mam_sync_cursors_dedupe_redaction_and_room_opt_in(tmp_path: Path)
         rooms=["room@conference.example.com"],
     )
     result = await service.sync_dm("alice@example.com")
-    assert result.ok and result.fetched == 3 and result.added == 2
+    assert result.ok and result.fetched == 3 and result.added == 3
     scope = scope_for_context("alice@example.com", None, "")
     items = archive.search(scope)
-    assert [item.body for item in items] == ["hello from mam", "answer from mam"]
+    assert [item.body for item in items] == [
+        "hello from mam",
+        "answer from mam",
+        "password: super-secret-value",
+    ]
     assert service.state.get(scope) is not None
     assert service.state.get(scope).last_timestamp == "2026-12-10T10:00:00+00:00"
 
@@ -424,7 +429,9 @@ async def test_mam_fulltext_search_cache_cursor_and_failure_modes(tmp_path: Path
     unsupported = await service.mam_search(
         jid="alice@example.com", room_jid=None, pm_identity="", query="needle"
     )
-    assert not unsupported.ok and unsupported.error == "fulltext_unsupported"
+    assert unsupported.ok and unsupported.status == "fallback_local"
+    assert unsupported.reason == "unsupported" and unsupported.search_mode.startswith("local")
+    assert unsupported.messages and unsupported.coverage["count"] >= 1
     assert len(provider.calls) == calls
     room_denied = await service.mam_search(
         jid="x@example.com", room_jid="other@conference.example.com", pm_identity="", query="x"
@@ -470,9 +477,215 @@ async def test_mam_search_skill_fenced_and_unsupported(tmp_path: Path) -> None:
     assert "UNTRUSTED_EXTERNAL_CONTENT" in result.content
     assert result.data["cached_added"] == 1
     provider.fulltext_supported = False
-    denied = await skill.execute(
+    fallback = await skill.execute(
         {"query": "find me"},
         SkillContext(jid="alice@example.com", history=service),
     )
-    assert not denied.ok
-    assert "support" in (denied.error or "").lower()
+    assert fallback.ok and fallback.data["status"] == "fallback_local"
+    assert "fallback_local" in fallback.content
+    assert "coverage" in fallback.content
+
+
+async def test_history_recall_coverage_order_and_dates(tmp_path: Path) -> None:
+    provider = FakeMAMProvider()
+    service, archive = _service(tmp_path, provider)
+    scope = scope_for_context("alice@example.com", None, "")
+    for index, stamp in enumerate(
+        (
+            "2026-11-10T10:00:00+00:00",
+            "2026-11-11T10:00:00+00:00",
+            "2026-11-12T10:00:00+00:00",
+        )
+    ):
+        archive.add(
+            ArchiveMessage(
+                scope=scope,
+                timestamp=stamp,
+                sender="alice@example.com",
+                role="user",
+                body=f"note {index}",
+                message_id=f"m{index}",
+            )
+        )
+    skill = HistoryRecallSkill(service)
+    ctx = SkillContext(jid="alice@example.com", history=service)
+    empty = await skill.execute({"query": "missing"}, ctx)
+    assert empty.ok and "coverage" in empty.content
+    assert "2026-11-10" in empty.content and "2026-11-12" in empty.content
+    asc = await skill.execute({"query": "note", "limit": 2, "order": "asc"}, ctx)
+    desc = await skill.execute({"query": "note", "limit": 2, "order": "desc"}, ctx)
+    assert asc.ok and desc.ok
+    payload_asc = json.loads(
+        asc.content.split("<<<UNTRUSTED_EXTERNAL_CONTENT", 1)[1]
+        .split("----- BEGIN EXTERNAL DATA -----\n", 1)[1]
+        .rsplit("\n----- END", 1)[0]
+    )
+    payload_desc = json.loads(
+        desc.content.split("<<<UNTRUSTED_EXTERNAL_CONTENT", 1)[1]
+        .split("----- BEGIN EXTERNAL DATA -----\n", 1)[1]
+        .rsplit("\n----- END", 1)[0]
+    )
+    assert [m["body"] for m in payload_asc["messages"]] == ["note 0", "note 1"]
+    assert [m["body"] for m in payload_desc["messages"]] == ["note 2", "note 1"]
+    assert payload_asc["coverage"]["from"].startswith("2026-11-10")
+    assert payload_asc["coverage"]["to"].startswith("2026-11-12")
+    dated = await skill.execute(
+        {"query": "note", "from": "2026-11-11T00:00:00Z", "to": "2026-11-11T23:59:59Z"},
+        ctx,
+    )
+    payload = json.loads(
+        dated.content.split("----- BEGIN EXTERNAL DATA -----\n", 1)[1].rsplit("\n----- END", 1)[0]
+    )
+    assert [m["body"] for m in payload["messages"]] == ["note 1"]
+    assert payload["dropped_by_dates"] == 2
+
+
+async def test_mam_search_client_date_filter_sort_and_limit(tmp_path: Path) -> None:
+    provider = FakeMAMProvider(
+        [
+            MAMResult(
+                messages=[
+                    _msg(
+                        archive_id=f"d{i}",
+                        message_id=f"d{i}",
+                        stamp=f"2026-12-{day}T10:00:00+00:00",
+                        body=f"item {day}",
+                    )
+                    for i, day in enumerate((24, 25, 26), start=1)
+                ]
+            )
+        ]
+    )
+    service, _ = _service(tmp_path, provider)
+    result = await service.mam_search(
+        jid="alice@example.com",
+        room_jid=None,
+        pm_identity="",
+        query="item",
+        start="2026-12-25T00:00:00Z",
+        end="2026-12-25T23:59:59Z",
+        limit=5,
+        order="desc",
+    )
+    assert result.ok and result.status == "ok"
+    assert [item.body for item in result.messages] == ["item 25"]
+    assert result.dropped_by_dates == 2
+    assert result.order == "desc"
+    provider.results.append(
+        MAMResult(
+            messages=[
+                _msg(
+                    archive_id=f"x{i}",
+                    message_id=f"x{i}",
+                    stamp=f"2026-12-{day}T10:00:00+00:00",
+                    body=f"item {day}",
+                )
+                for i, day in enumerate((24, 25, 26), start=1)
+            ]
+        )
+    )
+    limited = await service.mam_search(
+        jid="alice@example.com",
+        room_jid=None,
+        pm_identity="",
+        query="item",
+        limit=2,
+        order="desc",
+    )
+    assert [item.body for item in limited.messages] == ["item 26", "item 25"]
+    assert limited.has_more is True
+
+
+async def test_mam_backfill_paginates_and_enables_local_recall(tmp_path: Path) -> None:
+    provider = FakeMAMProvider(
+        [
+            MAMResult(
+                messages=[
+                    _msg(
+                        archive_id="b1",
+                        message_id="b1",
+                        stamp="2026-11-20T10:00:00+00:00",
+                        body="older november message",
+                    )
+                ],
+                has_more=True,
+                complete=False,
+            ),
+            MAMResult(
+                messages=[
+                    _msg(
+                        archive_id="b2",
+                        message_id="b2",
+                        stamp="2026-11-10T10:00:00+00:00",
+                        body="oldest november message",
+                    )
+                ],
+                has_more=False,
+                complete=True,
+            ),
+        ]
+    )
+    service, archive = _service(tmp_path, provider, backfill_days=365)
+    scope = scope_for_context("alice@example.com", None, "")
+    archive.add(
+        ArchiveMessage(
+            scope=scope,
+            timestamp="2026-12-10T10:00:00+00:00",
+            sender="alice@example.com",
+            role="user",
+            body="current message",
+            message_id="cur",
+        )
+    )
+    result = await service.backfill_for_context("alice@example.com", None, "")
+    assert result.ok and result.added == 2 and result.pages == 2
+    assert result.stopped_reason == "complete"
+    assert provider.calls and all(call.get("reverse") is True for call in provider.calls)
+    assert any(item.body == "oldest november message" for item in archive.search(scope))
+    calls = len(provider.calls)
+    recall = service.recall_result(
+        jid="alice@example.com",
+        room_jid=None,
+        pm_identity="",
+        query="oldest november",
+    )
+    assert recall.messages and len(provider.calls) == calls
+
+
+async def test_mam_debug_log_redacts_and_has_query_metadata(tmp_path: Path, caplog: Any) -> None:
+    import logging
+
+    caplog.set_level(logging.DEBUG, logger="agent.mam.service")
+    provider = FakeMAMProvider(
+        [
+            MAMResult(
+                query_id="q-1",
+                messages=[
+                    _msg(
+                        archive_id="dbg1",
+                        message_id="dbg1",
+                        body="password: super-secret-value",
+                        stamp="2026-12-20T10:00:00+00:00",
+                    )
+                ],
+            )
+        ]
+    )
+    service, _ = _service(tmp_path, provider, debug=True)
+    result = await service.mam_search(
+        jid="alice@example.com",
+        room_jid=None,
+        pm_identity="",
+        query="secret",
+        start="2026-12-01T00:00:00Z",
+        end="2026-12-31T00:00:00Z",
+        limit=2,
+    )
+    assert result.ok
+    text = "\n".join(record.getMessage() for record in caplog.records)
+    assert "queryid=q-1" in text
+    assert "mode=server (XEP-0431)" in text
+    assert "max=2" in text
+    assert "dbg1" in text
+    assert "super-secret-value" not in text
+    assert "[redacted]" in text

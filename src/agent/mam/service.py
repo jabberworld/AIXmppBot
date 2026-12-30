@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
@@ -11,7 +12,13 @@ from typing import Any, Protocol
 from agent.config.models import MamConfig
 from agent.mam.models import MAMMessage, MAMResult
 from agent.mam.state import MamScopeState, MamStateStore
-from agent.memory.archive import ArchiveMessage, ArchiveStore, archive_dedupe_key
+from agent.memory.archive import (
+    ArchiveMessage,
+    ArchiveStore,
+    archive_dedupe_key,
+    normalize_timestamp,
+    timestamp_key,
+)
 from agent.memory.store import jid_to_dirname
 from agent.security.credentials import Redactor
 from agent.security.injection import sanitize_external
@@ -34,6 +41,7 @@ class MamProvider(Protocol):
         max_messages: int,
         timeout: float,
         fulltext: str = "",
+        reverse: bool = False,
     ) -> MAMResult: ...
 
     async def supports_mam_fulltext(self, target_jid: str | None) -> bool: ...
@@ -57,6 +65,35 @@ class MamSearchResult:
     cached_added: int = 0
     has_more: bool = False
     error: str = ""
+    status: str = "ok"
+    reason: str = ""
+    search_mode: str = "server (XEP-0431)"
+    coverage: dict[str, Any] = field(default_factory=dict)
+    order: str = "asc"
+    dropped_by_dates: int = 0
+
+
+@dataclass
+class MamRecallResult:
+    scope: str
+    messages: list[ArchiveMessage] = field(default_factory=list)
+    coverage: dict[str, Any] = field(default_factory=dict)
+    has_more: bool = False
+    order: str = "asc"
+    status: str = "ok"
+    dropped_by_dates: int = 0
+
+
+@dataclass
+class MamBackfillResult:
+    scope: str
+    ok: bool
+    added: int = 0
+    fetched: int = 0
+    pages: int = 0
+    stopped_reason: str = ""
+    error: str = ""
+    coverage: dict[str, Any] = field(default_factory=dict)
 
 
 def user_archive_scope(jid: str) -> str:
@@ -206,6 +243,7 @@ class MamService:
             state.target_jid = target_jid or ""
             state.with_jid = with_jid or ""
             start_value = start or self._sync_start(state)
+            t0 = time.monotonic()
             try:
                 result = await self.provider.fetch_mam(
                     target_jid=target_jid,
@@ -216,7 +254,29 @@ class MamService:
                     max_messages=self.config.max_messages_per_sync,
                     timeout=self.config.request_timeout,
                 )
+                self._debug_mam(
+                    mode="sync",
+                    target_jid=target_jid,
+                    with_jid=with_jid,
+                    start=start_value,
+                    end=None,
+                    max_messages=self.config.max_messages_per_sync,
+                    query_len=0,
+                    result=result,
+                    elapsed_ms=(time.monotonic() - t0) * 1000,
+                )
             except Exception as exc:  # noqa: BLE001 - MAM must never break chat
+                self._debug_mam(
+                    mode="sync",
+                    target_jid=target_jid,
+                    with_jid=with_jid,
+                    start=start_value,
+                    end=None,
+                    max_messages=self.config.max_messages_per_sync,
+                    query_len=0,
+                    result=None,
+                    elapsed_ms=(time.monotonic() - t0) * 1000,
+                )
                 log.warning("MAM sync failed for %s: %s", scope, type(exc).__name__)
                 state.last_error = type(exc).__name__
                 state.last_sync_at = self._now_iso()
@@ -257,7 +317,7 @@ class MamService:
             body = self._clean_body(message.body)
             if not body:
                 continue
-            timestamp = message.timestamp or self._now_iso()
+            timestamp = normalize_timestamp(message.timestamp or self._now_iso())
             role = message.role if message.role in {"user", "assistant"} else "user"
             sender = self._clean_sender(message.sender)
             key = archive_dedupe_key(
@@ -304,9 +364,10 @@ class MamService:
             return False
         sender_value = self._clean_sender(sender)
         role_value = role if role in {"user", "assistant"} else "user"
+        timestamp = normalize_timestamp(self._now_iso())
         key = archive_dedupe_key(
             message_id=message_id,
-            timestamp=self._now_iso(),
+            timestamp=timestamp,
             sender=sender_value,
             role=role_value,
             body=cleaned,
@@ -314,7 +375,7 @@ class MamService:
         return self.archive.add(
             ArchiveMessage(
                 scope=scope,
-                timestamp=self._now_iso(),
+                timestamp=timestamp,
                 sender=sender_value,
                 role=role_value,
                 body=cleaned,
@@ -325,16 +386,88 @@ class MamService:
         )
 
     def _clean_body(self, body: str) -> str:
+        # Conversation archives preserve the original message text so recall is
+        # faithful. Secret redaction is applied only to logs/diagnostics.
         text = str(body or "").strip()
-        if not text or looks_like_secret(text):
+        if not text:
             return ""
-        if self.redactor is not None:
-            text = self.redactor.redact(text)
         return sanitize_external(text, max_chars=self.config.max_message_chars).strip()
 
     def _clean_sender(self, sender: str) -> str:
         text = str(sender or "").strip()
         return sanitize_external(text, max_chars=300)
+
+    def coverage(self, scope: str) -> dict[str, Any]:
+        bounds = self.archive.bounds(scope)
+        return {
+            "from": bounds[0] if bounds is not None else None,
+            "to": bounds[1] if bounds is not None else None,
+            "count": self.archive.count(scope),
+        }
+
+    def _debug_body(self, body: str) -> str:
+        text = str(body or "")
+        if self.redactor is not None:
+            text = self.redactor.redact(text)
+        if looks_like_secret(text):
+            text = "[redacted]"
+        return text.replace("\n", " ")[:200]
+
+    def _debug_mam(
+        self,
+        *,
+        mode: str,
+        target_jid: str | None,
+        with_jid: str | None,
+        start: str,
+        end: str | None,
+        max_messages: int,
+        query_len: int,
+        result: MAMResult | None,
+        elapsed_ms: float,
+        local_messages: list[ArchiveMessage] | None = None,
+    ) -> None:
+        if not self.config.debug:
+            return
+        messages = result.messages if result is not None else []
+        log.debug(
+            "MAM exchange mode=%s queryid=%s target=%s with=%s start=%s end=%s max=%s "
+            "query_len=%d duration_ms=%.1f results=%d result_error=%s",
+            mode,
+            result.query_id if result is not None else "",
+            target_jid or "",
+            with_jid or "",
+            start or "",
+            end or "",
+            max_messages,
+            query_len,
+            elapsed_ms,
+            len(messages),
+            result.error if result is not None else "",
+        )
+        for item in messages[:100]:
+            log.debug(
+                "MAM result mode=%s id=%s stanza=%s msgid=%s ts=%s sender=%s role=%s body=%s",
+                mode,
+                item.archive_id[:64],
+                item.stanza_id[:64],
+                item.message_id[:64],
+                item.timestamp,
+                item.sender[:120],
+                item.role,
+                self._debug_body(item.body),
+            )
+        for local_item in (local_messages or [])[:100]:
+            log.debug(
+                "MAM local result mode=%s id=%s msgid=%s ts=%s sender=%s role=%s body=%s",
+                mode,
+                local_item.archive_id[:64] or local_item.id[:64],
+                local_item.message_id[:64],
+                local_item.timestamp,
+                local_item.sender[:120],
+                local_item.role,
+                self._debug_body(local_item.body),
+            )
 
     async def sync_for_context(
         self,
@@ -399,6 +532,98 @@ class MamService:
             state.bootstrap_suppressed = True
         self.state.save(state)
 
+    @staticmethod
+    def _order_value(order: str) -> str:
+        return "desc" if str(order).lower() == "desc" else "asc"
+
+    @staticmethod
+    def _valid_bound(value: str) -> bool:
+        raw = str(value or "").strip()
+        if not raw:
+            return True
+        candidate = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+        try:
+            datetime.fromisoformat(candidate)
+        except ValueError:
+            return False
+        return True
+
+    def _filter_dates(
+        self,
+        messages: list[ArchiveMessage],
+        start: str,
+        end: str | None,
+    ) -> tuple[list[ArchiveMessage], int]:
+        if not start and not end:
+            return messages, 0
+        start_key = timestamp_key(normalize_timestamp(start)) if start else None
+        end_key = timestamp_key(normalize_timestamp(end)) if end else None
+        kept: list[ArchiveMessage] = []
+        dropped = 0
+        for item in messages:
+            key = timestamp_key(normalize_timestamp(item.timestamp))
+            if start_key is not None and key < start_key:
+                dropped += 1
+                continue
+            if end_key is not None and key > end_key:
+                dropped += 1
+                continue
+            kept.append(item)
+        return kept, dropped
+
+    def recall_result(
+        self,
+        *,
+        jid: str,
+        room_jid: str | None,
+        pm_identity: str,
+        query: str = "",
+        since: str = "",
+        until: str = "",
+        sender: str = "",
+        limit: int = 20,
+        order: str = "asc",
+    ) -> MamRecallResult:
+        scope = scope_for_context(jid, room_jid, pm_identity)
+        order_value = self._order_value(order)
+        try:
+            limit_value = max(1, min(50, int(limit)))
+        except (TypeError, ValueError):
+            limit_value = 20
+        dropped = 0
+        if since or until:
+            wide = self.archive.search(scope, query, sender=sender, limit=10000, order=order_value)
+            dated = self.archive.search(
+                scope,
+                query,
+                since=since,
+                until=until,
+                sender=sender,
+                limit=10000,
+                order=order_value,
+            )
+            dropped = max(0, len(wide) - len(dated))
+        rows = self.archive.search(
+            scope,
+            query,
+            since=since,
+            until=until,
+            sender=sender,
+            limit=limit_value + 1,
+            order=order_value,
+        )
+        has_more = len(rows) > limit_value
+        messages = rows[:limit_value]
+        return MamRecallResult(
+            scope=scope,
+            messages=messages,
+            coverage=self.coverage(scope),
+            has_more=has_more,
+            order=order_value,
+            status="ok" if messages else "no_hits",
+            dropped_by_dates=dropped,
+        )
+
     def recall(
         self,
         *,
@@ -410,15 +635,69 @@ class MamService:
         until: str = "",
         sender: str = "",
         limit: int = 20,
+        order: str = "asc",
     ) -> list[ArchiveMessage]:
-        scope = scope_for_context(jid, room_jid, pm_identity)
-        return self.archive.search(
-            scope,
-            query,
+        return self.recall_result(
+            jid=jid,
+            room_jid=room_jid,
+            pm_identity=pm_identity,
+            query=query,
             since=since,
             until=until,
             sender=sender,
-            limit=max(1, min(50, limit)),
+            limit=limit,
+            order=order,
+        ).messages
+
+    def _fallback_local(
+        self,
+        *,
+        scope: str,
+        jid: str,
+        room_jid: str | None,
+        pm_identity: str,
+        query: str,
+        start: str,
+        end: str | None,
+        order: str,
+        limit: int,
+        reason: str,
+    ) -> MamSearchResult:
+        recall = self.recall_result(
+            jid=jid,
+            room_jid=room_jid,
+            pm_identity=pm_identity,
+            query=query,
+            since=start,
+            until=end or "",
+            limit=limit,
+            order=order,
+        )
+        self._debug_mam(
+            mode="fallback_local",
+            target_jid=room_jid if room_jid else None,
+            with_jid=jid if not room_jid else None,
+            start=start,
+            end=end,
+            max_messages=limit,
+            query_len=len(query),
+            result=None,
+            elapsed_ms=0.0,
+            local_messages=recall.messages,
+        )
+        return MamSearchResult(
+            scope=scope,
+            ok=True,
+            messages=recall.messages,
+            cached_added=0,
+            has_more=recall.has_more,
+            error="",
+            status="fallback_local",
+            reason=reason,
+            search_mode="local (fallback)",
+            coverage=recall.coverage,
+            order=recall.order,
+            dropped_by_dates=recall.dropped_by_dates,
         )
 
     async def mam_search(
@@ -431,40 +710,63 @@ class MamService:
         start: str = "",
         end: str | None = None,
         limit: int = 20,
+        order: str = "asc",
     ) -> MamSearchResult:
         scope = scope_for_context(jid, room_jid, pm_identity)
+        order_value = self._order_value(order)
         if not self.config.enabled:
-            return MamSearchResult(scope=scope, ok=False, error="disabled")
+            return MamSearchResult(scope=scope, ok=False, status="error", error="disabled")
         if not self.config.fulltext_search:
-            return MamSearchResult(scope=scope, ok=False, error="fulltext_disabled")
+            return MamSearchResult(scope=scope, ok=False, status="error", error="fulltext_disabled")
         if self.provider is None:
-            return MamSearchResult(scope=scope, ok=False, error="disabled")
+            return MamSearchResult(scope=scope, ok=False, status="error", error="disabled")
         if room_jid and pm_identity:
-            return MamSearchResult(scope=scope, ok=False, error="pm_unsupported")
+            return MamSearchResult(scope=scope, ok=False, status="error", error="pm_unsupported")
         if room_jid:
             if not self._room_allowed(room_jid):
-                return MamSearchResult(scope=scope, ok=False, error="room_not_allowed")
+                return MamSearchResult(
+                    scope=scope, ok=False, status="error", error="room_not_allowed"
+                )
             target_jid: str | None = room_jid
             with_jid: str | None = None
         else:
             if not self._dm_allowed():
-                return MamSearchResult(scope=scope, ok=False, error="disabled")
+                return MamSearchResult(scope=scope, ok=False, status="error", error="disabled")
             target_jid = None
             with_jid = jid
         text = str(query or "").strip()
         if not text or len(text) > 512 or any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
-            return MamSearchResult(scope=scope, ok=False, error="invalid_query")
+            return MamSearchResult(scope=scope, ok=False, status="error", error="invalid_query")
+        if not self._valid_bound(start) or not self._valid_bound(end or ""):
+            return MamSearchResult(scope=scope, ok=False, status="error", error="invalid_query")
         try:
             limit_value = max(1, min(50, int(limit)))
         except (TypeError, ValueError):
-            return MamSearchResult(scope=scope, ok=False, error="invalid_query")
+            return MamSearchResult(scope=scope, ok=False, status="error", error="invalid_query")
+
+        def fallback(reason: str) -> MamSearchResult:
+            return self._fallback_local(
+                scope=scope,
+                jid=jid,
+                room_jid=room_jid,
+                pm_identity=pm_identity,
+                query=text,
+                start=start,
+                end=end,
+                order=order_value,
+                limit=limit_value,
+                reason=reason,
+            )
+
         supports = getattr(self.provider, "supports_mam_fulltext", None)
         if callable(supports):
             try:
-                if not await supports(target_jid):
-                    return MamSearchResult(scope=scope, ok=False, error="fulltext_unsupported")
-            except Exception:  # noqa: BLE001 - probe failure falls back to explicit error
-                return MamSearchResult(scope=scope, ok=False, error="fulltext_unsupported")
+                supported = await supports(target_jid)
+            except Exception:  # noqa: BLE001 - discovery failure → local fallback
+                supported = False
+            if not supported:
+                return fallback("unsupported")
+        t0 = time.monotonic()
         try:
             result = await self.provider.fetch_mam(
                 target_jid=target_jid,
@@ -476,24 +778,204 @@ class MamService:
                 timeout=self.config.request_timeout,
                 fulltext=text,
             )
-        except Exception as exc:  # noqa: BLE001 - search must be fail-soft
-            log.warning("MAM fulltext search failed for %s: %s", scope, type(exc).__name__)
-            return MamSearchResult(scope=scope, ok=False, error=type(exc).__name__)
-        if not result.supported or result.error:
-            return MamSearchResult(
-                scope=scope,
-                ok=False,
-                error=result.error or "fulltext_unsupported",
+            self._debug_mam(
+                mode="server (XEP-0431)",
+                target_jid=target_jid,
+                with_jid=with_jid,
+                start=start,
+                end=end,
+                max_messages=limit_value,
+                query_len=len(text),
+                result=result,
+                elapsed_ms=(time.monotonic() - t0) * 1000,
             )
-        messages = self._to_archive(scope, result.messages)[:limit_value]
-        added = self.archive.add_many(messages)
+        except Exception as exc:  # noqa: BLE001 - search must be fail-soft
+            self._debug_mam(
+                mode="server (XEP-0431)",
+                target_jid=target_jid,
+                with_jid=with_jid,
+                start=start,
+                end=end,
+                max_messages=limit_value,
+                query_len=len(text),
+                result=None,
+                elapsed_ms=(time.monotonic() - t0) * 1000,
+            )
+            log.warning("MAM fulltext search failed for %s: %s", scope, type(exc).__name__)
+            reason = (
+                "timeout"
+                if isinstance(exc, TimeoutError) or "timeout" in type(exc).__name__.lower()
+                else "error"
+            )
+            return fallback(reason)
+        if not result.supported or result.error:
+            reason = result.error or "unsupported"
+            if reason == "fulltext_unsupported":
+                reason = "unsupported"
+            elif reason in {"TimeoutError", "timeout"}:
+                reason = "timeout"
+            elif reason not in {"unsupported", "timeout"}:
+                reason = "error" if result.supported else "unsupported"
+            return fallback(reason)
+        all_messages = self._to_archive(scope, result.messages)
+        filtered, dropped = self._filter_dates(all_messages, start, end)
+        descending = order_value == "desc"
+        filtered.sort(key=lambda item: timestamp_key(item.timestamp), reverse=descending)
+        if len(filtered) <= limit_value:
+            selected = filtered
+            has_more = bool(result.has_more or not result.complete)
+        else:
+            selected = filtered[:limit_value]
+            has_more = True
+        added = self.archive.add_many(all_messages)
         return MamSearchResult(
             scope=scope,
             ok=True,
-            messages=messages,
+            messages=selected,
             cached_added=added,
-            has_more=bool(result.has_more or not result.complete),
+            has_more=has_more,
+            error="",
+            status="ok" if selected else "no_hits",
+            reason="",
+            search_mode="server (XEP-0431)",
+            coverage=self.coverage(scope),
+            order=order_value,
+            dropped_by_dates=dropped,
         )
+
+    async def backfill_for_context(
+        self,
+        jid: str,
+        room_jid: str | None,
+        pm_identity: str,
+        *,
+        days: int | None = None,
+        max_messages: int | None = None,
+    ) -> MamBackfillResult:
+        scope = scope_for_context(jid, room_jid, pm_identity)
+        if not self.enabled:
+            return MamBackfillResult(scope=scope, ok=False, error="disabled")
+        if room_jid and pm_identity:
+            return MamBackfillResult(scope=scope, ok=False, error="pm_unsupported")
+        if room_jid:
+            if not self._room_allowed(room_jid):
+                return MamBackfillResult(scope=scope, ok=False, error="room_not_allowed")
+            target_jid: str | None = room_jid
+            with_jid: str | None = None
+            kind = "room"
+        else:
+            if not self._dm_allowed():
+                return MamBackfillResult(scope=scope, ok=False, error="disabled")
+            target_jid = None
+            with_jid = jid
+            kind = "dm"
+        days_value = self.config.backfill_days if days is None else max(1, int(days))
+        budget = (
+            self.config.backfill_max_messages if max_messages is None else max(1, int(max_messages))
+        )
+        stop_before = self._now() - timedelta(days=days_value)
+        async with self._lock(scope):
+            state = self.state.get_or_create(scope)
+            state.kind = kind
+            state.target_jid = target_jid or ""
+            state.with_jid = with_jid or ""
+            bounds = self.archive.bounds(scope)
+            end_cursor = state.backfill_oldest or (bounds[0] if bounds else self._now_iso())
+            fetched = 0
+            added = 0
+            pages = 0
+            stopped = "max_messages"
+            error = ""
+            deadline = time.monotonic() + max(10.0, self.config.request_timeout * 2)
+            while fetched < budget and time.monotonic() < deadline:
+                page_limit = min(self.config.page_size, budget - fetched)
+                t0 = time.monotonic()
+                try:
+                    result = await self.provider.fetch_mam(  # type: ignore[union-attr]
+                        target_jid=target_jid,
+                        with_jid=with_jid,
+                        start="",
+                        end=end_cursor,
+                        page_size=page_limit,
+                        max_messages=page_limit,
+                        timeout=self.config.request_timeout,
+                        reverse=True,
+                    )
+                except Exception as exc:  # noqa: BLE001 - backfill is fail-soft
+                    stopped = (
+                        "timeout"
+                        if isinstance(exc, TimeoutError) or "timeout" in type(exc).__name__.lower()
+                        else "error"
+                    )
+                    error = type(exc).__name__
+                    self._debug_mam(
+                        mode="backfill",
+                        target_jid=target_jid,
+                        with_jid=with_jid,
+                        start="",
+                        end=end_cursor,
+                        max_messages=page_limit,
+                        query_len=0,
+                        result=None,
+                        elapsed_ms=(time.monotonic() - t0) * 1000,
+                    )
+                    break
+                self._debug_mam(
+                    mode="backfill",
+                    target_jid=target_jid,
+                    with_jid=with_jid,
+                    start="",
+                    end=end_cursor,
+                    max_messages=page_limit,
+                    query_len=0,
+                    result=result,
+                    elapsed_ms=(time.monotonic() - t0) * 1000,
+                )
+                if not result.supported or result.error:
+                    stopped = result.error or "unsupported"
+                    error = stopped
+                    break
+                pages += 1
+                converted = self._to_archive(scope, result.messages)
+                fetched += len(converted)
+                if not converted:
+                    stopped = "empty_page"
+                    break
+                in_range = [
+                    item
+                    for item in converted
+                    if timestamp_key(item.timestamp) >= stop_before.timestamp()
+                ]
+                added += self.archive.add_many(in_range)
+                oldest = min(converted, key=lambda item: timestamp_key(item.timestamp))
+                oldest_key = timestamp_key(oldest.timestamp)
+                state.backfill_oldest = oldest.timestamp
+                if oldest_key < stop_before.timestamp():
+                    stopped = "days"
+                    break
+                if not result.has_more:
+                    stopped = "complete"
+                    break
+                next_end = (
+                    datetime.fromisoformat(normalize_timestamp(oldest.timestamp))
+                    - timedelta(microseconds=1)
+                ).isoformat()
+                if timestamp_key(next_end) >= timestamp_key(end_cursor):
+                    stopped = "no_progress"
+                    break
+                end_cursor = next_end
+            state.backfill_done = stopped in {"complete", "empty_page", "days"}
+            self.state.save(state)
+            return MamBackfillResult(
+                scope=scope,
+                ok=not error,
+                added=added,
+                fetched=fetched,
+                pages=pages,
+                stopped_reason=stopped,
+                error=error,
+                coverage=self.coverage(scope),
+            )
 
     async def sync_known_once(self) -> list[MamSyncResult]:
         results: list[MamSyncResult] = []

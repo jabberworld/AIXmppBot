@@ -17,6 +17,33 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def normalize_timestamp(value: str) -> str:
+    """Normalise ISO-8601 timestamps to UTC for reliable sorting/filtering."""
+    raw = str(value or "").strip()
+    if not raw:
+        return _now()
+    candidate = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+    try:
+        parsed = datetime.fromisoformat(candidate)
+    except ValueError:
+        return raw
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC).isoformat()
+
+
+def timestamp_key(value: str) -> float:
+    raw = str(value or "").strip()
+    candidate = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+    try:
+        parsed = datetime.fromisoformat(candidate)
+    except ValueError:
+        return 0.0
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.timestamp()
+
+
 def archive_dedupe_key(
     *,
     message_id: str = "",
@@ -105,6 +132,7 @@ class ArchiveStore(Protocol):
         until: str = "",
         sender: str = "",
         limit: int = 50,
+        order: str = "asc",
     ) -> list[ArchiveMessage]: ...
 
     def recent(self, scope: str, limit: int = 50) -> list[ArchiveMessage]: ...
@@ -112,6 +140,8 @@ class ArchiveStore(Protocol):
     def clear(self, scope: str) -> None: ...
 
     def count(self, scope: str) -> int: ...
+
+    def bounds(self, scope: str) -> tuple[str, str] | None: ...
 
 
 class FilesystemArchiveStore:
@@ -193,7 +223,7 @@ class FilesystemArchiveStore:
                 added += 1
                 changed = True
             if changed:
-                existing.sort(key=lambda item: item.timestamp)
+                existing.sort(key=lambda item: timestamp_key(item.timestamp))
                 self._write(scope, existing)
         return added
 
@@ -206,25 +236,37 @@ class FilesystemArchiveStore:
         until: str = "",
         sender: str = "",
         limit: int = 50,
+        order: str = "asc",
     ) -> list[ArchiveMessage]:
         needle = query.strip().casefold()
         sender_needle = sender.strip().casefold()
         items: list[ArchiveMessage] = []
         for item in self._load(scope):
-            if since and item.timestamp < since:
+            if since and timestamp_key(item.timestamp) < timestamp_key(since):
                 continue
-            if until and item.timestamp > until:
+            if until and timestamp_key(item.timestamp) > timestamp_key(until):
                 continue
             if sender_needle and sender_needle not in item.sender.casefold():
                 continue
             if needle and needle not in f"{item.sender}\n{item.body}".casefold():
                 continue
             items.append(item)
-        items.sort(key=lambda item: item.timestamp)
-        return items[-max(1, limit) :]
+        descending = str(order).lower() == "desc"
+        items.sort(key=lambda item: timestamp_key(item.timestamp), reverse=descending)
+        count = max(1, limit)
+        if descending:
+            return items[:count]
+        return items[-count:]
 
     def recent(self, scope: str, limit: int = 50) -> list[ArchiveMessage]:
         return self.search(scope, limit=limit)
+
+    def bounds(self, scope: str) -> tuple[str, str] | None:
+        items = self._load(scope)
+        if not items:
+            return None
+        ordered = sorted(items, key=lambda item: timestamp_key(item.timestamp))
+        return ordered[0].timestamp, ordered[-1].timestamp
 
     def clear(self, scope: str) -> None:
         self._write(scope, [])

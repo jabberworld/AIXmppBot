@@ -383,5 +383,13 @@
   "mam.search.invalid_query": "Search query is empty, too long or invalid.",
   "mam.search.room_not_allowed": "This room is not enabled for MAM search.",
   "mam.search.error": "MAM full-text search failed: {error}.",
-  "mam.search.empty": "Server-side MAM search returned no messages."
+  "mam.search.empty": "Server-side MAM search returned no messages.",
+  "history.coverage": "Indexed local range: {start} — {end}; archived messages: {count}.",
+  "history.found": "Found {count} archived message(s). Local index covers {start} — {end}.",
+  "history.empty_with_coverage": "No archived messages matched \"{query}\". Local index covers {start} — {end}; older messages may exist only on the server.",
+  "history.no_range": "(empty)",
+  "mam.search.status.ok": "Server MAM full-text search returned results.",
+  "mam.search.status.no_hits": "Server MAM full-text search returned no hits.",
+  "mam.search.status.fallback_local": "Server MAM search unavailable ({reason}); showing local archive results.",
+  "mam.search.status.error": "MAM search failed ({reason})."
 }

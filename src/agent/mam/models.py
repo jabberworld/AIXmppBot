@@ -25,3 +25,4 @@ class MAMResult:
     has_more: bool = False
     supported: bool = True
     error: str = ""
+    query_id: str = ""

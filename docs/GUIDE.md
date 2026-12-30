@@ -403,6 +403,9 @@ default_persona = "general-assistant"
 enabled = false
 dm = true
 fulltext_search = true
+debug = false
+backfill_days = 365
+backfill_max_messages = 2000
 sync_on_activity = true
 sync_interval_seconds = 300
 initial_days = 30
@@ -430,12 +433,21 @@ rooms = []                 # явный allowlist комнат (включая �
   `history_recall(sync=true)`. Ошибки MAM, timeout, `feature-not-implemented`
   и отсутствие поддержки не ломают чат. Курсор хранит timestamp/archive_id,
   использует окно перекрытия и дедупликацию; `has_more` продолжает backfill
-  на следующем проходе. В архив не попадают секреты (Redactor +
-  `looks_like_secret`), сырой XML и бинарные вложения.
+  на следующем проходе. Архив хранит исходный текст сообщений (без маскирования
+  секретов, как и активная сессия), но не сырой XML и не бинарные вложения;
+  `Redactor`/`looks_like_secret` применяются только к debug-логам и служебным
+  ошибкам.
 - `history_recall` ищет по локальному архиву текущего scope: `query`,
-  `from`/`to`, `sender`, `limit`; результаты отдаются как fenced
-  untrusted-данные. Модель использует его, когда пользователь спрашивает о
-  прошлых разговорах.
+  `from`/`to`, `sender`, `limit`, `order` (`asc`/`desc`), `sync`,
+  `backfill`. В каждом ответе (включая пустой) возвращаются `coverage`
+  (`from`/`to`/`count`), `order`, `has_more`, `status` и локализованная строка
+  «Просмотрено: ...»; результаты fenced untrusted. `backfill=true` запускает
+  обратную пагинацию MAM (до `backfill_days`, пустой страницы,
+  `has_more=false`, лимита или таймаута) и не сдвигает forward-курсор.
+- `[mam] debug = true` включает DEBUG-лог MAM-обмена: `queryid`, `with`,
+  `start`, `end`, `max`, режим, длительность, размер/число результатов и
+  идентификаторы/обрезанные тела результатов (≤200 символов, после
+  `Redactor`); пароли и Authorization в лог не попадают.
 - Bootstrap: при пустой локальной сессии (новый data dir/data loss) последние
   `bootstrap_context_messages` сообщений MAM подставляются в контекст как
   исторические данные, а не новые инструкции. `/new` подавляет
@@ -448,17 +460,23 @@ rooms = []                 # явный allowlist комнат (включая �
   автоответов; live-сообщения и ответы агента тоже записываются в архив и
   дедуплицируются с MAM.
 - XEP-0431 Full Text Search in MAM (experimental/Deferred): отдельный tool
-  `mam_search` с `query`, `from`/`to`, `limit`. Перед запросом проверяется
-  feature `urn:xmpp:fulltext:0` через Service Discovery; запрос уходит в
-  MAM-форму с полем `{urn:xmpp:fulltext:0}fulltext` (FORM_TYPE
-  `urn:xmpp:mam:2`) и RSM `max`. Если сервер не объявляет feature или отвечает
-  `feature-not-implemented`, возвращается явная ошибка `fulltext_unsupported`
-  с подсказкой использовать локальный `history_recall`. `mam_search` работает
-  только в текущем DM или комнате из `[mam] rooms`; MUC PM и component personal
-  archive не поддерживаются. Найденные сообщения кешируются в локальном архиве
-  (`source=mam`) с дедупликацией, но **не сдвигают** sync-курсор
-  `last_timestamp`/`last_sync_at`. `history_recall` остаётся локальным и не
-  делает серверных запросов.
+  `mam_search` с `query`, `from`/`to`, `limit`, `order`. Перед запросом
+  проверяется feature `urn:xmpp:fulltext:0` (и `urn:xmpp:mam:2`) через Service
+  Discovery; запрос уходит в MAM-форму с полем `{urn:xmpp:fulltext:0}fulltext`
+  (FORM_TYPE `urn:xmpp:mam:2`) и RSM `max`. Ответ структурирован:
+  `status` = `ok`/`no_hits`/`fallback_local`/`error`, `reason`, `search_mode`,
+  `coverage`, `order`, `has_more`, `dropped_by_dates`, `messages`. При
+  `unsupported`/`timeout`/ошибке сервера выполняется локальный fallback
+  `fallback_local` с покрытием локального индекса; `history_recall` остаётся
+  чисто локальным. Серверные результаты дополнительно фильтруются по датам на
+  клиенте (с `dropped_by_dates`), сортируются по timestamp и ограничиваются
+  `limit`; порядок сервера не используется. Найденные сообщения кешируются в
+  локальном архиве (`source=mam`) с дедупликацией, но **не сдвигают**
+  sync-курсор `last_timestamp`/`last_sync_at`. `mam_search` работает только в
+  текущем DM или комнате из `[mam] rooms`; MUC PM и component personal archive
+  не поддерживаются. Серверный матчинг определяется сервером XEP-0431
+  (может быть неточным); локальный поиск — регистронезависимая подстрока по
+  `sender`/`body`.
 
 ## Хранение данных и миграция
 

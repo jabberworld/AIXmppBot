@@ -397,6 +397,8 @@ def _cross_validate_mam(config: AppConfig) -> None:
         mam.fulltext_search, bool
     ):
         raise ConfigError("mam.fulltext_search must be a boolean.")
+    if "debug" in config.mam.model_fields_set and not isinstance(mam.debug, bool):
+        raise ConfigError("mam.debug must be a boolean.")
     bounds = {
         "sync_interval_seconds": (10, 86400),
         "initial_days": (1, 3650),
@@ -404,6 +406,8 @@ def _cross_validate_mam(config: AppConfig) -> None:
         "max_messages_per_sync": (1, 10000),
         "bootstrap_context_messages": (0, 500),
         "max_message_chars": (200, 200000),
+        "backfill_days": (1, 3650),
+        "backfill_max_messages": (1, 100000),
     }
     for key, (low, high) in bounds.items():
         value = getattr(mam, key)

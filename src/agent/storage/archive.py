@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from agent.memory.archive import ArchiveMessage, archive_dedupe_key
+from agent.memory.archive import ArchiveMessage, archive_dedupe_key, normalize_timestamp
 from agent.storage.db import Database
 
 
@@ -43,7 +43,7 @@ class SQLiteArchiveStore:
                     (
                         message.id,
                         message.scope,
-                        message.timestamp,
+                        normalize_timestamp(message.timestamp),
                         message.sender,
                         message.role,
                         message.body,
@@ -68,6 +68,7 @@ class SQLiteArchiveStore:
         until: str = "",
         sender: str = "",
         limit: int = 50,
+        order: str = "asc",
     ) -> list[ArchiveMessage]:
         clauses = ["scope = ?"]
         params: list[object] = [scope]
@@ -85,10 +86,13 @@ class SQLiteArchiveStore:
             clauses.append("(body LIKE ? ESCAPE '\\' OR sender LIKE ? ESCAPE '\\')")
             params.extend([pattern, pattern])
         params.append(max(1, limit))
+        direction = "DESC" if str(order).lower() == "desc" else "ASC"
         sql = (
             "SELECT id, scope, timestamp, sender, role, body, source, message_id, "
             "stanza_id, archive_id, dedupe_key, created_at FROM archive_messages "
-            "WHERE " + " AND ".join(clauses) + " ORDER BY timestamp DESC, id DESC LIMIT ?"
+            "WHERE "
+            + " AND ".join(clauses)
+            + f" ORDER BY timestamp {direction}, id {direction} LIMIT ?"
         )
         with self.db.connect() as connection:
             rows = connection.execute(sql, tuple(params)).fetchall()
@@ -109,11 +113,22 @@ class SQLiteArchiveStore:
             )
             for row in rows
         ]
-        items.reverse()
+        if str(order).lower() != "desc":
+            items.reverse()
         return items
 
     def recent(self, scope: str, limit: int = 50) -> list[ArchiveMessage]:
         return self.search(scope, limit=limit)
+
+    def bounds(self, scope: str) -> tuple[str, str] | None:
+        with self.db.connect() as connection:
+            row = connection.execute(
+                "SELECT MIN(timestamp), MAX(timestamp) FROM archive_messages WHERE scope = ?",
+                (scope,),
+            ).fetchone()
+        if not row or row[0] is None or row[1] is None:
+            return None
+        return str(row[0]), str(row[1])
 
     def clear(self, scope: str) -> None:
         with self.db.connect() as connection:
