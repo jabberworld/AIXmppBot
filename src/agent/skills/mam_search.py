@@ -65,6 +65,8 @@ class MamSearchSkill(BaseSkill):
             "has_more": result.has_more,
             "dropped_by_dates": result.dropped_by_dates,
             "cached_added": result.cached_added,
+            "partial_match": result.partial_match,
+            "cached_ids": result.cached_ids,
             "messages": [
                 {
                     "timestamp": item.timestamp,
@@ -86,5 +88,7 @@ class MamSearchSkill(BaseSkill):
             search_mode=result.search_mode,
             coverage=result.coverage,
             cached_added=result.cached_added,
+            partial_match=result.partial_match,
+            cached_ids=result.cached_ids,
             count=len(result.messages),
         )

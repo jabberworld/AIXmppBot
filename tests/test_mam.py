@@ -156,7 +156,7 @@ async def test_mam_sync_cursors_dedupe_redaction_and_room_opt_in(tmp_path: Path)
         "password: super-secret-value",
     ]
     assert service.state.get(scope) is not None
-    assert service.state.get(scope).last_timestamp == "2026-12-10T10:00:00+00:00"
+    assert service.state.get(scope).last_timestamp == "2026-12-10T10:00:00.000000Z"
 
     # Within sync interval normal activity does not hammer the server.
     await service.sync_dm("alice@example.com")
@@ -470,7 +470,7 @@ async def test_mam_search_skill_fenced_and_unsupported(tmp_path: Path) -> None:
 
     skill = MamSearchSkill(service)
     result = await skill.execute(
-        {"query": "find me", "limit": 3},
+        {"query": "search result", "limit": 3},
         SkillContext(jid="alice@example.com", history=service),
     )
     assert result.ok and "search result body" in result.content
@@ -478,7 +478,7 @@ async def test_mam_search_skill_fenced_and_unsupported(tmp_path: Path) -> None:
     assert result.data["cached_added"] == 1
     provider.fulltext_supported = False
     fallback = await skill.execute(
-        {"query": "find me"},
+        {"query": "search result"},
         SkillContext(jid="alice@example.com", history=service),
     )
     assert fallback.ok and fallback.data["status"] == "fallback_local"
@@ -689,3 +689,203 @@ async def test_mam_debug_log_redacts_and_has_query_metadata(tmp_path: Path, capl
     assert "dbg1" in text
     assert "super-secret-value" not in text
     assert "[redacted]" in text
+
+
+async def test_mam_live_assistant_dedupes_with_mam_copy(tmp_path: Path) -> None:
+    provider = FakeMAMProvider()
+    service, archive = _service(tmp_path, provider)
+    scope = scope_for_context("alice@example.com", None, "")
+    service.record_live(
+        jid="alice@example.com",
+        sender="bot@example.com",
+        role="assistant",
+        body="same reply",
+    )
+    assert archive.count(scope) == 1
+    live = archive.recent(scope, limit=1)[0]
+    assert live.source == "live" and live.message_id == ""
+    provider.results.append(
+        MAMResult(
+            messages=[
+                _msg(
+                    archive_id="mam-copy",
+                    message_id="mam-msg",
+                    sender="bot@example.com/resource",
+                    role="assistant",
+                    body="same reply",
+                    stamp=service._now_iso(),
+                )
+            ]
+        )
+    )
+    await service.sync_dm("alice@example.com")
+    assert archive.count(scope) == 1
+    stored = archive.recent(scope, limit=1)[0]
+    assert stored.source == "mam" and stored.archive_id == "mam-copy"
+    assert stored.message_id == "mam-msg"
+
+
+async def test_mam_search_partial_match_does_not_cache_or_grow_coverage(tmp_path: Path) -> None:
+    provider = FakeMAMProvider(
+        [
+            MAMResult(
+                messages=[
+                    _msg(
+                        archive_id="partial1",
+                        message_id="partial1",
+                        body="Нет визуального индикатора",
+                        stamp="2026-12-20T10:00:00+00:00",
+                    )
+                ]
+            )
+        ]
+    )
+    service, archive = _service(tmp_path, provider)
+    scope = scope_for_context("alice@example.com", None, "")
+    before = service.coverage(scope)["count"]
+    result = await service.mam_search(
+        jid="alice@example.com",
+        room_jid=None,
+        pm_identity="",
+        query="ZXQWVT-нет-такого-слова",
+    )
+    assert result.ok and result.partial_match is True
+    assert result.cached_added == 0 and result.cached_ids == []
+    assert service.coverage(scope)["count"] == before
+    assert not any(item.body == "Нет визуального индикатора" for item in archive.search(scope))
+
+
+async def test_archive_order_semantics_and_canonical_timestamps(tmp_path: Path) -> None:
+    from agent.memory.archive import FilesystemArchiveStore
+    from agent.storage.archive import SQLiteArchiveStore
+    from agent.storage.db import Database
+
+    stores = [
+        FilesystemArchiveStore(tmp_path / "files"),
+        SQLiteArchiveStore(Database(tmp_path / "archive.db")),
+    ]
+    scope = "users/alice@example.com"
+    for store in stores:
+        store.add_many(
+            [
+                ArchiveMessage(
+                    scope=scope,
+                    timestamp="2026-12-12T17:13:47.362586+00:00",
+                    sender="alice@example.com",
+                    role="user",
+                    body="bad 1",
+                    message_id="m1",
+                ),
+                ArchiveMessage(
+                    scope=scope,
+                    timestamp="2026-12-12T17:26:03.392280Z",
+                    sender="alice@example.com",
+                    role="user",
+                    body="bad 2",
+                    message_id="m2",
+                ),
+                ArchiveMessage(
+                    scope=scope,
+                    timestamp="2026-12-12T17:26:04+00:00",
+                    sender="alice@example.com",
+                    role="user",
+                    body="bad 3",
+                    message_id="m3",
+                ),
+            ]
+        )
+        asc = store.search(scope, "bad", limit=2, order="asc")
+        desc = store.search(scope, "bad", limit=2, order="desc")
+        assert [item.body for item in asc] == ["bad 1", "bad 2"]
+        assert [item.body for item in desc] == ["bad 3", "bad 2"]
+        assert all(item.timestamp.endswith("Z") for item in asc + desc)
+        assert all(item.source == "live" for item in asc + desc)
+        assert [item.body for item in store.recent(scope, limit=2)] == ["bad 2", "bad 3"]
+
+
+async def test_archive_dedupe_all_cleans_legacy_live_duplicates(tmp_path: Path) -> None:
+    scope = "users/alice@example.com"
+    from agent.memory.archive import FilesystemArchiveStore
+
+    store = FilesystemArchiveStore(tmp_path / "files")
+    live = ArchiveMessage(
+        scope=scope,
+        timestamp="2026-12-30T16:52:07.876461+00:00",
+        sender="bot@example.com",
+        role="assistant",
+        body="same",
+        source="live",
+    )
+    mam = ArchiveMessage(
+        scope=scope,
+        timestamp="2026-12-30T16:52:07.940709Z",
+        sender="bot@example.com/resource",
+        role="assistant",
+        body="same",
+        source="mam",
+        message_id="m",
+        archive_id="a",
+    )
+    # Bypass merge_live to simulate a legacy duplicate already in the archive.
+    store.add_many([live])
+    existing = store._load(scope)  # noqa: SLF001
+    store._write(scope, [*existing, mam])  # noqa: SLF001
+    assert store.count(scope) == 2
+    assert store.dedupe_all() == 1
+    assert store.count(scope) == 1
+    kept = store.recent(scope, limit=5)[0]
+    assert kept.source == "mam" and kept.archive_id == "a"
+
+
+def test_archive_maintenance_cli_dedupe_and_delete(tmp_path: Path, capsys: Any) -> None:
+    from agent.main import main
+    from tests.test_config import VALID, _write
+
+    data_dir = tmp_path / "data"
+    config_path = _write(
+        tmp_path,
+        VALID + f'\n[storage]\ndata_dir = "{data_dir}"\n',
+    )
+    archive = FilesystemArchiveStore(data_dir / "memory")
+    scope = "users/alice@example.com"
+    live = ArchiveMessage(
+        scope=scope,
+        timestamp="2026-12-30T16:52:07.876461+00:00",
+        sender="bot@example.com",
+        role="assistant",
+        body="duplicate",
+        source="live",
+    )
+    mam = ArchiveMessage(
+        scope=scope,
+        timestamp="2026-12-30T16:52:07.940709Z",
+        sender="bot@example.com/resource",
+        role="assistant",
+        body="duplicate",
+        source="mam",
+        message_id="m",
+        archive_id="a",
+    )
+    archive.add_many([live])
+    archive._write(scope, [*archive._load(scope), mam])  # noqa: SLF001
+    assert archive.count(scope) == 2
+    assert main(["--config", str(config_path), "--dedupe-archive"]) == 0
+    captured = capsys.readouterr()
+    assert "1" in captured.out
+    assert archive.count(scope) == 1
+    kept = archive.recent(scope, limit=1)[0]
+    assert kept.archive_id == "a"
+    assert (
+        main(
+            [
+                "--config",
+                str(config_path),
+                "--delete-archive-ids",
+                kept.id,
+                "--jid",
+                "alice@example.com",
+            ]
+        )
+        == 0
+    )
+    assert archive.count(scope) == 0

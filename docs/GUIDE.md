@@ -439,11 +439,20 @@ rooms = []                 # явный allowlist комнат (включая �
   ошибкам.
 - `history_recall` ищет по локальному архиву текущего scope: `query`,
   `from`/`to`, `sender`, `limit`, `order` (`asc`/`desc`), `sync`,
-  `backfill`. В каждом ответе (включая пустой) возвращаются `coverage`
-  (`from`/`to`/`count`), `order`, `has_more`, `status` и локализованная строка
-  «Просмотрено: ...»; результаты fenced untrusted. `backfill=true` запускает
-  обратную пагинацию MAM (до `backfill_days`, пустой страницы,
-  `has_more=false`, лимита или таймаута) и не сдвигает forward-курсор.
+  `backfill`. `order=asc` выбирает самые ранние совпадения, `order=desc` —
+  самые поздние; сортировка выполняется по нормализованному UTC timestamp
+  (`YYYY-MM-DDTHH:MM:SS.ffffffZ`). В каждом ответе (включая пустой)
+  возвращаются `coverage` (`from`/`to`/`count`), `order`, `has_more`, `status`
+  и локализованная строка «Просмотрено: ...»; результаты fenced untrusted.
+  `backfill=true` запускает обратную пагинацию MAM (до `backfill_days`,
+  пустой страницы, `has_more=false`, лимита или таймаута) и не сдвигает
+  forward-курсор.
+- Дедупликация архива: MAM-копия заменяет соответствующую live-запись по
+  sender/role/body в окне времени; live-сообщение не дублирует уже имеющуюся
+  MAM-копию. Разовая очистка старых дублей:
+  `python -m agent --config ... --dedupe-archive`; удаление записей, добавленных
+  ошибочным серверным поиском (id из `cached_ids`):
+  `--delete-archive-ids ID... --jid <jid>` или `--room <room>`.
 - `[mam] debug = true` включает DEBUG-лог MAM-обмена: `queryid`, `with`,
   `start`, `end`, `max`, режим, длительность, размер/число результатов и
   идентификаторы/обрезанные тела результатов (≤200 символов, после
@@ -465,17 +474,20 @@ rooms = []                 # явный allowlist комнат (включая �
   Discovery; запрос уходит в MAM-форму с полем `{urn:xmpp:fulltext:0}fulltext`
   (FORM_TYPE `urn:xmpp:mam:2`) и RSM `max`. Ответ структурирован:
   `status` = `ok`/`no_hits`/`fallback_local`/`error`, `reason`, `search_mode`,
-  `coverage`, `order`, `has_more`, `dropped_by_dates`, `messages`. При
-  `unsupported`/`timeout`/ошибке сервера выполняется локальный fallback
-  `fallback_local` с покрытием локального индекса; `history_recall` остаётся
-  чисто локальным. Серверные результаты дополнительно фильтруются по датам на
-  клиенте (с `dropped_by_dates`), сортируются по timestamp и ограничиваются
-  `limit`; порядок сервера не используется. Найденные сообщения кешируются в
-  локальном архиве (`source=mam`) с дедупликацией, но **не сдвигают**
+  `coverage`, `order`, `has_more`, `dropped_by_dates`, `partial_match`,
+  `cached_added`, `cached_ids`, `messages`. При `unsupported`/`timeout`/ошибке
+  сервера выполняется локальный fallback `fallback_local` с покрытием
+  локального индекса; `history_recall` остаётся чисто локальным. Серверные
+  результаты дополнительно фильтруются по датам на клиенте (с
+  `dropped_by_dates`), сортируются по timestamp и ограничиваются `limit`;
+  порядок сервера не используется. Серверный XEP-0431-матчинг может быть
+  нестрогим: если не все токены запроса присутствуют в сообщении, ответ
+  помечается `partial_match=true` и такие сообщения **не кешируются**
+  (`cached_added=0`); кешируются только сообщения с совпадением всех токенов
+  (`cached_ids`). Найденные сообщения получают `source=mam` и не сдвигают
   sync-курсор `last_timestamp`/`last_sync_at`. `mam_search` работает только в
   текущем DM или комнате из `[mam] rooms`; MUC PM и component personal archive
-  не поддерживаются. Серверный матчинг определяется сервером XEP-0431
-  (может быть неточным); локальный поиск — регистронезависимая подстрока по
+  не поддерживаются. Локальный поиск — регистронезависимая подстрока по
   `sender`/`body`.
 
 ## Хранение данных и миграция

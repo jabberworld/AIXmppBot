@@ -72,6 +72,17 @@ def build_parser() -> argparse.ArgumentParser:
         default="",
         help="Read the Nextcloud app password from a regular 0600 file",
     )
+    parser.add_argument(
+        "--dedupe-archive",
+        action="store_true",
+        help="Merge duplicate live/MAM rows in the local conversation archive and exit",
+    )
+    parser.add_argument(
+        "--delete-archive-ids",
+        nargs="+",
+        default=[],
+        help="Delete archive rows by id (requires --jid or --room) and exit",
+    )
     return parser
 
 
@@ -100,6 +111,34 @@ def _read_cli_secret(args: argparse.Namespace) -> str:
     if len(secret) > 4096:
         raise ValueError("Nextcloud app password is too long")
     return secret
+
+
+def _cleanup_archive(args: argparse.Namespace, config: object) -> int:
+    from agent.config.models import AppConfig
+    from agent.mam.service import room_archive_scope, user_archive_scope
+    from agent.memory.store import DataLayout
+    from agent.storage.factory import build_storage
+
+    if args.dedupe_archive and args.delete_archive_ids:
+        print("Use either --dedupe-archive or --delete-archive-ids", file=sys.stderr)
+        return 2
+    if not isinstance(config, AppConfig):
+        print("Invalid configuration", file=sys.stderr)
+        return 2
+    layout = DataLayout(Path(args.data_dir or config.storage.data_dir))
+    storage = build_storage(config, layout)
+    if args.dedupe_archive:
+        removed = storage.archive.dedupe_all()
+        print(f"Archive cleanup complete: {removed} duplicate(s) removed/merged.")
+        return 0
+    if bool(args.jid) == bool(args.room):
+        print("Use exactly one of --jid or --room with --delete-archive-ids", file=sys.stderr)
+        return 2
+    scope = room_archive_scope(args.room) if args.room else user_archive_scope(args.jid)
+    ids = [str(item) for item in args.delete_archive_ids]
+    removed = storage.archive.delete_ids(scope, ids)
+    print(f"Archive rows deleted: {removed}.")
+    return 0
 
 
 def _set_nextcloud_secret(args: argparse.Namespace, config: object) -> int:
@@ -175,6 +214,9 @@ def main(argv: list[str] | None = None) -> int:
         print()
         print('Set [storage] backend = "sqlite" and restart the agent.')
         return 0
+
+    if args.dedupe_archive or args.delete_archive_ids:
+        return _cleanup_archive(args, config)
 
     if args.set_nextcloud_secret:
         return _set_nextcloud_secret(args, config)

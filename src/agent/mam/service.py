@@ -16,6 +16,7 @@ from agent.memory.archive import (
     ArchiveMessage,
     ArchiveStore,
     archive_dedupe_key,
+    message_has_all_tokens,
     normalize_timestamp,
     timestamp_key,
 )
@@ -71,6 +72,8 @@ class MamSearchResult:
     coverage: dict[str, Any] = field(default_factory=dict)
     order: str = "asc"
     dropped_by_dates: int = 0
+    partial_match: bool = False
+    cached_ids: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -290,7 +293,7 @@ class MamService:
                     scope=scope, ok=False, fetched=len(result.messages), error=state.last_error
                 )
             messages = self._to_archive(scope, result.messages)
-            added = self.archive.add_many(messages)
+            added = self.archive.add_many(messages, merge_live=True)
             latest = max((item.timestamp for item in messages), default="")
             if latest:
                 state.last_timestamp = latest
@@ -372,17 +375,23 @@ class MamService:
             role=role_value,
             body=cleaned,
         )
-        return self.archive.add(
-            ArchiveMessage(
-                scope=scope,
-                timestamp=timestamp,
-                sender=sender_value,
-                role=role_value,
-                body=cleaned,
-                source="live",
-                message_id=message_id,
-                dedupe_key=key,
+        return (
+            self.archive.add_many(
+                [
+                    ArchiveMessage(
+                        scope=scope,
+                        timestamp=timestamp,
+                        sender=sender_value,
+                        role=role_value,
+                        body=cleaned,
+                        source="live",
+                        message_id=message_id,
+                        dedupe_key=key,
+                    )
+                ],
+                merge_live=True,
             )
+            > 0
         )
 
     def _clean_body(self, body: str) -> str:
@@ -827,7 +836,10 @@ class MamService:
         else:
             selected = filtered[:limit_value]
             has_more = True
-        added = self.archive.add_many(all_messages)
+        full_matches = [item for item in all_messages if message_has_all_tokens(item, text)]
+        partial_match = any(not message_has_all_tokens(item, text) for item in all_messages)
+        added = self.archive.add_many(full_matches, merge_live=True) if full_matches else 0
+        cached_ids = [item.id for item in full_matches]
         return MamSearchResult(
             scope=scope,
             ok=True,
@@ -841,6 +853,8 @@ class MamService:
             coverage=self.coverage(scope),
             order=order_value,
             dropped_by_dates=dropped,
+            partial_match=partial_match,
+            cached_ids=cached_ids,
         )
 
     async def backfill_for_context(
@@ -946,7 +960,7 @@ class MamService:
                     for item in converted
                     if timestamp_key(item.timestamp) >= stop_before.timestamp()
                 ]
-                added += self.archive.add_many(in_range)
+                added += self.archive.add_many(in_range, merge_live=True)
                 oldest = min(converted, key=lambda item: timestamp_key(item.timestamp))
                 oldest_key = timestamp_key(oldest.timestamp)
                 state.backfill_oldest = oldest.timestamp
