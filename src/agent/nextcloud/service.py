@@ -221,6 +221,7 @@ class NextcloudService:
                     method=exc.method,
                     path=exc.path,
                     auth_header_present=exc.auth_header_present,
+                    reason=exc.reason,
                     http_diagnostic=False,
                 ) from exc
             raise
@@ -243,7 +244,9 @@ class NextcloudService:
                 auth=auth,
             )
         )
-        if exc.status_code == 401:
+        if exc.reason == "csrf_rejected":
+            detail += " " + str(tr.t("nextcloud.http.csrf"))
+        elif exc.status_code == 401:
             detail += " " + str(tr.t("nextcloud.http.401"))
         elif exc.status_code in {404, 405}:
             detail += " " + str(tr.t("nextcloud.http.path"))
@@ -281,6 +284,7 @@ class NextcloudService:
             username=username,
             password=password,
         )
+        await client.check_credentials()
         books = await client.list_addressbooks()
         if not books:
             raise NextcloudError("No CardDAV address book found for this account.")
@@ -1137,14 +1141,17 @@ class NextcloudService:
         tr = get_translator()
         status = exc.status_code
 
-        def wrap(key: str, **params: Any) -> NextcloudError:
+        def wrap(key: str, *, http_diagnostic: bool | None = None, **params: Any) -> NextcloudError:
             return NextcloudError(
                 str(tr.t(key, **params)),
                 status_code=exc.status_code,
                 method=exc.method,
                 path=exc.path,
                 auth_header_present=exc.auth_header_present,
-                http_diagnostic=exc.http_diagnostic,
+                reason=exc.reason,
+                http_diagnostic=(
+                    exc.http_diagnostic if http_diagnostic is None else http_diagnostic
+                ),
             )
 
         if status == 404:
@@ -1167,6 +1174,8 @@ class NextcloudService:
             return wrap("nextcloud.notes.storage")
         if status == 400:
             return wrap("nextcloud.notes.bad_request")
+        if status >= 500:
+            return wrap("nextcloud.notes.server", status=status, http_diagnostic=False)
         detail = str(exc).lower()
         if "invalid json" in detail or "invalid note" in detail or "invalid list" in detail:
             return wrap("nextcloud.notes.invalid_response")

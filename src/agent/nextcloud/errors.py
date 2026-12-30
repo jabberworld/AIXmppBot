@@ -14,6 +14,7 @@ class NextcloudError(Exception):
         method: str = "",
         path: str = "",
         auth_header_present: bool | None = None,
+        reason: str = "",
         http_diagnostic: bool = False,
     ) -> None:
         super().__init__(message)
@@ -21,4 +22,5 @@ class NextcloudError(Exception):
         self.method = method
         self.path = path
         self.auth_header_present = auth_header_present
+        self.reason = reason
         self.http_diagnostic = http_diagnostic

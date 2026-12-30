@@ -69,13 +69,34 @@ def _display_path(url: str) -> str:
     return path[:300]
 
 
-def _http_error_message(method: str, path: str, status: int, auth_present: bool) -> str:
+def _http_reason(status: int, body: bytes = b"") -> str:
+    if status == 401 and b"CSRF check not passed" in body:
+        return "csrf_rejected"
+    if status == 401:
+        return "auth_rejected"
+    if status in {404, 405}:
+        return "path_or_method"
+    if status == 429:
+        return "rate_limited"
+    if status >= 500:
+        return "server_error"
+    return "http_error"
+
+
+def _http_error_message(
+    method: str, path: str, status: int, auth_present: bool, reason: str = ""
+) -> str:
     auth = "yes" if auth_present else "no"
     detail = (
         f"Nextcloud {method.upper()} {path} returned HTTP {status} "
         f"(Authorization header present: {auth})."
     )
-    if status == 401:
+    if reason == "csrf_rejected":
+        detail += (
+            " CSRF check not passed: the server treated this request as a "
+            "browser session (a cookie was likely sent)."
+        )
+    elif status == 401:
         detail += (
             " The server rejected the credentials or requires re-authentication for this endpoint."
         )
@@ -83,6 +104,8 @@ def _http_error_message(method: str, path: str, status: int, auth_present: bool)
         detail += " The endpoint path or HTTP method may be wrong."
     elif status == 429:
         detail += " The server is rate limiting requests."
+    elif status >= 500:
+        detail += " The Nextcloud server reported an internal endpoint error."
     return detail
 
 
@@ -810,12 +833,14 @@ class NextcloudClient:
             auth_present,
         )
         if result.status_code >= 400:
+            reason = _http_reason(result.status_code, result.body)
             raise NextcloudError(
-                _http_error_message(method, path, result.status_code, auth_present),
+                _http_error_message(method, path, result.status_code, auth_present, reason),
                 status_code=result.status_code,
                 method=method.upper(),
                 path=path,
                 auth_header_present=auth_present,
+                reason=reason,
                 http_diagnostic=True,
             )
         return result
@@ -886,8 +911,49 @@ class NextcloudClient:
             "auth_header_present": auth_present,
         }
         if not ok:
-            entry["error"] = _http_error_message(method, path, result.status_code, auth_present)
+            reason = _http_reason(result.status_code, result.body)
+            entry["reason"] = reason
+            entry["error"] = _http_error_message(
+                method, path, result.status_code, auth_present, reason
+            )
         return entry
+
+    def _ocs_url(self, path: str) -> str:
+        return f"{self.base_url}/ocs/v2.php/{path.lstrip('/')}"
+
+    async def check_credentials(self) -> dict[str, Any]:
+        """Stateless credential probe through the OCS cloud/user endpoint."""
+        url = self._ocs_url("cloud/user?format=json")
+        headers = {"Accept": "application/json", "OCS-APIRequest": "true"}
+        try:
+            result = await self._request("GET", url, headers=headers)
+        except NextcloudError as exc:
+            if exc.status_code in {404, 405}:
+                # Older/non-standard installations may lack OCS; fall back to DAV discovery.
+                return {"ok": True, "skipped": True}
+            raise
+        if result.body.strip():
+            try:
+                payload = json.loads(result.body.decode("utf-8", errors="replace"))
+            except json.JSONDecodeError:
+                payload = None
+            if isinstance(payload, dict):
+                ocs_value = payload.get("ocs")
+                ocs: dict[str, Any] = ocs_value if isinstance(ocs_value, dict) else {}
+                meta_value = ocs.get("meta")
+                meta: dict[str, Any] = meta_value if isinstance(meta_value, dict) else {}
+                code = meta.get("statuscode")
+                if code is not None and int(code) not in {100, 200}:
+                    raise NextcloudError(
+                        "Nextcloud OCS user endpoint rejected the credentials.",
+                        status_code=401,
+                        method="GET",
+                        path=_display_path(url),
+                        auth_header_present=True,
+                        reason="auth_rejected",
+                        http_diagnostic=True,
+                    )
+        return {"ok": True}
 
     async def doctor_checks(self) -> list[dict[str, Any]]:
         """Probe each Nextcloud layer independently without raising."""
@@ -896,6 +962,12 @@ class NextcloudClient:
         collections = {"Depth": "1", "Content-Type": "application/xml"}
         return [
             await self._probe("status.php", "GET", f"{self.base_url}/status.php"),
+            await self._probe(
+                "ocs_user",
+                "GET",
+                self._ocs_url("cloud/user?format=json"),
+                headers={"Accept": "application/json", "OCS-APIRequest": "true"},
+            ),
             await self._probe(
                 "notes",
                 "GET",

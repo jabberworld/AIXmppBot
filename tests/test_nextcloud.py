@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 from xml.sax.saxutils import escape
 
+import httpx
 import pytest
 
 from agent.net.fetch import FetchResult
@@ -36,6 +37,8 @@ class FakeDavFetcher:
         self.notes: dict[int, dict[str, Any]] = {}
         self.notes_next_id = 1
         self.notes_missing = False
+        self.notes_fail_status = 0
+        self.ocs_fail_status = 0
         self.fail_status = 0
         self.books = [
             ("contacts", "Contacts", "/remote.php/dav/addressbooks/users/alice/contacts/")
@@ -66,6 +69,14 @@ class FakeDavFetcher:
         self.requests.append((method, url, content, headers))
         if "/index.php/apps/notes/api/v1/" in url:
             return self._notes_request(method, url, headers or {}, content)
+        if "/ocs/v2.php/cloud/user" in url:
+            if self.ocs_fail_status:
+                return self._result(url, self.ocs_fail_status, b"")
+            return self._result(
+                url,
+                200,
+                b'{"ocs":{"meta":{"statuscode":200},"data":{"id":"alice"}}}',
+            )
         if method == "GET" and url.endswith("/status.php"):
             return self._result(url, 200, b'{"installed": true}')
         if self.fail_status:
@@ -174,6 +185,8 @@ class FakeDavFetcher:
     ) -> FetchResult:
         if self.notes_missing:
             return self._notes_result(url, 404)
+        if self.notes_fail_status:
+            return self._notes_result(url, self.notes_fail_status)
         parsed = urlsplit(url)
         prefix = "/index.php/apps/notes/api/v1/"
         path = parsed.path.split(prefix, 1)[-1].strip("/")
@@ -1074,6 +1087,7 @@ async def test_nextcloud_error_diagnostics_and_doctor_matrix(tmp_path: Path) -> 
     assert matrix["configured"] is True and matrix["ok"] is False
     checks = {item["layer"]: item for item in matrix["checks"]}
     assert checks["status.php"]["status"] == 200 and checks["status.php"]["ok"] is True
+    assert checks["ocs_user"]["status"] == 200 and checks["ocs_user"]["ok"] is True
     assert checks["notes"]["status"] == 200 and checks["notes"]["ok"] is True
     for layer in ("dav_principals", "carddav", "caldav"):
         assert checks[layer]["status"] == 401
@@ -1160,3 +1174,92 @@ async def test_nextcloud_doctor_skill_and_error_classification(tmp_path: Path) -
     assert "429" in (error.error or "")
     assert "rate" in (error.error or "").lower()
     assert "calendars/alice" in (error.error or "")
+
+
+async def test_nextcloud_ocs_validation_and_notes_500_classification(tmp_path: Path) -> None:
+    fetcher = FakeDavFetcher()
+    service, accounts, _, _ = _service(tmp_path, fetcher)
+    scope = "user:alice@example.com"
+    fetcher.ocs_fail_status = 401
+    service.begin_setup(scope, base_url="https://cloud.example", username="alice")
+    failed = await service.handle_secret(scope, "bad-password")
+    assert failed is not None and "authentication failed" in failed.lower()
+    assert accounts.get(scope) is None
+    fetcher.ocs_fail_status = 0
+    fetcher.fail_status = 0
+
+    reply = await service.handle_secret(scope, "good-password")
+    assert reply is not None and "connected" in reply.lower()
+    fetcher.notes_fail_status = 500
+    from agent.nextcloud.errors import NextcloudError
+
+    with pytest.raises(NextcloudError) as exc:
+        await service.list_notes(scope)
+    assert "500" in str(exc.value)
+    assert "server" in str(exc.value).lower()
+    matrix = await service.doctor(scope)
+    checks = {item["layer"]: item for item in matrix["checks"]}
+    assert checks["ocs_user"]["ok"] is True
+    assert checks["caldav"]["ok"] is True
+    assert checks["notes"]["status"] == 500
+    assert checks["notes"]["ok"] is False
+    assert checks["notes"]["reason"] == "server_error"
+
+
+async def test_nextcloud_csrf_401_and_cookie_free_request(tmp_path: Path, caplog: Any) -> None:
+    import logging
+
+    from agent.net.fetch import SafeFetcher
+    from agent.nextcloud.client import NextcloudClient
+
+    caplog.set_level(logging.DEBUG, logger="agent.net.fetch")
+    seen_cookies: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_cookies.append(request.headers.get("cookie"))
+        if "/index.php/apps/notes/api/v1/" in request.url.path:
+            return httpx.Response(
+                500,
+                headers={"set-cookie": "nc_session_id=bad-session; Path=/"},
+                content=b"notes failed",
+            )
+        if "/ocs/v2.php/cloud/user" in request.url.path:
+            return httpx.Response(
+                200,
+                json={"ocs": {"meta": {"statuscode": 200}}},
+            )
+        if "/remote.php/dav/calendars/alice/" in request.url.path:
+            if request.headers.get("cookie"):
+                return httpx.Response(
+                    401,
+                    content=b"<d:error><s:message>CSRF check not passed.</s:message></d:error>",
+                )
+            return httpx.Response(
+                207,
+                content=(
+                    b'<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" '
+                    b'xmlns:cal="urn:ietf:params:xml:ns:caldav">'
+                    b"</d:multistatus>"
+                ),
+            )
+        return httpx.Response(404)
+
+    fetcher = SafeFetcher(client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    client = NextcloudClient(
+        fetcher,
+        base_url="https://example.com",
+        username="alice",
+        password="app-password",
+    )
+    from agent.nextcloud.errors import NextcloudError
+
+    with pytest.raises(NextcloudError):
+        await client.list_notes()
+    await client.check_credentials()
+    await client.list_calendars()
+    assert seen_cookies
+    assert all(cookie is None for cookie in seen_cookies)
+    log_text = "\n".join(record.getMessage() for record in caplog.records)
+    assert "cookie_names=[]" in log_text
+    assert "nc_session_id" not in log_text
+    assert "app-password" not in log_text

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -20,6 +21,47 @@ log = logging.getLogger(__name__)
 _MAX_REDIRECTS = 5
 _DEFAULT_MAX_BYTES = 5 * 1024 * 1024
 _USER_AGENT = "XMPPAIAgent/0.1 (+https://example.invalid/agent)"
+
+
+class _NoCookieJar(httpx.Cookies):
+    """Cookie jar that never stores response cookies or adds Cookie headers."""
+
+    def extract_cookies(self, response: httpx.Response) -> None:
+        return None
+
+    def set_cookie_header(self, request: httpx.Request) -> None:
+        return None
+
+
+def _strip_cookie_headers(headers: dict[str, str] | None) -> dict[str, str] | None:
+    if headers is None:
+        return None
+    return {key: value for key, value in headers.items() if key.lower() != "cookie"}
+
+
+def _safe_request_url(url: str) -> str:
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return "<invalid-url>"
+    path = parsed.path or "/"
+    query = "?<redacted>" if parsed.query else ""
+    return f"{parsed.scheme}://{parsed.netloc}{path}{query}" if parsed.scheme else f"{path}{query}"
+
+
+def _cookie_names(headers: dict[str, str] | None) -> tuple[str, ...]:
+    if not headers:
+        return ()
+    for key, value in headers.items():
+        if key.lower() != "cookie":
+            continue
+        names = []
+        for part in value.split(";"):
+            name = part.split("=", 1)[0].strip()
+            if name:
+                names.append(name)
+        return tuple(names)
+    return ()
 
 
 @dataclass
@@ -62,6 +104,37 @@ class SafeFetcher:
             headers={"User-Agent": _USER_AGENT},
         )
         self._owns_client = client is None
+        # SafeFetcher is deliberately stateless with respect to cookies: API
+        # calls authenticate via explicit headers. Persisting a Nextcloud web
+        # session cookie into DAV/OCS requests would turn them into browser
+        # requests requiring a CSRF token.
+        try:
+            self._client._cookies = _NoCookieJar()
+        except Exception:  # noqa: BLE001 - custom clients may not expose _cookies
+            pass
+
+    @staticmethod
+    def _log_request(
+        method: str,
+        url: str,
+        headers: dict[str, str] | None,
+        *,
+        status: int | None = None,
+    ) -> None:
+        auth_present = bool(
+            headers
+            and any(
+                key.lower() == "authorization" and bool(value) for key, value in headers.items()
+            )
+        )
+        log.debug(
+            "SafeFetcher HTTP %s %s status=%s auth_header_present=%s cookie_names=%s",
+            method.upper(),
+            _safe_request_url(url),
+            status if status is not None else "-",
+            auth_present,
+            list(_cookie_names(headers)),
+        )
 
     async def fetch(
         self,
@@ -80,11 +153,14 @@ class SafeFetcher:
                 raise SecurityError("URLs with embedded credentials are not allowed")
 
             # Never forward credentials to a different host after a redirect.
-            hop_headers = headers if validated.host == origin_host else None
+            hop_headers = _strip_cookie_headers(headers) if validated.host == origin_host else None
             try:
                 async with self._client.stream(
                     "GET", validated.url, headers=hop_headers
                 ) as response:
+                    self._log_request(
+                        "GET", validated.url, hop_headers, status=response.status_code
+                    )
                     if response.is_redirect:
                         location = response.headers.get("location")
                         if not location:
@@ -110,10 +186,12 @@ class SafeFetcher:
         validated = validate_public_url(url, allow_private=self.allow_private)
         if "@" in url.split("://", 1)[-1].split("?", 1)[0]:
             raise SecurityError("URLs with embedded credentials are not allowed")
+        clean_headers = _strip_cookie_headers(headers)
         try:
             async with self._client.stream(
-                method.upper(), validated.url, headers=headers, content=content
+                method.upper(), validated.url, headers=clean_headers, content=content
             ) as response:
+                self._log_request(method, validated.url, clean_headers, status=response.status_code)
                 if response.is_redirect:
                     raise SecurityError("Redirects are not allowed for API requests")
                 return await self._read(response, validated.url)
@@ -135,11 +213,16 @@ class SafeFetcher:
         validated = validate_public_url(url, allow_private=self.allow_private)
         if "@" in url.split("://", 1)[-1].split("?", 1)[0]:
             raise SecurityError("URLs with embedded credentials are not allowed")
-        request_headers = {"Content-Type": "application/json", **(headers or {})}
+        request_headers = _strip_cookie_headers(
+            {"Content-Type": "application/json", **(headers or {})}
+        )
         try:
             async with self._client.stream(
                 "POST", validated.url, json=payload, headers=request_headers
             ) as response:
+                self._log_request(
+                    "POST", validated.url, request_headers, status=response.status_code
+                )
                 if response.is_redirect:
                     raise SecurityError("Redirects are not allowed for API requests")
                 return await self._read(response, validated.url)

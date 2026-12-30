@@ -374,5 +374,7 @@
   "nextcloud.http.path": "Endpoint path or HTTP method may be wrong.",
   "nextcloud.http.rate": "The server is rate limiting requests.",
   "history.unavailable": "Conversation archive is unavailable.",
-  "history.error": "Could not read the conversation archive: {error}."
+  "history.error": "Could not read the conversation archive: {error}.",
+  "nextcloud.http.csrf": "CSRF check not passed: the request carried a browser session cookie or was treated as a session request; stateless DAV/OCS requests must not send cookies.",
+  "nextcloud.notes.server": "Nextcloud Notes API returned HTTP {status} (server-side error); check nextcloud.log for app=notes."
 }

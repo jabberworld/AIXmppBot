@@ -374,5 +374,7 @@
   "nextcloud.http.path": "Возможно, неверен путь эндпоинта или HTTP-метод.",
   "nextcloud.http.rate": "Сервер ограничивает частоту запросов.",
   "history.unavailable": "Архив переписки недоступен.",
-  "history.error": "Не удалось прочитать архив переписки: {error}."
+  "history.error": "Не удалось прочитать архив переписки: {error}.",
+  "nextcloud.http.csrf": "CSRF check not passed: запрос нёс сессионную cookie или был обработан как браузерная сессия; stateless DAV/OCS запросы не должны отправлять cookie.",
+  "nextcloud.notes.server": "Nextcloud Notes API вернул HTTP {status} (ошибка на стороне сервера); проверь nextcloud.log по app=notes."
 }

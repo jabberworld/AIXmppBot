@@ -1132,14 +1132,31 @@ search_max_notes = 500      # максимум заметок при локал�
 - Публичный доступ по умолчанию выключен; включает только owner/admin/ботадмин
   через `set_public_access` в PM. `configure`/`update`/`remove`/`status` и
   access-действия из публичной комнаты отклоняются.
+- HTTP-клиент `SafeFetcher` намеренно **stateless по cookie**: сессионные
+  cookie не сохраняются и не отправляются, заголовок `Cookie` удаляется из
+  исходящих запросов, включая переданный снаружи `httpx.AsyncClient`. Это
+  предотвращает ситуацию, когда `nc_session_id` от Notes API превращает
+  последующий DAV/OCS запрос с `Authorization: Basic` в браузерную сессию и
+  Nextcloud отвечает `401 CSRF check not passed`. Все API-запросы используют
+  только явные заголовки авторизации.
 - Диагностика: action `doctor` (DM/PM) независимо проверяет `GET /status.php`,
+  OCS `GET /ocs/v2.php/cloud/user?format=json` (`OCS-APIRequest: true`),
   Notes API (`GET /index.php/apps/notes/api/v1/notes?exclude=content&chunkSize=1`),
   `PROPFIND` principals, CardDAV и CalDAV и возвращает JSON-матрицу
-  `layer/method/path/status/ok/auth_header_present/error`. Ошибки HTTP содержат
-  метод, путь, статус и признак наличия `Authorization` (без значения);
-  `401/404/405/429` различаются. Debug-лог `agent.nextcloud.client` пишет
-  method/path/status/auth-present без секретов и query. При ошибке DAV `status`
-  дополнительно проверяет Notes API и подсказывает `doctor`.
+  `layer/method/path/status/ok/auth_header_present/reason/error`. Ошибки HTTP
+  содержат метод, путь, статус и признак наличия `Authorization` (без
+  значения); `401/404/405/429`, `csrf_rejected` и `server_error` различаются.
+  Notes `5xx` классифицируется как серверная ошибка Notes (отдельный дефект
+  приложения Nextcloud), а не как неверный пароль; для разбора смотри
+  `nextcloud.log` по `app=notes`. Debug-лог `agent.net.fetch` и
+  `agent.nextcloud.client` пишет method/path/status, `auth_header_present` и
+  `cookie_names` (без значений, query и заголовков); у stateless DAV/OCS
+  запросов `cookie_names=[]`. При ошибке DAV `status` дополнительно проверяет
+  Notes API и подсказывает `doctor`.
+- Валидация креденшла при `configure`/`update`/CLI выполняется stateless
+  OCS-запросом cloud/user, затем DAV discovery; аккаунт записывается только
+  после успешных проверок. `Notes API 500` не мешает проверке DAV-креденшла и
+  классифицируется отдельно.
 - `configure` с `keep_password=true` при `401` сообщает, что сохранённый
   credential отклонён сервером, и требует `keep_password=false` с новым app
   password; аккаунт при этом не перезаписывается. При `401` интерактивный
