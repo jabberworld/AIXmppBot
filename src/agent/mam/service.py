@@ -74,6 +74,8 @@ class MamSearchResult:
     dropped_by_dates: int = 0
     partial_match: bool = False
     cached_ids: list[str] = field(default_factory=list)
+    matched_ids: list[str] = field(default_factory=list)
+    already_cached_ids: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -838,8 +840,14 @@ class MamService:
             has_more = True
         full_matches = [item for item in all_messages if message_has_all_tokens(item, text)]
         partial_match = any(not message_has_all_tokens(item, text) for item in all_messages)
-        added = self.archive.add_many(full_matches, merge_live=True) if full_matches else 0
-        cached_ids = [item.id for item in full_matches]
+        report = (
+            self.archive.add_many_report(full_matches, merge_live=True) if full_matches else None
+        )
+        added = report.added if report is not None else 0
+        cached_ids = list(report.added_ids) if report is not None else []
+        merged_ids = list(report.merged_ids) if report is not None else []
+        already = (list(report.duplicate_ids) + merged_ids) if report is not None else []
+        matched_ids = [item.archive_id or item.message_id or item.id for item in full_matches]
         return MamSearchResult(
             scope=scope,
             ok=True,
@@ -855,6 +863,8 @@ class MamService:
             dropped_by_dates=dropped,
             partial_match=partial_match,
             cached_ids=cached_ids,
+            matched_ids=matched_ids,
+            already_cached_ids=already,
         )
 
     async def backfill_for_context(

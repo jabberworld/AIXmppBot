@@ -79,17 +79,66 @@ def dedupe_sender(scope: str, sender: str) -> str:
     return value
 
 
+def normalize_dedupe_body(value: str) -> str:
+    """Normalize Markdown/plain bodies for live-MAM duplicate matching."""
+    from agent.xmpp.markup import markdown_to_markup
+
+    plain = markdown_to_markup(str(value or "")).body
+    return " ".join(plain.split()).casefold()
+
+
 def same_archive_message(
     a: ArchiveMessage,
     b: ArchiveMessage,
     *,
-    window_seconds: float = 300.0,
+    window_seconds: float = 5.0,
 ) -> bool:
-    if a.scope != b.scope or a.role != b.role or a.body != b.body:
+    if a.scope != b.scope or a.role != b.role:
+        return False
+    if normalize_dedupe_body(a.body) != normalize_dedupe_body(b.body):
         return False
     if dedupe_sender(a.scope, a.sender) != dedupe_sender(b.scope, b.sender):
         return False
     return abs(timestamp_key(a.timestamp) - timestamp_key(b.timestamp)) <= window_seconds
+
+
+def merge_live_mam(live: ArchiveMessage, mam: ArchiveMessage) -> ArchiveMessage:
+    """Keep the richer live Markdown body/timestamp while adopting MAM IDs."""
+    return ArchiveMessage(
+        id=live.id,
+        scope=live.scope,
+        timestamp=normalize_timestamp(live.timestamp),
+        sender=live.sender,
+        role=live.role,
+        body=live.body,
+        source="mam",
+        message_id=mam.message_id or live.message_id,
+        stanza_id=mam.stanza_id or live.stanza_id,
+        archive_id=mam.archive_id or live.archive_id,
+        dedupe_key=mam.dedupe_key
+        or live.dedupe_key
+        or archive_dedupe_key(
+            message_id=mam.message_id or live.message_id,
+            stanza_id=mam.stanza_id or live.stanza_id,
+            archive_id=mam.archive_id or live.archive_id,
+            timestamp=live.timestamp,
+            sender=live.sender,
+            role=live.role,
+            body=live.body,
+        ),
+        created_at=live.created_at or mam.created_at,
+    )
+
+
+@dataclass
+class ArchiveWriteReport:
+    added_ids: list[str] = field(default_factory=list)
+    merged_ids: list[str] = field(default_factory=list)
+    duplicate_ids: list[str] = field(default_factory=list)
+
+    @property
+    def added(self) -> int:
+        return len(self.added_ids)
 
 
 _TAG_RE = re.compile(r"[\s\-]+")
@@ -190,15 +239,16 @@ def dedupe_archive_messages(
                 duplicate = True
                 break
             if same_archive_message(existing, item):
-                if item.source == "mam" and existing.source == "live":
-                    replacement_index = index
+                if {existing.source, item.source} == {"live", "mam"}:
+                    if item.source == "mam":
+                        replacement_index = index
+                    else:
+                        duplicate = True
                     break
-                duplicate = True
-                break
         if duplicate:
             continue
         if replacement_index is not None:
-            merged[replacement_index] = item
+            merged[replacement_index] = merge_live_mam(merged[replacement_index], item)
         else:
             merged.append(item)
     merged.sort(key=lambda item: timestamp_key(item.timestamp))
@@ -209,6 +259,10 @@ class ArchiveStore(Protocol):
     def add(self, message: ArchiveMessage) -> bool: ...
 
     def add_many(self, messages: list[ArchiveMessage], *, merge_live: bool = False) -> int: ...
+
+    def add_many_report(
+        self, messages: list[ArchiveMessage], *, merge_live: bool = False
+    ) -> ArchiveWriteReport: ...
 
     def search(
         self,
@@ -232,7 +286,9 @@ class ArchiveStore(Protocol):
 
     def delete_ids(self, scope: str, ids: list[str]) -> int: ...
 
-    def dedupe_all(self) -> int: ...
+    def dedupe_all(self, *, dry_run: bool = False) -> int: ...
+
+    def duplicate_plan(self) -> list[str]: ...
 
 
 class FilesystemArchiveStore:
@@ -293,33 +349,16 @@ class FilesystemArchiveStore:
             }
         )
 
-    @staticmethod
-    def _merge_into(
-        existing: list[ArchiveMessage],
-        incoming: ArchiveMessage,
-        *,
-        merge_live: bool,
-    ) -> tuple[list[ArchiveMessage], bool, bool]:
-        """Return (new_list, added, replaced_live)."""
-        for index, item in enumerate(existing):
-            if incoming.dedupe_key == item.dedupe_key and incoming.dedupe_key:
-                return existing, False, False
-            if same_archive_message(item, incoming):
-                if incoming.source == "mam" and item.source == "live" and merge_live:
-                    updated = list(existing)
-                    updated[index] = incoming
-                    return updated, False, True
-                if incoming.source == "live" and item.source == "mam":
-                    return existing, False, False
-                if merge_live and item.source == incoming.source == "live":
-                    return existing, False, False
-        return [*existing, incoming], True, False
-
     def add_many(self, messages: list[ArchiveMessage], *, merge_live: bool = False) -> int:
+        return self.add_many_report(messages, merge_live=merge_live).added
+
+    def add_many_report(
+        self, messages: list[ArchiveMessage], *, merge_live: bool = False
+    ) -> ArchiveWriteReport:
+        report = ArchiveWriteReport()
         by_scope: dict[str, list[ArchiveMessage]] = {}
         for message in messages:
             by_scope.setdefault(message.scope, []).append(message)
-        added = 0
         for scope, incoming in by_scope.items():
             existing = self._load(scope)
             changed = False
@@ -334,18 +373,37 @@ class FilesystemArchiveStore:
                     body=message.body,
                 )
                 normalized = self._normalize_message(message, key)
-                existing, was_added, replaced = self._merge_into(
-                    existing, normalized, merge_live=merge_live
-                )
-                if was_added:
-                    added += 1
+                duplicate = False
+                merged_index: int | None = None
+                for index, item in enumerate(existing):
+                    if normalized.dedupe_key and normalized.dedupe_key == item.dedupe_key:
+                        duplicate = True
+                        report.duplicate_ids.append(normalized.id)
+                        break
+                    if same_archive_message(item, normalized):
+                        if normalized.source == "mam" and item.source == "live" and merge_live:
+                            merged_index = index
+                            break
+                        if normalized.source == "live" and item.source == "mam":
+                            duplicate = True
+                            report.duplicate_ids.append(normalized.id)
+                            break
+                if duplicate:
+                    continue
+                if merged_index is not None:
+                    old_live = existing[merged_index]
+                    combined = merge_live_mam(old_live, normalized)
+                    existing[merged_index] = combined
+                    report.merged_ids.append(combined.id)
                     changed = True
-                elif replaced:
-                    changed = True
+                    continue
+                existing.append(normalized)
+                report.added_ids.append(normalized.id)
+                changed = True
             if changed:
                 existing.sort(key=lambda item: timestamp_key(item.timestamp))
                 self._write(scope, existing)
-        return added
+        return report
 
     def search(
         self,
@@ -396,43 +454,48 @@ class FilesystemArchiveStore:
         self._write(scope, remaining)
         return len(existing) - len(remaining)
 
-    def dedupe_all(self) -> int:
+    def duplicate_plan(self) -> list[str]:
+        lines: list[str] = []
+        scopes = {
+            str(path.parent.relative_to(self.root))
+            for path in self.root.rglob("archive.jsonl")
+            if path.is_file()
+        }
+        for scope in sorted(scopes):
+            items = self._load(scope)
+            seen: list[ArchiveMessage] = []
+            for item in items:
+                duplicate = any(
+                    (item.dedupe_key and item.dedupe_key == other.dedupe_key)
+                    or (
+                        {item.source, other.source} == {"live", "mam"}
+                        and same_archive_message(other, item)
+                    )
+                    for other in seen
+                )
+                if duplicate:
+                    lines.append(f"{scope}: {item.timestamp} {item.sender} {item.body[:60]!r}")
+                else:
+                    seen.append(item)
+        return lines
+
+    def dedupe_all(self, *, dry_run: bool = False) -> int:
+        if dry_run:
+            return len(self.duplicate_plan())
         removed = 0
-        for path in (
-            sorted(self.root.glob("*/archive.jsonl"))
-            + sorted(self.root.glob("*/*/archive.jsonl"))
-            + sorted(self.root.glob("*/*/*/archive.jsonl"))
-        ):
-            scope = str(path.parent.relative_to(self.root))
-            try:
-                existing = self._load(scope)
-            except Exception:  # noqa: BLE001 - skip unreadable scope
-                continue
+        scopes = {
+            str(path.parent.relative_to(self.root))
+            for path in self.root.rglob("archive.jsonl")
+            if path.is_file()
+        }
+        for scope in sorted(scopes):
+            existing = self._load(scope)
             if not existing:
                 continue
-            normalized = [
-                self._normalize_message(
-                    item,
-                    item.dedupe_key
-                    or archive_dedupe_key(
-                        message_id=item.message_id,
-                        stanza_id=item.stanza_id,
-                        archive_id=item.archive_id,
-                        timestamp=item.timestamp,
-                        sender=item.sender,
-                        role=item.role,
-                        body=item.body,
-                    ),
-                )
-                for item in existing
-            ]
-            merged: list[ArchiveMessage] = []
-            for item in normalized:
-                merged, _added, _replaced = self._merge_into(merged, item, merge_live=True)
-            if len(merged) != len(normalized):
-                removed += len(normalized) - len(merged)
-            merged.sort(key=lambda item: timestamp_key(item.timestamp))
-            self._write(scope, merged)
+            merged, dropped = dedupe_archive_messages(existing)
+            if dropped:
+                removed += dropped
+                self._write(scope, merged)
         return removed
 
     def clear(self, scope: str) -> None:

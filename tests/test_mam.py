@@ -889,3 +889,114 @@ def test_archive_maintenance_cli_dedupe_and_delete(tmp_path: Path, capsys: Any) 
         == 0
     )
     assert archive.count(scope) == 0
+
+
+async def test_mam_markdown_live_merge_preserves_body_and_cached_ids(tmp_path: Path) -> None:
+    provider = FakeMAMProvider()
+    service, archive = _service(tmp_path, provider)
+    scope = scope_for_context("alice@example.com", None, "")
+    service.record_live(
+        jid="alice@example.com",
+        sender="bot@example.com",
+        role="assistant",
+        body="**Bold** reply with `code`",
+    )
+    provider.results.append(
+        MAMResult(
+            messages=[
+                _msg(
+                    archive_id="mam-md",
+                    message_id="mam-md-msg",
+                    sender="bot@example.com/ai-agent",
+                    role="assistant",
+                    body="Bold reply with code",
+                    stamp=service._now_iso(),
+                )
+            ]
+        )
+    )
+    await service.sync_dm("alice@example.com")
+    assert archive.count(scope) == 1
+    kept = archive.recent(scope, limit=1)[0]
+    assert kept.body == "**Bold** reply with `code`"
+    assert kept.archive_id == "mam-md" and kept.message_id == "mam-md-msg"
+    provider.results.append(
+        MAMResult(
+            messages=[
+                _msg(
+                    archive_id="search-md",
+                    message_id="search-md",
+                    sender="alice@example.com",
+                    role="user",
+                    body="search cached body",
+                    stamp="2026-12-20T10:00:00+00:00",
+                )
+            ]
+        )
+    )
+    first = await service.mam_search(
+        jid="alice@example.com", room_jid=None, pm_identity="", query="search cached body"
+    )
+    assert first.ok and first.cached_added == 1 and len(first.cached_ids) == 1
+    assert first.already_cached_ids == []
+    provider.results.append(
+        MAMResult(
+            messages=[
+                _msg(
+                    archive_id="search-md",
+                    message_id="search-md",
+                    sender="alice@example.com",
+                    role="user",
+                    body="search cached body",
+                    stamp="2026-12-20T10:00:00+00:00",
+                )
+            ]
+        )
+    )
+    second = await service.mam_search(
+        jid="alice@example.com", room_jid=None, pm_identity="", query="search cached body"
+    )
+    assert second.ok and second.cached_added == 0 and second.cached_ids == []
+    assert len(second.already_cached_ids) == 1
+    assert len(second.matched_ids) == 1
+
+
+def test_archive_cleanup_cli_dry_run(tmp_path: Path, capsys: Any) -> None:
+    from agent.main import main
+    from tests.test_config import VALID, _write
+
+    data_dir = tmp_path / "data"
+    config_path = _write(
+        tmp_path,
+        VALID + f'\n[storage]\ndata_dir = "{data_dir}"\n',
+    )
+    archive = FilesystemArchiveStore(data_dir / "memory")
+    scope = "users/alice@example.com"
+    live = ArchiveMessage(
+        scope=scope,
+        timestamp="2026-12-30T16:52:07.876461+00:00",
+        sender="bot@example.com",
+        role="assistant",
+        body="**same**",
+        source="live",
+    )
+    mam = ArchiveMessage(
+        scope=scope,
+        timestamp="2026-12-30T16:52:07.940709Z",
+        sender="bot@example.com/ai-agent",
+        role="assistant",
+        body="same",
+        source="mam",
+        message_id="m",
+        archive_id="a",
+    )
+    archive.add_many([live])
+    archive._write(scope, [*archive._load(scope), mam])  # noqa: SLF001
+    assert main(["--config", str(config_path), "--dedupe-archive", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "would be removed" in out or "duplicate" in out.lower()
+    assert archive.count(scope) == 2
+    assert main(["--config", str(config_path), "--dedupe-archive"]) == 0
+    assert archive.count(scope) == 1
+    kept = archive.recent(scope, limit=1)[0]
+    assert kept.body == "**same**" and kept.archive_id == "a"

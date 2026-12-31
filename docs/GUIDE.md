@@ -447,12 +447,22 @@ rooms = []                 # явный allowlist комнат (включая �
   `backfill=true` запускает обратную пагинацию MAM (до `backfill_days`,
   пустой страницы, `has_more=false`, лимита или таймаута) и не сдвигает
   forward-курсор.
-- Дедупликация архива: MAM-копия заменяет соответствующую live-запись по
-  sender/role/body в окне времени; live-сообщение не дублирует уже имеющуюся
-  MAM-копию. Разовая очистка старых дублей:
-  `python -m agent --config ... --dedupe-archive`; удаление записей, добавленных
-  ошибочным серверным поиском (id из `cached_ids`):
-  `--delete-archive-ids ID... --jid <jid>` или `--room <room>`.
+- Дедупликация архива: Markdown live-ответа нормализуется до plain-текста
+  (как в XMPP body), пробелы схлопываются; MAM-копия сопоставляется с live по
+  `(bare sender, role, normalized body, |Δt| ≤ 5 с)`. При совпадении
+  обновляется существующая строка (проставляются MAM `archive_id`/`message_id`/
+  `stanza_id`), при этом сохраняются более информативное live-тело в Markdown
+  и исходный timestamp; если MAM-копия пришла раньше, live-дубль не
+  вставляется. Разовая очистка старых дублей:
+  `python -m agent --config ... --dedupe-archive` (сначала `--dry-run` — печатает
+  пары без изменений); удаление записей, добавленных ошибочным серверным
+  поиском (id из `cached_ids`): `--delete-archive-ids ID... --jid <jid>` или
+  `--room <room>`.
+- Единый формат timestamp во всех ответах — ISO 8601 UTC с микросекундами и
+  `Z` (`YYYY-MM-DDTHH:MM:SS.ffffffZ`); `source` всегда заполнен (`live`/`mam`).
+  `dropped_by_dates` — число сообщений, которые сервер вернул вне заданных
+  границ и которые отбросила защитная клиентская пост-фильтрация; при
+  корректном сервере оно равно `0`.
 - `[mam] debug = true` включает DEBUG-лог MAM-обмена: `queryid`, `with`,
   `start`, `end`, `max`, режим, длительность, размер/число результатов и
   идентификаторы/обрезанные тела результатов (≤200 символов, после
@@ -475,7 +485,10 @@ rooms = []                 # явный allowlist комнат (включая �
   (FORM_TYPE `urn:xmpp:mam:2`) и RSM `max`. Ответ структурирован:
   `status` = `ok`/`no_hits`/`fallback_local`/`error`, `reason`, `search_mode`,
   `coverage`, `order`, `has_more`, `dropped_by_dates`, `partial_match`,
-  `cached_added`, `cached_ids`, `messages`. При `unsupported`/`timeout`/ошибке
+  `cached_added`, `matched_ids`, `cached_ids`, `already_cached_ids`, `messages`.
+  `cached_ids` содержит только реально добавленные записи (равно
+  `cached_added`), `already_cached_ids` — уже существовавшие/слитые, а
+  `matched_ids` — все full-token совпадения. При `unsupported`/`timeout`/ошибке
   сервера выполняется локальный fallback `fallback_local` с покрытием
   локального индекса; `history_recall` остаётся чисто локальным. Серверные
   результаты дополнительно фильтруются по датам на клиенте (с

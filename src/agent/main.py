@@ -78,6 +78,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Merge duplicate live/MAM rows in the local conversation archive and exit",
     )
     parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="With --dedupe-archive: print duplicate pairs without changing the archive",
+    )
+    parser.add_argument(
         "--delete-archive-ids",
         nargs="+",
         default=[],
@@ -128,6 +133,12 @@ def _cleanup_archive(args: argparse.Namespace, config: object) -> int:
     layout = DataLayout(Path(args.data_dir or config.storage.data_dir))
     storage = build_storage(config, layout)
     if args.dedupe_archive:
+        if args.dry_run:
+            plan = storage.archive.duplicate_plan()
+            for line in plan:
+                print(line)
+            print(f"Archive cleanup dry run: {len(plan)} duplicate(s) would be removed/merged.")
+            return 0
         removed = storage.archive.dedupe_all()
         print(f"Archive cleanup complete: {removed} duplicate(s) removed/merged.")
         return 0

@@ -254,8 +254,13 @@ errors, so regressions should be treated as failures.
   deduplication without moving sync cursors. Unsupported/timeout/errors return
   structured `fallback_local` with local coverage; server results are
   date-filtered/sorted client-side; `history_recall` reports local coverage and
-  supports `order`/`backfill`, staying local-only. `[mam] debug` logs redacted
-  MAM exchanges only; archives preserve original message text.
+  supports `order`/`backfill`, staying local-only. Archive dedupe matches
+  Markdown-normalized live bodies with MAM copies within 5s, preserves live
+  Markdown while adopting MAM IDs, and supports `--dedupe-archive --dry-run`;
+  timestamps are canonical UTC `...ffffffZ`, `source` is always set, and
+  `mam_search` distinguishes `matched_ids`/`cached_ids`/`already_cached_ids`.
+  `[mam] debug` logs redacted MAM exchanges only; archives preserve original
+  message text.
 - Email (`agent/mail/`, `skills/email.py`) uses stdlib `imaplib`/`poplib`/
   `smtplib` (no new dependencies) with mandatory TLS and app passwords, stored in
   `data/state/email_accounts.json` (0600). Per-user DM and shared room accounts;
