@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
 from agent.memory.archive import (
     ArchiveMessage,
     ArchiveWriteReport,
-    archive_dedupe_key,
+    apply_archive_batch,
     dedupe_archive_messages,
-    merge_live_mam,
     normalize_timestamp,
     same_archive_message,
 )
@@ -51,97 +48,50 @@ class SQLiteArchiveStore:
     def add_many_report(
         self, messages: list[ArchiveMessage], *, merge_live: bool = False
     ) -> ArchiveWriteReport:
-        report = ArchiveWriteReport()
-        now = datetime.now(UTC).isoformat()
+        by_scope: dict[str, list[ArchiveMessage]] = {}
+        for message in messages:
+            by_scope.setdefault(message.scope, []).append(message)
+        total = ArchiveWriteReport()
         with self.db.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            for message in messages:
+            for scope, incoming in by_scope.items():
                 rows = connection.execute(
                     "SELECT id, scope, timestamp, sender, role, body, source, message_id, "
                     "stanza_id, archive_id, dedupe_key, created_at FROM archive_messages "
                     "WHERE scope = ?",
-                    (message.scope,),
+                    (scope,),
                 ).fetchall()
                 existing = [self._row_to_message(row) for row in rows]
-                key = message.dedupe_key or archive_dedupe_key(
-                    message_id=message.message_id,
-                    stanza_id=message.stanza_id,
-                    archive_id=message.archive_id,
-                    timestamp=message.timestamp,
-                    sender=message.sender,
-                    role=message.role,
-                    body=message.body,
-                )
-                normalized = ArchiveMessage(
-                    **{
-                        **message.to_dict(),
-                        "timestamp": normalize_timestamp(message.timestamp),
-                        "source": message.source or "live",
-                        "dedupe_key": key,
-                        "created_at": message.created_at or now,
-                    }
-                )
-                duplicate = False
-                merged: ArchiveMessage | None = None
-                for item in existing:
-                    if normalized.dedupe_key and normalized.dedupe_key == item.dedupe_key:
-                        duplicate = True
-                        report.duplicate_ids.append(normalized.id)
-                        break
-                    if same_archive_message(item, normalized):
-                        if normalized.source == "mam" and item.source == "live" and merge_live:
-                            merged = merge_live_mam(item, normalized)
-                            break
-                        if normalized.source == "live" and item.source == "mam":
-                            duplicate = True
-                            report.duplicate_ids.append(normalized.id)
-                            break
-                if duplicate:
+                updated, report = apply_archive_batch(existing, incoming, merge_live=merge_live)
+                total.added_ids.extend(report.added_ids)
+                total.merged_ids.extend(report.merged_ids)
+                total.duplicate_ids.extend(report.duplicate_ids)
+                if not (report.added_ids or report.merged_ids or len(updated) != len(existing)):
                     continue
-                if merged is not None:
+                connection.execute("DELETE FROM archive_messages WHERE scope = ?", (scope,))
+                for item in updated:
                     connection.execute(
-                        "UPDATE archive_messages SET timestamp=?, sender=?, role=?, body=?, "
-                        "source=?, message_id=?, stanza_id=?, archive_id=?, dedupe_key=?, "
-                        "created_at=? WHERE id = ?",
+                        "INSERT OR IGNORE INTO archive_messages "
+                        "(id, scope, timestamp, sender, role, body, source, message_id, "
+                        "stanza_id, archive_id, dedupe_key, created_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         (
-                            merged.timestamp,
-                            merged.sender,
-                            merged.role,
-                            merged.body,
-                            merged.source,
-                            merged.message_id,
-                            merged.stanza_id,
-                            merged.archive_id,
-                            merged.dedupe_key,
-                            merged.created_at,
-                            merged.id,
+                            item.id,
+                            item.scope,
+                            normalize_timestamp(item.timestamp),
+                            item.sender,
+                            item.role,
+                            item.body,
+                            item.source or "live",
+                            item.message_id,
+                            item.stanza_id,
+                            item.archive_id,
+                            item.dedupe_key,
+                            item.created_at,
                         ),
                     )
-                    report.merged_ids.append(merged.id)
-                    continue
-                connection.execute(
-                    "INSERT OR IGNORE INTO archive_messages "
-                    "(id, scope, timestamp, sender, role, body, source, message_id, "
-                    "stanza_id, archive_id, dedupe_key, created_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        normalized.id,
-                        normalized.scope,
-                        normalized.timestamp,
-                        normalized.sender,
-                        normalized.role,
-                        normalized.body,
-                        normalized.source,
-                        normalized.message_id,
-                        normalized.stanza_id,
-                        normalized.archive_id,
-                        normalized.dedupe_key,
-                        normalized.created_at,
-                    ),
-                )
-                report.added_ids.append(normalized.id)
             connection.commit()
-        return report
+        return total
 
     def search(
         self,

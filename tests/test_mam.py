@@ -1000,3 +1000,129 @@ def test_archive_cleanup_cli_dry_run(tmp_path: Path, capsys: Any) -> None:
     assert archive.count(scope) == 1
     kept = archive.recent(scope, limit=1)[0]
     assert kept.body == "**same**" and kept.archive_id == "a"
+
+
+async def test_n8_mam_search_with_existing_live_mam_pair_does_not_hit_unique(
+    tmp_path: Path,
+) -> None:
+    from agent.storage.archive import SQLiteArchiveStore
+    from agent.storage.db import Database
+
+    provider = FakeMAMProvider()
+    store = SQLiteArchiveStore(Database(tmp_path / "n8.db"))
+    service, archive = _service(tmp_path, provider, store=store)
+    scope = scope_for_context("alice@example.com", None, "")
+    live = ArchiveMessage(
+        scope=scope,
+        timestamp="2026-12-30T10:00:00.000000Z",
+        sender="alice@example.com",
+        role="user",
+        body="гетинакс **важно**",
+        source="live",
+    )
+    mam = ArchiveMessage(
+        scope=scope,
+        timestamp="2026-12-30T10:00:00.040000Z",
+        sender="alice@example.com/resource",
+        role="user",
+        body="гетинакс важно",
+        source="mam",
+        message_id="g-mam",
+        archive_id="g-arch",
+        dedupe_key="mid:g-mam",
+    )
+    archive.add_many([live])
+    archive.add_many([mam], merge_live=False)
+    assert archive.count(scope) == 2
+    provider.results.extend(
+        [
+            MAMResult(
+                messages=[
+                    _msg(
+                        archive_id="g-arch",
+                        message_id="g-mam",
+                        body="гетинакс важно",
+                        stamp="2026-12-30T10:00:00.040000Z",
+                    )
+                ]
+            )
+            for _ in range(3)
+        ]
+    )
+    before = archive.count(scope)
+    for _ in range(3):
+        result = await service.mam_search(
+            jid="alice@example.com",
+            room_jid=None,
+            pm_identity="",
+            query="гетинакс",
+            start="2026-12-13T00:00:00Z",
+            end="2026-12-31T00:00:00Z",
+            limit=5,
+        )
+        assert result.ok and result.status == "ok"
+        assert result.cached_added == 0
+        assert archive.count(scope) == before
+    # Descending order remains valid with the same input.
+    desc = await service.mam_search(
+        jid="alice@example.com",
+        room_jid=None,
+        pm_identity="",
+        query="гетинакс",
+        start="2026-12-13T00:00:00Z",
+        end="2026-12-31T00:00:00Z",
+        limit=5,
+        order="desc",
+    )
+    assert desc.ok and desc.order == "desc"
+    assert archive.count(scope) == before
+
+
+async def test_n8_merge_live_only_mam_copy_is_idempotent(tmp_path: Path) -> None:
+    from agent.storage.archive import SQLiteArchiveStore
+    from agent.storage.db import Database
+
+    provider = FakeMAMProvider()
+    store = SQLiteArchiveStore(Database(tmp_path / "n8b.db"))
+    service, archive = _service(tmp_path, provider, store=store)
+    scope = scope_for_context("alice@example.com", None, "")
+    archive.add_many(
+        [
+            ArchiveMessage(
+                scope=scope,
+                timestamp="2026-12-30T10:00:00.000000Z",
+                sender="alice@example.com",
+                role="user",
+                body="**гетинакс** важно",
+                source="live",
+            )
+        ]
+    )
+    mam_message = _msg(
+        archive_id="g2-arch",
+        message_id="g2-mam",
+        body="гетинакс важно",
+        stamp="2026-12-30T10:00:00.050000Z",
+    )
+    provider.results.extend([MAMResult(messages=[mam_message]) for _ in range(2)])
+    first = await service.mam_search(
+        jid="alice@example.com",
+        room_jid=None,
+        pm_identity="",
+        query="гетинакс",
+        start="2026-12-13T00:00:00Z",
+        end="2026-12-31T00:00:00Z",
+    )
+    second = await service.mam_search(
+        jid="alice@example.com",
+        room_jid=None,
+        pm_identity="",
+        query="гетинакс",
+        start="2026-12-13T00:00:00Z",
+        end="2026-12-31T00:00:00Z",
+    )
+    assert first.ok and second.ok
+    assert archive.count(scope) == 1
+    kept = archive.recent(scope, limit=1)[0]
+    assert kept.body == "**гетинакс** важно"
+    assert kept.archive_id == "g2-arch"

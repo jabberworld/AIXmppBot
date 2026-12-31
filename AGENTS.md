@@ -256,7 +256,8 @@ errors, so regressions should be treated as failures.
   date-filtered/sorted client-side; `history_recall` reports local coverage and
   supports `order`/`backfill`, staying local-only. Archive dedupe matches
   Markdown-normalized live bodies with MAM copies within 5s, preserves live
-  Markdown while adopting MAM IDs, and supports `--dedupe-archive --dry-run`;
+  Markdown while adopting MAM IDs; inserts/merges are conflict-safe/idempotent
+  (no UNIQUE failures on repeated search or sync) and support `--dedupe-archive --dry-run`;
   timestamps are canonical UTC `...ffffffZ`, `source` is always set, and
   `mam_search` distinguishes `matched_ids`/`cached_ids`/`already_cached_ids`.
   `[mam] debug` logs redacted MAM exchanges only; archives preserve original

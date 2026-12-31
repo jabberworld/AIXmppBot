@@ -141,6 +141,74 @@ class ArchiveWriteReport:
         return len(self.added_ids)
 
 
+def apply_archive_batch(
+    existing: list[ArchiveMessage],
+    incoming: list[ArchiveMessage],
+    *,
+    merge_live: bool = False,
+) -> tuple[list[ArchiveMessage], ArchiveWriteReport]:
+    """Idempotently merge incoming rows into an in-memory scope archive."""
+    items = list(existing)
+    report = ArchiveWriteReport()
+    changed = False
+    for raw in incoming:
+        key = raw.dedupe_key or archive_dedupe_key(
+            message_id=raw.message_id,
+            stanza_id=raw.stanza_id,
+            archive_id=raw.archive_id,
+            timestamp=raw.timestamp,
+            sender=raw.sender,
+            role=raw.role,
+            body=raw.body,
+        )
+        normalized = ArchiveMessage(
+            **{
+                **raw.to_dict(),
+                "timestamp": normalize_timestamp(raw.timestamp),
+                "source": raw.source or "live",
+                "dedupe_key": key,
+            }
+        )
+        exact = next(
+            (idx for idx, item in enumerate(items) if item.dedupe_key == normalized.dedupe_key),
+            None,
+        )
+        if exact is not None:
+            report.duplicate_ids.append(normalized.id)
+            continue
+        matches = [idx for idx, item in enumerate(items) if same_archive_message(item, normalized)]
+        if normalized.source == "mam":
+            mam_matches = [idx for idx in matches if items[idx].source == "mam"]
+            if mam_matches:
+                report.duplicate_ids.append(normalized.id)
+                continue
+            live_matches = [idx for idx in matches if items[idx].source == "live"]
+            if live_matches and merge_live:
+                live_idx = live_matches[0]
+                merged = merge_live_mam(items[live_idx], normalized)
+                items[live_idx] = merged
+                for extra_idx in reversed(live_matches[1:]):
+                    items.pop(extra_idx)
+                    report.duplicate_ids.append(normalized.id)
+                report.merged_ids.append(merged.id)
+                changed = True
+                continue
+            items.append(normalized)
+            report.added_ids.append(normalized.id)
+            changed = True
+            continue
+        live_matches = [idx for idx in matches if items[idx].source == "mam"]
+        if live_matches:
+            report.duplicate_ids.append(normalized.id)
+            continue
+        items.append(normalized)
+        report.added_ids.append(normalized.id)
+        changed = True
+    if changed:
+        items.sort(key=lambda item: timestamp_key(item.timestamp))
+    return items, report
+
+
 _TAG_RE = re.compile(r"[\s\-]+")
 
 
@@ -240,15 +308,18 @@ def dedupe_archive_messages(
                 break
             if same_archive_message(existing, item):
                 if {existing.source, item.source} == {"live", "mam"}:
-                    if item.source == "mam":
-                        replacement_index = index
-                    else:
-                        duplicate = True
+                    replacement_index = index
                     break
         if duplicate:
             continue
         if replacement_index is not None:
-            merged[replacement_index] = merge_live_mam(merged[replacement_index], item)
+            existing_item = merged[replacement_index]
+            if existing_item.source == "live" and item.source == "mam":
+                merged[replacement_index] = merge_live_mam(existing_item, item)
+            elif existing_item.source == "mam" and item.source == "live":
+                merged[replacement_index] = merge_live_mam(item, existing_item)
+            else:
+                merged[replacement_index] = item
         else:
             merged.append(item)
     merged.sort(key=lambda item: timestamp_key(item.timestamp))
@@ -355,55 +426,19 @@ class FilesystemArchiveStore:
     def add_many_report(
         self, messages: list[ArchiveMessage], *, merge_live: bool = False
     ) -> ArchiveWriteReport:
-        report = ArchiveWriteReport()
         by_scope: dict[str, list[ArchiveMessage]] = {}
         for message in messages:
             by_scope.setdefault(message.scope, []).append(message)
+        total = ArchiveWriteReport()
         for scope, incoming in by_scope.items():
             existing = self._load(scope)
-            changed = False
-            for message in incoming:
-                key = message.dedupe_key or archive_dedupe_key(
-                    message_id=message.message_id,
-                    stanza_id=message.stanza_id,
-                    archive_id=message.archive_id,
-                    timestamp=message.timestamp,
-                    sender=message.sender,
-                    role=message.role,
-                    body=message.body,
-                )
-                normalized = self._normalize_message(message, key)
-                duplicate = False
-                merged_index: int | None = None
-                for index, item in enumerate(existing):
-                    if normalized.dedupe_key and normalized.dedupe_key == item.dedupe_key:
-                        duplicate = True
-                        report.duplicate_ids.append(normalized.id)
-                        break
-                    if same_archive_message(item, normalized):
-                        if normalized.source == "mam" and item.source == "live" and merge_live:
-                            merged_index = index
-                            break
-                        if normalized.source == "live" and item.source == "mam":
-                            duplicate = True
-                            report.duplicate_ids.append(normalized.id)
-                            break
-                if duplicate:
-                    continue
-                if merged_index is not None:
-                    old_live = existing[merged_index]
-                    combined = merge_live_mam(old_live, normalized)
-                    existing[merged_index] = combined
-                    report.merged_ids.append(combined.id)
-                    changed = True
-                    continue
-                existing.append(normalized)
-                report.added_ids.append(normalized.id)
-                changed = True
-            if changed:
-                existing.sort(key=lambda item: timestamp_key(item.timestamp))
-                self._write(scope, existing)
-        return report
+            updated, report = apply_archive_batch(existing, incoming, merge_live=merge_live)
+            total.added_ids.extend(report.added_ids)
+            total.merged_ids.extend(report.merged_ids)
+            total.duplicate_ids.extend(report.duplicate_ids)
+            if report.added_ids or report.merged_ids or len(updated) != len(existing):
+                self._write(scope, updated)
+        return total
 
     def search(
         self,
