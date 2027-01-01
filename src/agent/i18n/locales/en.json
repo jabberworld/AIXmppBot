@@ -391,5 +391,13 @@
   "mam.search.status.ok": "Server MAM full-text search returned results.",
   "mam.search.status.no_hits": "Server MAM full-text search returned no hits.",
   "mam.search.status.fallback_local": "Server MAM search unavailable ({reason}); showing local archive results.",
-  "mam.search.status.error": "MAM search failed ({reason})."
+  "mam.search.status.error": "MAM search failed ({reason}).",
+  "image.too_large": "Image is too large: {size_mb} MB (limit {limit_mb} MB).",
+  "image.too_many_pixels": "Image has too many pixels and was rejected.",
+  "image.pillow_missing": "Image processing requires the optional 'vision' extra (Pillow).",
+  "image.invalid_magic": "File does not contain a supported image magic signature.",
+  "image.unsupported_image": "Unsupported image format.",
+  "image.invalid_image": "Image could not be decoded.",
+  "image.unsupported_tier": "Current model/persona does not support images (set persona tier = vision and configure llm.tiers.vision).",
+  "image.fetched": "Fetched image ({mime}, {width}x{height}, {size} bytes)."
 }

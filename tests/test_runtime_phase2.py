@@ -205,7 +205,7 @@ async def test_attachment_text_is_fenced_as_untrusted(tmp_path: Path) -> None:
     assert "/tmp/agent-att-" not in user_message
 
 
-async def test_vision_tier_when_images_and_configured(tmp_path: Path) -> None:
+async def test_vision_tier_when_images_and_configured(tmp_path) -> None:
     import httpx
 
     png = __import__("base64").b64decode(
@@ -215,12 +215,14 @@ async def test_vision_tier_when_images_and_configured(tmp_path: Path) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=png, headers={"content-type": "image/png"})
 
-    runtime, client, _, _ = _runtime(
+    _persona_dir(tmp_path / "personas", "visionary", "I see images.", tier="vision")
+    runtime, client, _, personas = _runtime(
         tmp_path,
         llm=make_config().llm.model_copy(
             update={"tiers": LLMTierConfig(vision="vision-model", standard="std")}
         ),
     )
+    personas.set_active_persona("alice@example.com", "visionary")
     runtime.attachments = AttachmentHandler(
         fetcher=SafeFetcher(client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
     )
@@ -233,6 +235,29 @@ async def test_vision_tier_when_images_and_configured(tmp_path: Path) -> None:
     # The user message carries the image data URL.
     user_message = client.calls[0][-1]
     assert user_message.images and user_message.images[0].startswith("data:image/png")
+
+
+async def test_vision_tier_rejects_images_for_standard_persona(tmp_path) -> None:
+    import httpx
+
+    png = __import__("base64").b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=png, headers={"content-type": "image/png"})
+
+    runtime, client, _, _ = _runtime(tmp_path)
+    runtime.attachments = AttachmentHandler(
+        fetcher=SafeFetcher(client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    )
+    reply = await runtime.handle_dm(
+        "alice@example.com", "what is this?", attachment_urls=["http://example.com/p.png"]
+    )
+    from agent.i18n import get_translator
+
+    assert reply is not None and get_translator().t("image.unsupported_tier") in reply
+    assert client.calls == []
 
 
 async def test_compaction_runs_and_persists_summary(tmp_path: Path) -> None:

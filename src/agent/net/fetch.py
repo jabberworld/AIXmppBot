@@ -141,11 +141,18 @@ class SafeFetcher:
         url: str,
         *,
         headers: dict[str, str] | None = None,
+        max_bytes: int | None = None,
+        timeout: float | None = None,
+        max_redirects: int | None = None,
+        allow_private: bool | None = None,
     ) -> FetchResult:
         current = url
         origin_host = ""
-        for _ in range(_MAX_REDIRECTS + 1):
-            validated = validate_public_url(current, allow_private=self.allow_private)
+        effective_private = self.allow_private if allow_private is None else allow_private
+        effective_max_bytes = self.max_bytes if max_bytes is None else max_bytes
+        redirect_limit = _MAX_REDIRECTS if max_redirects is None else max(0, max_redirects)
+        for _ in range(redirect_limit + 1):
+            validated = validate_public_url(current, allow_private=effective_private)
             if not origin_host:
                 origin_host = validated.host
             # Reject credentials in the URL: they must never reach logs or history.
@@ -155,8 +162,13 @@ class SafeFetcher:
             # Never forward credentials to a different host after a redirect.
             hop_headers = _strip_cookie_headers(headers) if validated.host == origin_host else None
             try:
+                stream_kwargs: dict[str, object] = {"headers": hop_headers}
+                if timeout is not None:
+                    stream_kwargs["timeout"] = timeout
                 async with self._client.stream(
-                    "GET", validated.url, headers=hop_headers
+                    "GET",
+                    validated.url,
+                    **stream_kwargs,  # type: ignore[arg-type]
                 ) as response:
                     self._log_request(
                         "GET", validated.url, hop_headers, status=response.status_code
@@ -167,7 +179,7 @@ class SafeFetcher:
                             raise SecurityError("Redirect without a Location header")
                         current = str(httpx.URL(validated.url).join(location))
                         continue
-                    return await self._read(response, validated.url)
+                    return await self._read(response, validated.url, max_bytes=effective_max_bytes)
             except httpx.HTTPError as exc:
                 raise SecurityError(
                     self._safe_message(f"Failed to fetch {current}: {exc}")
@@ -229,15 +241,18 @@ class SafeFetcher:
         except httpx.HTTPError as exc:
             raise SecurityError(self._safe_message(f"Failed to post to {url}: {exc}")) from exc
 
-    async def _read(self, response: httpx.Response, url: str) -> FetchResult:
+    async def _read(
+        self, response: httpx.Response, url: str, *, max_bytes: int | None = None
+    ) -> FetchResult:
+        limit = self.max_bytes if max_bytes is None else max_bytes
         content_type = response.headers.get("content-type", "").split(";", 1)[0].strip()
         chunks: list[bytes] = []
         total = 0
         truncated = False
         async for chunk in response.aiter_bytes():
             total += len(chunk)
-            if total > self.max_bytes:
-                remaining = self.max_bytes - (total - len(chunk))
+            if total > limit:
+                remaining = limit - (total - len(chunk))
                 if remaining > 0:
                     chunks.append(chunk[:remaining])
                 truncated = True

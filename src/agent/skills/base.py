@@ -36,9 +36,12 @@ class SkillResult(BaseModel):
     confirmation_required: bool = False
     confirmation_prompt: str = ""
 
+    #: Transient image data URLs returned by a tool (never persisted/logged).
+    images: list[str] = Field(default_factory=list)
+
     @classmethod
-    def success(cls, content: str, **data: Any) -> SkillResult:
-        return cls(ok=True, content=content, data=data)
+    def success(cls, content: str, *, images: list[str] | None = None, **data: Any) -> SkillResult:
+        return cls(ok=True, content=content, data=data, images=list(images or []))
 
     @classmethod
     def failure(cls, error: str) -> SkillResult:
@@ -120,6 +123,8 @@ class SkillContext:
     email_levels: dict[str, str] | None = None
     #: Email access policy service for access-management actions.
     email_access: Any | None = None
+    #: Whether the active persona/tier may receive images.
+    vision_enabled: bool = False
     #: Conversation archive/MAM service for history_recall.
     history: Any | None = None
     #: True for scheduled/webhook/trigger turns that cannot ask a user.

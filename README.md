@@ -159,9 +159,14 @@ loop with tools, and persists per-user / per-room history and memory.
   (`[skills.http_upload]`).
 - **URL fetch** (`url_fetch`) with SSRF protection (private/loopback/link-local
   and cloud-metadata addresses blocked, redirects re-validated per hop), size
-  limits and HTML→text extraction.
-- **Attachments** (XEP-0066 OOB): images → vision data URLs, text/JSON/XML →
+  limits and HTML→text extraction; image URLs can feed transient vision input.
+- **Attachments** (XEP-0066 OOB): images (PNG/JPEG/GIF/WebP/BMP/TIFF by magic
+  bytes, EXIF-stripped and resized) → transient vision data URLs only for an
+  active `tier = "vision"` persona with `[llm.tiers].vision`; text/JSON/XML →
   text, PDF → text (via optional `pypdf`); temp files cleaned after each turn.
+- **Image input**: requires optional extra `pip install -e ".[vision]"`
+  (Pillow); images are never cached on disk, archived, logged or persisted in
+  session context.
 - **Personas**: directory-based definitions with per-user resolution
   (`user → user-persona → global persona → global`), `/persona` commands,
   create/delete, per-user isolation and configurable limits.

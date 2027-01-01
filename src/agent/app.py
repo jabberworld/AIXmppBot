@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,7 @@ from agent.memory.store import DataLayout, MemoryStore
 from agent.memory.summarize import Compactor
 from agent.net.attachments import AttachmentHandler
 from agent.net.fetch import SafeFetcher
+from agent.net.images import ImageLimits
 from agent.net.upload import DEFAULT_UPLOAD_BYTES, UploadService
 from agent.nextcloud.service import NextcloudService
 from agent.nextcloud.store import NextcloudAccountStore, NextcloudStateStore
@@ -140,11 +142,20 @@ class AgentApplication:
             config.personas,
             global_dirs=global_persona_dirs or [Path("config/personas"), layout.personas_dir],
         )
+        self.image_limits = ImageLimits(
+            max_bytes=config.attachments.max_image_size_mb * 1024 * 1024,
+            max_dimension=config.attachments.image_max_dimension,
+            max_images=config.attachments.max_images_per_message,
+            timeout=config.attachments.image_timeout,
+            max_redirects=config.attachments.image_max_redirects,
+            allow_private=config.attachments.allow_private,
+        )
         self.attachments = (
             AttachmentHandler(
                 fetcher=self.fetcher,
                 max_size_mb=config.attachments.max_size_mb,
                 temp_dir=config.attachments.temp_dir or None,
+                image_limits=self.image_limits,
             )
             if config.attachments.enabled
             else None
@@ -536,9 +547,15 @@ class AgentApplication:
             # url_fetch may reach any public host (SSRF still applies); a deployment
             # can narrow this via [skills.capabilities.url_fetch] without code changes.
             max_chars = int(url_fetch_config.get("max_chars", 12000) or 12000)
+            url_fetch_limits = self.image_limits
+            if "allow_private" in url_fetch_config:
+                url_fetch_limits = replace(
+                    self.image_limits,
+                    allow_private=bool(url_fetch_config["allow_private"]),
+                )
             self._register_with_defaults(
                 registry,
-                UrlFetchSkill(self.fetcher, max_chars=max_chars),
+                UrlFetchSkill(self.fetcher, max_chars=max_chars, image_limits=url_fetch_limits),
                 [CapabilityGrant.parse("network")],
             )
 

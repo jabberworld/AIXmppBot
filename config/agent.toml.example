@@ -143,6 +143,13 @@ enabled = true
 max_size_mb = 25
 download_timeout = 30.0
 # temp_dir = "/tmp/agent-attachments"   # defaults to a fresh system temp dir
+# Image inputs require the optional extra: pip install -e ".[vision]" (Pillow).
+max_image_size_mb = 10
+max_images_per_message = 4
+image_timeout = 15.0
+image_max_redirects = 3
+image_max_dimension = 1568
+allow_private = false                # true only for explicit LAN/self-hosted images
 
 [skills]
 # Empty list exposes every registered skill. List names to narrow the surface.
@@ -180,6 +187,8 @@ rooms = []
 enabled = true
 # Default/upper bound for extracted text per fetch (500..60000 characters).
 max_chars = 12000
+# Optional override for image URLs; defaults to [attachments].allow_private.
+# allow_private = false
 
 [skills.web_search]
 # Requires a provider API key. Tavily: https://tavily.com

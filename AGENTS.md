@@ -230,6 +230,14 @@ errors, so regressions should be treated as failures.
   needed for account setup/removal and access management, defaults to
   owner+admin, and is not required for a data write when the level is `full`.
   Notes API attachments (v1.4) are staged.
+- Image input (`agent/net/images.py`) uses optional Pillow (`[vision]` extra):
+  magic-byte gate, EXIF orientation, metadata-stripped re-encode, bounded
+  resize (`image_max_dimension`) and per-message count/size limits. OOB
+  attachments and `url_fetch` produce transient data URLs only; runtime accepts
+  them only with strict `persona.tier == "vision"` and `llm.tiers.vision`.
+  Images are never written to disk/MAM/session/logs and are not base64-logged;
+  URLs for images use `[attachments].allow_private` (overridable per
+  `[skills.url_fetch].allow_private`).
 - `upload_text_file` (XEP-0363) accepts only generated UTF-8 text (no paths/URLs),
   caps size by config and server `max-file-size`, checks filename/content-type/
   secrets, performs PUT via `SafeFetcher`, and delivers an OOB URL in the current

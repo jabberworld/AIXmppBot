@@ -210,6 +210,7 @@ class AgentRuntime:
         email_access: EmailAccessPolicy | None = None,
         known_room_hats: tuple[tuple[str, str], ...] = (),
         unattended: bool = False,
+        vision_enabled: bool = False,
         agent_depth: int = 0,
         allowed_skills: set[str] | None = None,
         agent_data: dict[str, object] | None = None,
@@ -250,6 +251,7 @@ class AgentRuntime:
             email_access=email_access,
             known_room_hats=known_room_hats,
             unattended=unattended,
+            vision_enabled=vision_enabled,
             credential_store=self.credentials,
             personas=self.personas,
             subagents=self.subagents,
@@ -1037,8 +1039,9 @@ class AgentRuntime:
             tier = persona.tier or "standard"
             persona_max_tokens = persona.max_tokens_per_message
 
-        if images and self._has_tier("vision"):
-            tier = "vision"
+        vision_enabled = tier == "vision" and self._has_tier("vision")
+        if images and not vision_enabled:
+            return LoopOutcome(content=self.translator.t("image.unsupported_tier"))
 
         long_term_memory = self._long_term_memory(jid, room, pm_identity)
         if self.mam_service is not None:
@@ -1084,6 +1087,7 @@ class AgentRuntime:
             tier=tier,
             max_tokens=max_tokens,
             quota=quota_guard,
+            max_images=self.config.attachments.max_images_per_message,
         )
         effective_actor_jid = actor_jid or jid
         is_dev = self.authorizer.is_dev(effective_actor_jid)
@@ -1139,6 +1143,7 @@ class AgentRuntime:
             email_access=email_policy,
             known_room_hats=known_room_hats,
             unattended=unattended,
+            vision_enabled=vision_enabled,
             allowed_skills=allowed,
             agent_data={"quota_guard": quota_guard},
         )

@@ -399,6 +399,12 @@ class AttachmentsConfig(BaseModel):
     max_size_mb: int = 25
     download_timeout: float = 30.0
     temp_dir: str = ""
+    max_image_size_mb: int = 10
+    max_images_per_message: int = 4
+    image_timeout: float = 15.0
+    image_max_redirects: int = 3
+    image_max_dimension: int = 1568
+    allow_private: bool = False
 
 
 class SkillsConfig(BaseModel):

@@ -203,6 +203,7 @@ class SkillRegistry:
             error=context.redact(result.error) if result.error else None,
             confirmation_required=result.confirmation_required,
             confirmation_prompt=context.redact(result.confirmation_prompt),
+            images=list(result.images),
         )
 
 

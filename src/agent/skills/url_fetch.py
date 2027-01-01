@@ -12,6 +12,14 @@ from typing import Any
 from agent.errors import AgentError
 from agent.net.extract import decode_bytes, html_to_text, pretty_json
 from agent.net.fetch import SafeFetcher
+from agent.net.images import (
+    ImageError,
+    ImageLimits,
+    detect_image_mime,
+    image_error_text,
+    looks_like_image_hint,
+    process_image_bytes,
+)
 from agent.security.injection import wrap_untrusted
 from agent.skills.base import BaseSkill, SkillContext, SkillResult
 
@@ -34,9 +42,11 @@ class UrlFetchSkill(BaseSkill):
         fetcher: SafeFetcher,
         *,
         max_chars: int = _DEFAULT_OUTPUT_CHARS,
+        image_limits: ImageLimits | None = None,
     ) -> None:
         self.fetcher = fetcher
         self.max_chars = max(_MIN_OUTPUT_CHARS, min(_MAX_OUTPUT_CHARS, int(max_chars)))
+        self.image_limits = image_limits or ImageLimits()
         self.schema = {
             "type": "object",
             "properties": {
@@ -72,12 +82,65 @@ class UrlFetchSkill(BaseSkill):
             return SkillResult.failure(f"URL fetch denied: {exc}")
 
         try:
-            result = await self.fetcher.fetch(url)
+            result = await self.fetcher.fetch(
+                url,
+                max_bytes=max(self.fetcher.max_bytes, self.image_limits.max_bytes),
+                timeout=self.image_limits.timeout,
+                max_redirects=self.image_limits.max_redirects,
+                allow_private=self.image_limits.allow_private,
+            )
         except AgentError as exc:
             return SkillResult.failure(f"URL fetch rejected or failed: {exc}")
 
         if result.status_code >= 400:
             return SkillResult.failure(f"Fetching {url} returned HTTP {result.status_code}.")
+
+        detected = detect_image_mime(result.body)
+        image_hint = detected is not None or looks_like_image_hint(url, result.content_type)
+        if image_hint:
+            if not context.vision_enabled:
+                from agent.i18n import get_translator
+
+                return SkillResult.failure(get_translator().t("image.unsupported_tier"))
+            if result.truncated:
+                return SkillResult.failure(
+                    image_error_text(
+                        ImageError(
+                            "too_large",
+                            size_mb=f">{self.image_limits.max_bytes / (1024 * 1024):.2f}",
+                            limit_mb=f"{self.image_limits.max_bytes / (1024 * 1024):.1f}",
+                        )
+                    )
+                )
+            if detected is None:
+                return SkillResult.failure(image_error_text(ImageError("invalid_magic")))
+            try:
+                processed = process_image_bytes(
+                    result.body,
+                    limits=self.image_limits,
+                    content_type=result.content_type,
+                )
+            except ImageError as exc:
+                return SkillResult.failure(image_error_text(exc))
+            from agent.i18n import get_translator
+
+            tr = get_translator()
+            return SkillResult.success(
+                tr.t(
+                    "image.fetched",
+                    mime=processed.mime,
+                    width=processed.width,
+                    height=processed.height,
+                    size=processed.processed_size,
+                ),
+                url=result.url,
+                mime=processed.mime,
+                original_size=processed.original_size,
+                processed_size=processed.processed_size,
+                width=processed.width,
+                height=processed.height,
+                images=[processed.data_url],
+            )
 
         if result.is_text:
             raw = decode_bytes(result.body, result.content_type)

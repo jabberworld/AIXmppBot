@@ -153,7 +153,7 @@ runtime/       авторизация → сессии → команды → ag
 | MariaDB backend | 🚧 | future |
 | Memory FTS/embeddings | 🚧 | future |
 | OpenAI/Anthropic/Ollama | ✅ | `[llm]` |
-| Tiers / vision | ✅ | `[llm.tiers]` |
+| Tiers / vision-ввод изображений | ✅ | `[llm.tiers]`, `[attachments]`, extra `[vision]` |
 | web_search, url_fetch | ✅ | `[skills.web_search]` |
 | HTTP Upload (`upload_text_file`, XEP-0363) | ✅ | `[skills.http_upload]` |
 | GitHub read-only | ✅ | `[skills.github]` |
@@ -297,13 +297,34 @@ ignore_nicks = ["owner", "admin"]
 enabled = true
 max_size_mb = 25
 download_timeout = 30.0
+max_image_size_mb = 10
+max_images_per_message = 4
+image_timeout = 15.0
+image_max_redirects = 3
+image_max_dimension = 1568
+allow_private = false
 # temp_dir = "/tmp/agent-attachments"
 ```
 
-- Картинки → vision data URL.
+- Картинки (PNG/JPEG/GIF/WebP/BMP/TIFF по magic bytes) → временный vision
+  data URL только в памяти. Изображения не кэшируются на диске и не пишутся
+  в сессию, MAM/архив, логи или память. EXIF/ICC/комментарии удаляются,
+  поворот по EXIF применяется, большая сторона уменьшается до
+  `image_max_dimension`.
+- Требуется optional extra: `pip install -e ".[vision]"` (Pillow). Без него
+  агент возвращает локализованную ошибку, а не падает.
+- Изображения принимаются только при **строгом** vision-тире: активная
+  persona должна иметь `tier = "vision"`, а `[llm.tiers].vision` быть задан.
+  Автопереключения нет; иначе локальная ошибка без вызова LLM.
+- `max_images_per_message` ограничивает число изображений за сообщение/ход
+  (лишние пропускаются со счётчиком); `url_fetch` добавляет изображения в
+  тот же transient-контекст следующего LLM-вызова и не сохраняет их в
+  транскрипт.
 - Текст/JSON/XML → текст.
 - PDF → текст через optional `pypdf` (если установлен).
-- Скачивание идёт через SSRF-защищённый `SafeFetcher`; временные файлы удаляются.
+- Скачивание идёт через SSRF-защищённый `SafeFetcher`;
+  `allow_private` по умолчанию `false`, для `url_fetch` можно переопределить
+  в `[skills.url_fetch]`. Временные файлы (только для текста/PDF) удаляются.
 
 ## Команды и права
 
@@ -616,7 +637,7 @@ tier нужен, и router превращает его в пару `(прова�
 | `light` | compaction контекста; quota fallback `fallback_light` |
 | `standard` | обычный диалог, если persona не выбрала другой tier |
 | `heavy` | persona, которой явно назначен `tier = "heavy"` |
-| `vision` | запрос с изображениями, **если** tier `vision` задан |
+| `vision` | только persona с явным `tier = "vision"` (и заданным `llm.tiers.vision`); изображения при другом tier отклоняются |
 
 Автоматической классификации задач («перевод → light», «сложный research →
 heavy») нет: tier выбирается persona/подсистемой/конфигом.
@@ -628,7 +649,7 @@ heavy») нет: tier выбирается persona/подсистемой/кон
 | Обычный DM/MUC | persona.tier → `standard` → `llm.model` |
 | Persona без tier | `standard` → `llm.model` |
 | Компакция | `light` → `llm.model` |
-| Картинки | `vision`, если задан; иначе текущий tier (persona/standard) |
+| Картинки/vision-ввод | только persona.tier = `vision` и настроенный `llm.tiers.vision`; иначе локальная ошибка |
 | Sub-agent | `[llm.agents.<id>].model` → persona.tier → `standard` → `llm.model` |
 | Quota `fallback_light` | `light`; если tier не задан, quota отклоняет запрос |
 
@@ -771,8 +792,9 @@ heavy = "openai:gpt-4o"   # нужен OPENAI_API_KEY
   указывает на OpenAI/Anthropic.
 - `--check-config` проверяет структуру, но не показывает эффективный tier;
   сверяйте `[llm.tiers]` вручную.
-- Пустой `vision` — изображения уйдут в текущий tier; это может быть
-  нежелательно для моделей без vision.
+- Пустой `llm.tiers.vision` — изображения отклоняются локализованной ошибкой;
+  автоматического fallback на standard нет. Для vision-ввода назначьте
+  persona `tier = "vision"` и установите optional extra `.[vision]`.
 
 ## Skills
 
@@ -783,7 +805,8 @@ execute → redact`.
 
 - `memory_store`, `memory_recall` — долговременная память.
 - `web_search` — Tavily/Perplexity; ключ через credential guard.
-- `url_fetch` — SSRF-защищённое скачивание и извлечение текста.
+- `url_fetch` — SSRF-защищённое скачивание и извлечение текста; изображения
+  по magic bytes передаются как transient vision data URL (см. `[attachments]`).
 - `persona_create` — создание persona из описания роли.
 
 ### GitHub (read-only)
@@ -1645,6 +1668,12 @@ C2S-режиме и проверяет, что сессия действител
 | `enabled` | `true` | Обрабатывать OOB-вложения |
 | `max_size_mb` | `25` | Лимит размера |
 | `download_timeout` | `30.0` | Таймаут скачивания |
+| `max_image_size_mb` | `10` | Лимит размера изображения (1–100) |
+| `max_images_per_message` | `4` | Лимит изображений на сообщение/ход (1–20) |
+| `image_timeout` | `15.0` | Таймаут загрузки изображения (1–120 с) |
+| `image_max_redirects` | `3` | Максимум redirect-хопов изображения (0–10) |
+| `image_max_dimension` | `1568` | Максимальная сторона после resize (256–4096) |
+| `allow_private` | `false` | Разрешить LAN/private URL для изображений |
 | `temp_dir` | `""` | Каталог временных файлов; пусто = system temp |
 
 ### `[skills]`
@@ -1664,6 +1693,7 @@ C2S-режиме и проверяет, что сессия действител
 | --- | --- | --- |
 | `enabled` | `true` | Регистрировать skill; `false` полностью убирает его |
 | `max_chars` | `12000` | Лимит извлечённого текста на fetch (500–60000); ограничивает и аргумент `max_chars` |
+| `allow_private` | из `[attachments]` | Разрешить image URL на LAN/private адреса |
 
 Ограничения по хостам по-прежнему задаются через `[skills.capabilities.url_fetch]`.
 

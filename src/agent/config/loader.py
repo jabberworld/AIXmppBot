@@ -149,6 +149,7 @@ def _cross_validate(config: AppConfig) -> None:
 
         load_rest_definitions(config.skills.rest)
 
+    _cross_validate_attachments(config)
     _cross_validate_url_fetch(config)
     _cross_validate_http_upload(config)
     _cross_validate_nextcloud(config)
@@ -242,6 +243,24 @@ def _cross_validate_http_upload(config: AppConfig) -> None:
             raise ConfigError("skills.http_upload.timeout must be a positive number.")
 
 
+def _cross_validate_attachments(config: AppConfig) -> None:
+    att = config.attachments
+    if isinstance(att.max_size_mb, bool) or not 1 <= att.max_size_mb <= 200:
+        raise ConfigError("attachments.max_size_mb must be between 1 and 200.")
+    if isinstance(att.max_image_size_mb, bool) or not 1 <= att.max_image_size_mb <= 100:
+        raise ConfigError("attachments.max_image_size_mb must be between 1 and 100.")
+    if isinstance(att.max_images_per_message, bool) or not 1 <= att.max_images_per_message <= 20:
+        raise ConfigError("attachments.max_images_per_message must be between 1 and 20.")
+    if att.image_max_dimension < 256 or att.image_max_dimension > 4096:
+        raise ConfigError("attachments.image_max_dimension must be between 256 and 4096.")
+    if isinstance(att.image_timeout, bool) or not 1 <= att.image_timeout <= 120:
+        raise ConfigError("attachments.image_timeout must be between 1 and 120.")
+    if isinstance(att.image_max_redirects, bool) or not 0 <= att.image_max_redirects <= 10:
+        raise ConfigError("attachments.image_max_redirects must be between 0 and 10.")
+    if not isinstance(att.allow_private, bool):
+        raise ConfigError("attachments.allow_private must be a boolean.")
+
+
 def _cross_validate_url_fetch(config: AppConfig) -> None:
     raw = config.skills.url_fetch
     if not raw:
@@ -255,6 +274,8 @@ def _cross_validate_url_fetch(config: AppConfig) -> None:
             raise ConfigError(
                 "skills.url_fetch.max_chars must be an integer between 500 and 60000."
             )
+    if "allow_private" in raw and not isinstance(raw["allow_private"], bool):
+        raise ConfigError("skills.url_fetch.allow_private must be a boolean.")
 
 
 def _cross_validate_mcp(config: AppConfig) -> None:

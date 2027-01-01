@@ -391,5 +391,13 @@
   "mam.search.status.ok": "Серверный полнотекстовый поиск MAM вернул результаты.",
   "mam.search.status.no_hits": "Серверный полнотекстовый поиск MAM не нашёл сообщений.",
   "mam.search.status.fallback_local": "Серверный поиск MAM недоступен ({reason}); показаны результаты локального архива.",
-  "mam.search.status.error": "Ошибка поиска MAM ({reason})."
+  "mam.search.status.error": "Ошибка поиска MAM ({reason}).",
+  "image.too_large": "Изображение слишком большое: {size_mb} МБ (лимит {limit_mb} МБ).",
+  "image.too_many_pixels": "В изображении слишком много пикселей; оно отклонено.",
+  "image.pillow_missing": "Для обработки изображений нужен optional extra 'vision' (Pillow).",
+  "image.invalid_magic": "Файл не содержит поддерживаемой сигнатуры изображения.",
+  "image.unsupported_image": "Неподдерживаемый формат изображения.",
+  "image.invalid_image": "Не удалось декодировать изображение.",
+  "image.unsupported_tier": "Текущая модель/персона не поддерживает изображения (нужен tier = vision и настроенный llm.tiers.vision).",
+  "image.fetched": "Изображение получено ({mime}, {width}x{height}, {size} байт)."
 }
