@@ -27,6 +27,8 @@ ALLOWED_CONTENT_TYPES = (
     "text/csv",
     "application/json",
 )
+#: Binary MIME types accepted only by the internal generated-image upload path.
+ALLOWED_GENERATED_IMAGE_TYPES = ("image/png",)
 MAX_FILENAME_CHARS = 120
 MIN_UPLOAD_BYTES = 64 * 1024
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
@@ -101,9 +103,57 @@ class UploadService:
         data = content.encode("utf-8")
         if len(data) > self.max_bytes:
             raise UploadError("too_large", size=len(data), limit=self.max_bytes)
+        return await self._put_bytes(
+            filename=name,
+            data=data,
+            mime=mime,
+            ensure_network=ensure_network,
+        )
 
+    async def upload_generated_image(
+        self,
+        *,
+        filename: str,
+        content: bytes,
+        content_type: str = "image/png",
+        max_bytes: int | None = None,
+        ensure_network: Callable[[str], None] | None = None,
+    ) -> UploadedFile:
+        """Upload a server-generated PNG (internal renderer path only).
+
+        This is deliberately separate from :meth:`upload_text`: the text tool's
+        MIME allowlist and secret checks remain unchanged, and the renderer never
+        sends bytes through the model.
+        """
+        name = validate_filename(filename)
+        mime = content_type.strip().lower()
+        if mime not in ALLOWED_GENERATED_IMAGE_TYPES:
+            raise UploadError("unsupported_type")
+        if not isinstance(content, (bytes, bytearray)) or not content:
+            raise UploadError("empty")
+        data = bytes(content)
+        limit = (
+            MAX_UPLOAD_BYTES if max_bytes is None else min(MAX_UPLOAD_BYTES, max(1, int(max_bytes)))
+        )
+        if len(data) > limit:
+            raise UploadError("too_large", size=len(data), limit=limit)
+        return await self._put_bytes(
+            filename=name,
+            data=data,
+            mime=mime,
+            ensure_network=ensure_network,
+        )
+
+    async def _put_bytes(
+        self,
+        *,
+        filename: str,
+        data: bytes,
+        mime: str,
+        ensure_network: Callable[[str], None] | None,
+    ) -> UploadedFile:
         slot = await self.slot_requester.request_upload_slot(
-            filename=name, size=len(data), content_type=mime
+            filename=filename, size=len(data), content_type=mime
         )
         self._validate_slot_url(slot.put_url)
         self._validate_slot_url(slot.get_url)
@@ -125,16 +175,16 @@ class UploadService:
                 if any(word in text for word in ("redirect", "credential", "refusing"))
                 else "network_failed"
             )
-            log.warning("Upload PUT %s failed: %s", name, type(exc).__name__)
+            log.warning("Upload PUT %s failed: %s", filename, type(exc).__name__)
             raise UploadError(code) from exc
         except Exception as exc:  # noqa: BLE001 - network/transport failure
-            log.warning("Upload PUT %s failed: %s", name, type(exc).__name__)
+            log.warning("Upload PUT %s failed: %s", filename, type(exc).__name__)
             raise UploadError("network_failed") from exc
         if not 200 <= result.status_code < 300:
             raise UploadError("server_failed", status=result.status_code)
         return UploadedFile(
             url=slot.get_url,
-            filename=name,
+            filename=filename,
             content_type=mime,
             size=len(data),
         )

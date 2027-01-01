@@ -119,6 +119,7 @@ class AgentRuntime:
         self.email_service: Any | None = None
         self.mam_service: Any | None = None
         self.upload_service: Any | None = None
+        self.render_service: Any | None = None
         #: App-owned callback for uploaded OOB files: (jid, room_jid, pm_nick, url, filename).
         self.file_delivery_provider: (
             Callable[[str, str | None, str, str, str], Awaitable[bool]] | None
@@ -263,6 +264,7 @@ class AgentRuntime:
             nextcloud=getattr(self, "nextcloud_service", None),
             history=getattr(self, "mam_service", None),
             uploader=getattr(self, "upload_service", None),
+            renderer=getattr(self, "render_service", None),
             deliver_file=deliver_file,
             agent_depth=agent_depth,
             allowed_skills=allowed_skills,

@@ -102,6 +102,8 @@ class SkillContext:
     nextcloud: Any | None = None
     #: HTTP upload service for ``upload_text_file``.
     uploader: Any | None = None
+    #: Render service for ``render_schematic`` / ``render_diagram``.
+    renderer: Any | None = None
     #: Narrow callback to send an uploaded OOB file to the current chat.
     deliver_file: Callable[[str, str], Awaitable[bool]] | None = None
     #: Private MUC conversation identity/nick for PM handling.

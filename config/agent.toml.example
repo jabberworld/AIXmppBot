@@ -220,6 +220,31 @@ allow_private = false
 allow_public_rooms = false
 timeout = 30.0
 
+[skills.render]
+# PNG rendering of electrical schematics (schemdraw) and Graphviz diagrams.
+# Requires optional extra: pip install -e ".[render]" and the system graphviz
+# package (`dot`). Schematic rendering additionally needs a working user
+# systemd-run sandbox and fails closed without it.
+enabled = true
+schematic_enabled = true
+diagram_enabled = true
+allow_public_rooms = false
+deliver_oob = false
+max_output_bytes = 5242880     # hard max 5 MiB
+max_dimension = 4000
+max_source_bytes = 200000
+schematic_timeout = 20.0
+diagram_timeout = 15.0
+upload_timeout = 30.0
+schematic_max_elements = 200
+diagram_max_nodes = 300
+diagram_max_edges = 600
+diagram_max_input_bytes = 200000
+diagram_dpi = 150
+schematic_dpi = 200
+cache_max_entries = 256
+font = "DejaVu Sans"
+
 [skills.nextcloud]
 # Nextcloud CardDAV/CalDAV/Notes accounts are configured from DM or PM.
 enabled = false

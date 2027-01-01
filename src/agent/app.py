@@ -125,6 +125,7 @@ class AgentApplication:
         self.mam: MamService | None = None
         self.upload_service: UploadService | None = None
         self.upload_fetcher: SafeFetcher | None = None
+        self.render_service: Any = None
         store = self.storage.sessions
         router = LLMRouter(config.llm)
         policy = CapabilityPolicy.from_config(config.skills.capabilities)
@@ -418,6 +419,7 @@ class AgentApplication:
             )
             if "upload_text_file" in self.skill_state.disabled:
                 self.skills.set_enabled("upload_text_file", False)
+        self._setup_render_skills()
         from agent.skills.schedule import ScheduleTaskSkill
 
         self.skills.register(
@@ -525,6 +527,53 @@ class AgentApplication:
                 value = skill_config.get(key)
                 if isinstance(value, str):
                     self.redactor.register(value)
+
+    def _setup_render_skills(self) -> None:
+        from agent.render.graphviz import GraphvizRenderer
+        from agent.render.models import RenderSettings
+        from agent.render.sandbox import SchematicRenderer
+        from agent.render.service import RenderService
+        from agent.skills.render import RenderDiagramSkill, RenderSchematicSkill
+
+        settings = RenderSettings.from_mapping(self.config.skills.render)
+        if not settings.enabled:
+            return
+        if self.upload_service is None:
+            log.warning("Render skills are enabled but HTTP Upload is unavailable")
+            return
+        schematic_renderer = SchematicRenderer(settings)
+        diagram_renderer = GraphvizRenderer(settings)
+        self.render_service = RenderService(
+            settings=settings,
+            uploader=self.upload_service,
+            schematic_renderer=schematic_renderer,
+            diagram_renderer=diagram_renderer,
+        )
+        self.runtime.render_service = self.render_service
+        if settings.schematic_enabled:
+            self._register_with_defaults(
+                self.skills,
+                RenderSchematicSkill(settings),
+                [
+                    CapabilityGrant.parse("render"),
+                    CapabilityGrant.parse("network"),
+                    CapabilityGrant.parse("xmpp"),
+                ],
+            )
+            if "render_schematic" in self.skill_state.disabled:
+                self.skills.set_enabled("render_schematic", False)
+        if settings.diagram_enabled:
+            self._register_with_defaults(
+                self.skills,
+                RenderDiagramSkill(settings),
+                [
+                    CapabilityGrant.parse("render"),
+                    CapabilityGrant.parse("network"),
+                    CapabilityGrant.parse("xmpp"),
+                ],
+            )
+            if "render_diagram" in self.skill_state.disabled:
+                self.skills.set_enabled("render_diagram", False)
 
     def _register_skills(self, registry: SkillRegistry) -> None:
         from agent.skills.github import GitHubSkill

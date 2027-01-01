@@ -152,6 +152,7 @@ def _cross_validate(config: AppConfig) -> None:
     _cross_validate_attachments(config)
     _cross_validate_url_fetch(config)
     _cross_validate_http_upload(config)
+    _cross_validate_render(config)
     _cross_validate_nextcloud(config)
     _cross_validate_email(config)
     _cross_validate_mam(config)
@@ -241,6 +242,49 @@ def _cross_validate_http_upload(config: AppConfig) -> None:
         value = raw["timeout"]
         if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
             raise ConfigError("skills.http_upload.timeout must be a positive number.")
+
+
+def _cross_validate_render(config: AppConfig) -> None:
+    raw = config.skills.render
+    if not raw:
+        return
+    for key in (
+        "enabled",
+        "schematic_enabled",
+        "diagram_enabled",
+        "allow_public_rooms",
+        "deliver_oob",
+    ):
+        if key in raw and not isinstance(raw[key], bool):
+            raise ConfigError(f"skills.render.{key} must be a boolean.")
+    ranges: dict[str, tuple[int, int]] = {
+        "max_output_bytes": (1, 5 * 1024 * 1024),
+        "max_dimension": (1, 4000),
+        "max_source_bytes": (1024, 1_000_000),
+        "schematic_max_elements": (1, 1000),
+        "diagram_max_nodes": (1, 1000),
+        "diagram_max_edges": (1, 2000),
+        "diagram_max_input_bytes": (1024, 1_000_000),
+        "diagram_dpi": (72, 600),
+        "schematic_dpi": (72, 600),
+        "cache_max_entries": (0, 10000),
+    }
+    for key, (low, high) in ranges.items():
+        if key not in raw:
+            continue
+        value = raw[key]
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise ConfigError(f"skills.render.{key} must be an integer between {low} and {high}.")
+    for key in ("schematic_timeout", "diagram_timeout", "upload_timeout"):
+        if key not in raw:
+            continue
+        value = raw[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 1 <= value <= 120:
+            raise ConfigError(f"skills.render.{key} must be a number between 1 and 120.")
+    if "font" in raw:
+        font = raw["font"]
+        if not isinstance(font, str) or not font.strip() or len(font) > 120:
+            raise ConfigError("skills.render.font must be a non-empty string up to 120 characters.")
 
 
 def _cross_validate_attachments(config: AppConfig) -> None:

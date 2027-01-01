@@ -19,6 +19,7 @@ class Capability(StrEnum):
     SCHEDULE = "schedule"
     STATE = "state"
     XMPP = "xmpp"
+    RENDER = "render"
 
 
 def normalize_network_target(target: str) -> str:

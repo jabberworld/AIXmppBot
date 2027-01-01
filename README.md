@@ -157,6 +157,12 @@ loop with tools, and persists per-user / per-room history and memory.
   via XEP-0363 and delivered as XEP-0066 OOB attachments; SSRF-checked PUT,
   size/content-type/filename limits, secret refusal and localized error reasons
   (`[skills.http_upload]`).
+- **Schematic and diagram rendering** (`render_schematic`, `render_diagram`):
+  model-written schemdraw code runs in a `systemd-run` sandbox with an import
+  whitelist and no network; declarative Graphviz DOT is sanitized before `dot`.
+  Both render PNG to white-background images, upload them via XEP-0363 and
+  return a link with dimensions, DPI, size and per-session cache (`[skills.render]`,
+  optional `[render]` extra, Graphviz `dot`; SVG staged for later).
 - **URL fetch** (`url_fetch`) with SSRF protection (private/loopback/link-local
   and cloud-metadata addresses blocked, redirects re-validated per hop), size
   limits and HTML→text extraction; image URLs can feed transient vision input.
@@ -210,7 +216,9 @@ python3.13 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 ```
 
-Optional extras: `.[ollama]`, `.[mcp]`, `.[rag]`, `.[webhooks]`.
+Optional extras: `.[ollama]`, `.[mcp]`, `.[rag]`, `.[vision]`, `.[render]`,
+`.[webhooks]`. Rendering diagrams also requires the system Graphviz package
+(`dot`) and, for schemdraw, a working user `systemd-run` sandbox.
 
 ## Configuration
 

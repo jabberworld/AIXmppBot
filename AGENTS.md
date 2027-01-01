@@ -238,6 +238,16 @@ errors, so regressions should be treated as failures.
   Images are never written to disk/MAM/session/logs and are not base64-logged;
   URLs for images use `[attachments].allow_private` (overridable per
   `[skills.url_fetch].allow_private`).
+- Render tools (`agent/render/`, `skills/render.py`) produce PNG only (SVG
+  staged): `render_schematic` executes model-written schemdraw code only in a
+  fail-closed `systemd-run --user` sandbox with AST import whitelist and
+  `PrivateNetwork`; `render_diagram` sanitizes DOT before `dot` (no `image=`,
+  `href`/`URL`, `fontpath`, `shapefile`, DOCTYPE/ENTITY, HTML links) and limits
+  nodes/edges/input. Both upload through `UploadService.upload_generated_image`
+  (separate from the text MIME whitelist), generate filenames themselves, cache
+  URLs per session without storing bytes/source, and return links (OOB off by
+  default). `skills.render` limits/allow_public_rooms; `schemdraw` is pinned in
+  the optional `[render]` extra; Graphviz `dot` is a system package.
 - `upload_text_file` (XEP-0363) accepts only generated UTF-8 text (no paths/URLs),
   caps size by config and server `max-file-size`, checks filename/content-type/
   secrets, performs PUT via `SafeFetcher`, and delivers an OOB URL in the current

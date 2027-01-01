@@ -64,7 +64,9 @@ password = "${XMPP_PASSWORD}"
 api_key = "${LLM_API_KEY}"
 ```
 
-Опциональные extras: `.[ollama]`, `.[mcp]`, `.[rag]`, `.[webhooks]`.
+Опциональные extras: `.[ollama]`, `.[mcp]`, `.[rag]`, `.[vision]`,
+`.[render]`, `.[webhooks]`. Для `[render]` также нужен системный пакет
+Graphviz (`apt install graphviz`, команда `dot`).
 
 ## Конфигурация: основы
 
@@ -156,6 +158,7 @@ runtime/       авторизация → сессии → команды → ag
 | Tiers / vision-ввод изображений | ✅ | `[llm.tiers]`, `[attachments]`, extra `[vision]` |
 | web_search, url_fetch | ✅ | `[skills.web_search]` |
 | HTTP Upload (`upload_text_file`, XEP-0363) | ✅ | `[skills.http_upload]` |
+| Рендер схем/диаграмм PNG (`render_schematic`, `render_diagram`) | ✅ | `[skills.render]`, extra `[render]`, `dot` |
 | GitHub read-only | ✅ | `[skills.github]` |
 | TTRSS | ✅ | `[skills.ttrss]` |
 | Nextcloud CardDAV/CalDAV (`VEVENT`, `VTODO`, RRULE) | ✅ | `[skills.nextcloud]` |
@@ -1082,6 +1085,66 @@ timeout = 30.0
 - Сценарий: `ttrss(unread_digest)`/`nextcloud(birthdays)` → модель формирует
   текст → `upload_text_file("birthdays.txt", content)`.
 
+### Рендер схем и диаграмм (`render_schematic`, `render_diagram`)
+
+Статус: ✅ для PNG; SVG отложен (см. ниже).
+
+```toml
+[skills.render]
+enabled = true
+schematic_enabled = true
+diagram_enabled = true
+allow_public_rooms = false
+deliver_oob = false
+max_output_bytes = 5242880
+max_dimension = 4000
+max_source_bytes = 200000
+schematic_timeout = 20.0
+diagram_timeout = 15.0
+upload_timeout = 30.0
+schematic_max_elements = 200
+diagram_max_nodes = 300
+diagram_max_edges = 600
+diagram_max_input_bytes = 200000
+diagram_dpi = 150
+schematic_dpi = 200
+cache_max_entries = 256
+font = "DejaVu Sans"
+```
+
+Установка: `pip install -e ".[render]"` (Pillow + зафиксированный
+`schemdraw[matplotlib]==0.23`) и `apt install graphviz` (бинарник `dot`).
+Для schemdraw обязателен рабочий `systemd-run --user`; при его отсутствии
+инструмент возвращает ошибку и не запускает код напрямую.
+
+- `render_schematic(source, format="png")` — исполняет schemdraw-скрипт в
+  изолированном `systemd-run`-процессе (`DynamicUser`, `PrivateNetwork`,
+  `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `MemoryMax=512M`,
+  `CPUQuota=50%`), с AST-белым списком импортов (`schemdraw`, `matplotlib`,
+  `math`), без сети и без доступа к пользовательским файлам.
+- `render_diagram(source, format="png", engine="dot")` — DOT-исходник
+  проходит санитизацию до запуска `dot`: запрещены `image`, `shapefile`,
+  `fontpath`, `fontnames`, `href`, `URL`, `target`, `stylesheet`, HTML
+  `<IMG>`/`<A>`, `DOCTYPE`/`ENTITY`, `<script>` и `on*`. Лимиты: 300 узлов,
+  600 рёбер, вход 200 КБ, 15 с, 512 МБ; движок только `dot`.
+- Оба инструмента возвращают `url`, `mime`, `width`, `height`, `bytes`,
+  `cached`; по умолчанию в чат уходит **ссылка**, без OOB-вложения
+  (`deliver_oob = false`). Публичные комнаты отключены по умолчанию.
+- Имя файла генерируется сервером как `<schematic|diagram>-<8hex>.png`;
+  модель не задаёт путь, имя или URL. Файлы не перезаписываются; в пределах
+  сессии одинаковый исходник даёт тот же URL и `cached=true` (in-memory
+  LRU-кэш без хранения байтов/исходника).
+- PNG: белый фон без прозрачности, schemdraw DPI ≥ 200, Graphviz DPI ≥ 150;
+  холст ≤ 4000×4000, файл ≤ 5 МБ; пустой/битый результат и таймаут — ошибка
+  без ссылки. STDOUT-байты и содержимое исходника не попадают в логи,
+  сессию или LLM; логируются только SHA-256 исходника, формат, размеры,
+  байты и URL.
+- Ошибки локализованы (`render.error.*`); ошибки загрузки используют
+  `upload.error.*`.
+- **SVG пока не реализован** (осознанно отложен): `format="svg"` отклоняется
+  схемой аргументов/ошибкой `unsupported_format`; санитизация SVG будет
+  добавлена следующим этапом.
+
 ### Tiny Tiny RSS
 
 Статус: ✅ (базовая интеграция).
@@ -1696,6 +1759,30 @@ C2S-режиме и проверяет, что сессия действител
 | `allow_private` | из `[attachments]` | Разрешить image URL на LAN/private адреса |
 
 Ограничения по хостам по-прежнему задаются через `[skills.capabilities.url_fetch]`.
+
+#### `[skills.render]`
+
+| Параметр | Default | Что делает |
+| --- | --- | --- |
+| `enabled` | `true` | Включить оба render-инструмента (нужен `[skills.http_upload]`) |
+| `schematic_enabled` | `true` | Регистрировать `render_schematic` |
+| `diagram_enabled` | `true` | Регистрировать `render_diagram` |
+| `allow_public_rooms` | `false` | Разрешить рендер в публичных комнатах |
+| `deliver_oob` | `false` | Дополнительно отправлять OOB-вложение (иначе только ссылка) |
+| `max_output_bytes` | `5242880` | Лимит PNG (1..5 МиБ) |
+| `max_dimension` | `4000` | Максимальная сторона PNG (1..4000) |
+| `max_source_bytes` | `200000` | Лимит исходника schemdraw |
+| `schematic_timeout` | `20.0` | Таймаут рендера схемы, с |
+| `diagram_timeout` | `15.0` | Таймаут Graphviz, с |
+| `upload_timeout` | `30.0` | Таймаут выгрузки, с |
+| `schematic_max_elements` | `200` | Максимум элементов schemdraw |
+| `diagram_max_nodes` | `300` | Максимум узлов DOT |
+| `diagram_max_edges` | `600` | Максимум рёбер DOT |
+| `diagram_max_input_bytes` | `200000` | Максимум размера DOT |
+| `schematic_dpi` | `200` | DPI PNG для schemdraw |
+| `diagram_dpi` | `150` | DPI PNG для Graphviz |
+| `cache_max_entries` | `256` | Размер in-memory кэша URL (0 = выключить) |
+| `font` | `"DejaVu Sans"` | Шрифт с кириллицей для обоих рендереров |
 
 #### `[skills.web_search]`
 

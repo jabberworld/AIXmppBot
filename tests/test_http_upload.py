@@ -431,3 +431,61 @@ async def test_transport_sends_oob_on_dm_and_pm() -> None:
     )
     assert sent[-1].xml.get("to") == "room@conference.example.com/Alice"
     assert sent[-1].xml.findtext("{jabber:x:oob}x/{jabber:x:oob}desc") == "b.txt"
+
+
+async def test_generated_image_upload_is_png_only_and_separate_from_text() -> None:
+    requester = FakeSlotRequester(
+        UploadSlot(
+            put_url=PUT_URL,
+            get_url=GET_URL,
+            headers={"X-Upload-Token": "slot-token", "Content-Type": "image/png"},
+        )
+    )
+    fetcher = FakeFetcher(status=201)
+    service = _uploader(requester=requester, fetcher=fetcher)
+    uploaded = await service.upload_generated_image(
+        filename="diagram-0123abcd.png",
+        content=b"\x89PNG\r\n\x1a\n" + b"x" * 20,
+        max_bytes=1024 * 1024,
+    )
+    assert uploaded.url == GET_URL
+    assert uploaded.content_type == "image/png"
+    assert requester.calls[0]["content_type"] == "image/png"
+    assert fetcher.calls[0]["content"].startswith(b"\x89PNG")
+    with pytest.raises(UploadError) as exc:
+        await service.upload_generated_image(
+            filename="diagram-0123abcd.svg",
+            content=b"<svg/>",
+            content_type="image/svg+xml",
+        )
+    assert exc.value.code == "unsupported_type"
+    with pytest.raises(UploadError) as exc:
+        await service.upload_generated_image(filename="../x.png", content=b"abc")
+    assert exc.value.code == "invalid_filename"
+    with pytest.raises(UploadError) as exc:
+        await service.upload_generated_image(
+            filename="diagram-0123abcd.png", content=b"x" * 20, max_bytes=10
+        )
+    assert exc.value.code == "too_large"
+    # The text tool still rejects binary image types.
+    with pytest.raises(UploadError) as exc:
+        await service.upload_text(filename="x.txt", content="hello", content_type="image/png")
+    assert exc.value.code == "unsupported_type"
+
+
+def test_app_registers_render_skills_by_default(tmp_path) -> None:
+    from agent.app import AgentApplication
+
+    config = make_config()
+    app = AgentApplication(config, data_dir=str(tmp_path / "render-app"))
+    assert app.render_service is not None
+    assert app.skills.get("render_schematic") is not None
+    assert app.skills.get("render_diagram") is not None
+    assert app.skills.get("upload_text_file") is not None
+    registration = app.skills.get("render_schematic")
+    assert registration is not None
+    assert {grant.capability.value for grant in registration.grants} == {
+        "render",
+        "network",
+        "xmpp",
+    }

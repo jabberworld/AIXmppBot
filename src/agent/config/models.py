@@ -418,6 +418,7 @@ class SkillsConfig(BaseModel):
     email: dict[str, Any] = Field(default_factory=dict)
     http_upload: dict[str, Any] = Field(default_factory=dict)
     url_fetch: dict[str, Any] = Field(default_factory=dict)
+    render: dict[str, Any] = Field(default_factory=dict)
     #: Declarative read-only REST skills keyed by id (``[skills.rest.<id>]``).
     rest: dict[str, Any] = Field(default_factory=dict)
 
