@@ -285,6 +285,17 @@ def _cross_validate_render(config: AppConfig) -> None:
         font = raw["font"]
         if not isinstance(font, str) or not font.strip() or len(font) > 120:
             raise ConfigError("skills.render.font must be a non-empty string up to 120 characters.")
+    if "work_dir" in raw:
+        work_dir = raw["work_dir"]
+        if not isinstance(work_dir, str) or not work_dir.strip() or len(work_dir) > 1024:
+            raise ConfigError(
+                "skills.render.work_dir must be a non-empty path up to 1024 characters."
+            )
+        path = Path(work_dir)
+        if not path.is_absolute():
+            raise ConfigError("skills.render.work_dir must be an absolute path.")
+        if path.resolve().is_relative_to(Path("/tmp")):
+            raise ConfigError("skills.render.work_dir must be outside /tmp.")
 
 
 def _cross_validate_attachments(config: AppConfig) -> None:

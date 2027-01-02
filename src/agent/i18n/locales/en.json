@@ -431,7 +431,7 @@
   "render.error.too_large_canvas": "The rendered canvas is too large: {width}x{height}, maximum side {limit} px.",
   "render.error.render_timeout": "Rendering timed out after {timeout} seconds.",
   "render.error.render_failed": "Rendering failed: {detail}",
-  "render.error.sandbox_unavailable": "The rendering sandbox is unavailable; schematic rendering is disabled.",
+  "render.error.sandbox_unavailable": "The rendering sandbox is unavailable: {detail}",
   "render.error.schemdraw_missing": "Schematic rendering requires the optional 'render' extra (schemdraw).",
   "render.error.graphviz_missing": "Diagram rendering requires the Graphviz 'dot' executable.",
   "render.error.font_missing": "Required font is not installed: {font}.",

@@ -431,7 +431,7 @@
   "render.error.too_large_canvas": "Холст слишком большой: {width}x{height}, максимум по стороне {limit} px.",
   "render.error.render_timeout": "Рендер не завершился за {timeout} с.",
   "render.error.render_failed": "Ошибка рендера: {detail}",
-  "render.error.sandbox_unavailable": "Песочница рендера недоступна; рендер схем отключён.",
+  "render.error.sandbox_unavailable": "Песочница рендера недоступна: {detail}",
   "render.error.schemdraw_missing": "Для рендера схем нужен optional extra 'render' (schemdraw).",
   "render.error.graphviz_missing": "Для рендера диаграмм нужен исполняемый файл Graphviz 'dot'.",
   "render.error.font_missing": "Не установлен требуемый шрифт: {font}.",

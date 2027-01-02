@@ -44,6 +44,7 @@ class RenderSettings:
     schematic_dpi: int = 200
     cache_max_entries: int = 256
     font: str = "DejaVu Sans"
+    work_dir: str = ""
 
     @classmethod
     def from_mapping(cls, raw: dict[str, Any] | None) -> RenderSettings:
@@ -73,6 +74,7 @@ class RenderSettings:
             schematic_dpi=_int(data.get("schematic_dpi"), defaults.schematic_dpi),
             cache_max_entries=_int(data.get("cache_max_entries"), defaults.cache_max_entries),
             font=str(data.get("font") or defaults.font),
+            work_dir=str(data.get("work_dir") or ""),
         )
 
 

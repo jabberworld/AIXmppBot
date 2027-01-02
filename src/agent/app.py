@@ -541,7 +541,12 @@ class AgentApplication:
         if self.upload_service is None:
             log.warning("Render skills are enabled but HTTP Upload is unavailable")
             return
-        schematic_renderer = SchematicRenderer(settings)
+        work_dir = settings.work_dir or str(self.layout.state_dir / "render")
+        schematic_renderer = SchematicRenderer(settings, work_root=Path(work_dir))
+        preflight_error = schematic_renderer.preflight()
+        if preflight_error is not None:
+            detail = preflight_error.params.get("detail", preflight_error.code)
+            log.error("Schematic sandbox unavailable: %s", detail)
         diagram_renderer = GraphvizRenderer(settings)
         self.render_service = RenderService(
             settings=settings,

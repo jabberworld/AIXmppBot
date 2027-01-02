@@ -158,11 +158,12 @@ loop with tools, and persists per-user / per-room history and memory.
   size/content-type/filename limits, secret refusal and localized error reasons
   (`[skills.http_upload]`).
 - **Schematic and diagram rendering** (`render_schematic`, `render_diagram`):
-  model-written schemdraw code runs in a `systemd-run` sandbox with an import
-  whitelist and no network; declarative Graphviz DOT is sanitized before `dot`.
-  Both render PNG to white-background images, upload them via XEP-0363 and
-  return a link with dimensions, DPI, size and per-session cache (`[skills.render]`,
-  optional `[render]` extra, Graphviz `dot`; SVG staged for later).
+  model-written schemdraw code runs in a `bwrap` (bubblewrap) sandbox with an
+  import whitelist, no network, `prlimit`/`timeout` limits and per-render
+  workdir cleanup; declarative Graphviz DOT is sanitized before `dot`. Both
+  render PNG to white-background images, upload them via XEP-0363 and return a
+  link with dimensions, size and per-session cache (`[skills.render]`, optional
+  `[render]` extra, Graphviz `dot`, bubblewrap; SVG staged for later).
 - **URL fetch** (`url_fetch`) with SSRF protection (private/loopback/link-local
   and cloud-metadata addresses blocked, redirects re-validated per hop), size
   limits and HTML→text extraction; image URLs can feed transient vision input.
@@ -218,7 +219,8 @@ python3.13 -m venv .venv
 
 Optional extras: `.[ollama]`, `.[mcp]`, `.[rag]`, `.[vision]`, `.[render]`,
 `.[webhooks]`. Rendering diagrams also requires the system Graphviz package
-(`dot`) and, for schemdraw, a working user `systemd-run` sandbox.
+(`dot`); schemdraw rendering requires `bubblewrap`, `prlimit`/`timeout`,
+unprivileged user namespaces and system `python3` with `schemdraw[matplotlib]`.
 
 ## Configuration
 

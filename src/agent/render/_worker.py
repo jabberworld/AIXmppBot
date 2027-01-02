@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -74,8 +75,12 @@ def main() -> None:
     parser.add_argument("--max-dimension", type=int, default=4000)
     parser.add_argument("--dpi", type=int, default=200)
     parser.add_argument("--font", default="DejaVu Sans")
+    parser.add_argument("source", nargs="?")
     args = parser.parse_args()
-    source = sys.stdin.read()
+    if args.source:
+        source = Path(args.source).read_text(encoding="utf-8")
+    else:
+        source = sys.stdin.read()
     if not source.strip():
         _fail("render_failed", "empty source")
 
@@ -112,7 +117,10 @@ def main() -> None:
         "__name__": "__render__",
     }
     real_stdout = sys.__stdout__
-    temp_dir = Path(tempfile.mkdtemp(prefix="render-"))
+    temp_base = os.environ.get("TMPDIR")
+    if temp_base:
+        Path(temp_base).mkdir(parents=True, exist_ok=True)
+    temp_dir = Path(tempfile.mkdtemp(prefix="render-", dir=temp_base))
     output = temp_dir / "out.png"
     try:
         # User output must not corrupt the binary PNG stream on stdout.

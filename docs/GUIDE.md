@@ -65,8 +65,10 @@ api_key = "${LLM_API_KEY}"
 ```
 
 Опциональные extras: `.[ollama]`, `.[mcp]`, `.[rag]`, `.[vision]`,
-`.[render]`, `.[webhooks]`. Для `[render]` также нужен системный пакет
-Graphviz (`apt install graphviz`, команда `dot`).
+`.[render]`, `.[webhooks]`. Для `[render]` также нужны системный пакет
+Graphviz (`apt install graphviz`, команда `dot`) и для schemdraw —
+`bubblewrap` (`bwrap`), `prlimit`, `timeout`, включённые unprivileged user
+namespaces и системный `python3`, которому доступны `schemdraw[matplotlib]`.
 
 ## Конфигурация: основы
 
@@ -1110,18 +1112,28 @@ diagram_dpi = 150
 schematic_dpi = 200
 cache_max_entries = 256
 font = "DejaVu Sans"
+work_dir = ""                # пусто = <data_dir>/state/render; вне /tmp
 ```
 
 Установка: `pip install -e ".[render]"` (Pillow + зафиксированный
 `schemdraw[matplotlib]==0.23`) и `apt install graphviz` (бинарник `dot`).
-Для schemdraw обязателен рабочий `systemd-run --user`; при его отсутствии
-инструмент возвращает ошибку и не запускает код напрямую.
+Для schemdraw также нужны `bubblewrap` (`bwrap`), `prlimit`, `timeout`,
+`/proc/sys/kernel/unprivileged_userns_clone = 1`, отсутствие ограничения
+`apparmor_restrict_unprivileged_userns = 1`, каталог
+`/usr/share/fonts/dejavu` и системный `python3`, умеющий импортировать
+`schemdraw` и `matplotlib`. Preflight проверяет это при старте и повторно
+после ошибок песочницы; при сбое инструмент возвращает локализованную
+`sandbox_unavailable` и не запускает код напрямую. Внутри bwrap доступны
+только read-only `/usr`, `/lib`, `/lib64`, `/etc/fonts`, `/etc/ld.so.cache`,
+`/proc`, новый `/dev`, private `/tmp` и единственный записываемый `/work`.
 
 - `render_schematic(source, format="png")` — исполняет schemdraw-скрипт в
-  изолированном `systemd-run`-процессе (`DynamicUser`, `PrivateNetwork`,
-  `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `MemoryMax=512M`,
-  `CPUQuota=50%`), с AST-белым списком импортов (`schemdraw`, `matplotlib`,
-  `math`), без сети и без доступа к пользовательским файлам.
+  `bwrap --unshare-all` (`--die-with-parent`, `--new-session`, `--clearenv`),
+  без сети, с `prlimit` (512 МБ, CPU 20 с, nofile 256, nproc 64) и
+  `timeout --kill-after=2 20`. Исходник и worker временно кладутся в
+  `render.XXXXXX` внутри `work_dir`, каталог удаляется после рендера;
+  осиротевшие каталоги чистятся при старте. AST-белый список импортов:
+  `schemdraw`, `matplotlib`, `math`.
 - `render_diagram(source, format="png", engine="dot")` — DOT-исходник
   проходит санитизацию до запуска `dot`: запрещены `image`, `shapefile`,
   `fontpath`, `fontnames`, `href`, `URL`, `target`, `stylesheet`, HTML
@@ -1783,6 +1795,7 @@ C2S-режиме и проверяет, что сессия действител
 | `diagram_dpi` | `150` | DPI PNG для Graphviz |
 | `cache_max_entries` | `256` | Размер in-memory кэша URL (0 = выключить) |
 | `font` | `"DejaVu Sans"` | Шрифт с кириллицей для обоих рендереров |
+| `work_dir` | `<data_dir>/state/render` | Host-каталог для bwrap `WORKDIR`; абсолютный путь вне `/tmp` |
 
 #### `[skills.web_search]`
 

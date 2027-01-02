@@ -15,7 +15,11 @@ from agent.net.upload import UploadedFile, UploadError
 from agent.render.dot_source import sanitize_dot_source
 from agent.render.graphviz import GraphvizRenderer
 from agent.render.models import RenderError, RenderSettings
-from agent.render.sandbox import ProcessResult, SchematicRenderer
+from agent.render.sandbox import (
+    ProcessResult,
+    SchematicRenderer,
+    build_bwrap_command,
+)
 from agent.render.service import RenderService
 from agent.render.source import validate_schematic_source
 from agent.skills.base import SkillContext
@@ -259,31 +263,95 @@ async def test_render_skill_localizes_upload_errors() -> None:
     assert "503" in (result.error or "")
 
 
-async def test_schematic_renderer_uses_launcher_and_maps_worker_errors() -> None:
-    launched: list[dict[str, Any]] = []
+class FakeProbe:
+    def __init__(self, error: RenderError | None = None) -> None:
+        self.error = error
+        self.calls = 0
 
-    async def launcher(worker: Path, **kwargs: Any) -> ProcessResult:
-        launched.append(kwargs)
+    def check(self) -> None:
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+
+
+def test_bwrap_command_flags_and_isolation(tmp_path: Path) -> None:
+    settings = RenderSettings()
+    command = build_bwrap_command(tmp_path, settings, timeout=20)
+    assert command[:6] == [
+        "prlimit",
+        f"--as={512 * 1024 * 1024}",
+        "--cpu=20",
+        "--nofile=256",
+        "--nproc=64",
+        "--",
+    ]
+    assert command[6:10] == ["timeout", "--kill-after=2", "20", "bwrap"]
+    assert "--unshare-all" in command
+    assert "--share-net" not in command
+    assert "--share-net=false" not in command
+    assert "--die-with-parent" in command
+    assert "--new-session" in command
+    assert "--clearenv" in command
+    ro_binds = [command[i + 1 : i + 3] for i in range(len(command)) if command[i] == "--ro-bind"]
+    assert ro_binds == [
+        [src, src] for src in ("/usr", "/lib", "/lib64", "/etc/fonts", "/etc/ld.so.cache")
+    ]
+    assert "--proc" in command and "--dev" in command
+    assert "--dev-bind" not in command
+    assert "--tmpfs" in command
+    bind_index = command.index("--bind")
+    assert command[bind_index + 1 : bind_index + 3] == [str(tmp_path), "/work"]
+    assert str(tmp_path) in command
+    assert "--chdir" in command and command[command.index("--chdir") + 1] == "/work"
+    assert command[-3:] == ["python3", "/work/_worker.py", "/work/schem.py"]
+    assert "/home" not in " ".join(command)
+    assert "/root" not in " ".join(command)
+
+
+async def test_schematic_renderer_uses_bwrap_launcher_and_cleans_workdir(
+    tmp_path: Path,
+) -> None:
+    seen: list[dict[str, Any]] = []
+    source_dir: list[Path] = []
+
+    async def launcher(command: list[str], **kwargs: Any) -> ProcessResult:
+        seen.append({"command": command, **kwargs})
+        bind = command[command.index("--bind") + 1]
+        source_dir.append(Path(bind))
+        assert (Path(bind) / "schem.py").read_text() == "import math\nx = 1"
+        assert (Path(bind) / "_worker.py").is_file()
+        assert (Path(bind) / ".mpl").is_dir()
         return ProcessResult(returncode=0, stdout=PNG, stderr=b"")
 
-    renderer = SchematicRenderer(RenderSettings(), launcher=launcher)
+    probe = FakeProbe()
+    renderer = SchematicRenderer(
+        RenderSettings(), launcher=launcher, probe=probe, work_root=tmp_path
+    )
     assert await renderer.render("import math\nx = 1") == PNG
-    assert launched[0]["input_bytes"] == b"import math\nx = 1"
-    assert launched[0]["max_elements"] == 200
+    assert probe.calls == 1
+    assert seen[0]["max_output_bytes"] == 5 * 1024 * 1024
+    assert source_dir and not source_dir[0].exists()
 
     with pytest.raises(RenderError) as exc:
         await renderer.render("import os")
     assert exc.value.code == "forbidden_import"
-    assert len(launched) == 1
+    assert len(seen) == 1
 
-    async def timeout_launcher(worker: Path, **kwargs: Any) -> ProcessResult:
+    async def timeout_launcher(command: list[str], **kwargs: Any) -> ProcessResult:
         return ProcessResult(returncode=-1, stdout=b"", stderr=b"", timed_out=True)
 
+    timeout_renderer = SchematicRenderer(
+        RenderSettings(),
+        launcher=timeout_launcher,
+        probe=FakeProbe(),
+        work_root=tmp_path,
+    )
     with pytest.raises(RenderError) as exc:
-        await SchematicRenderer(RenderSettings(), launcher=timeout_launcher).render("x = 1")
+        await timeout_renderer.render("x = 1")
     assert exc.value.code == "render_timeout"
+    assert not list(tmp_path.iterdir())
 
-    async def element_error(worker: Path, **kwargs: Any) -> ProcessResult:
+    async def element_error(command: list[str], **kwargs: Any) -> ProcessResult:
         payload = json.dumps({"code": "too_many_elements", "detail": '{"count": 201}'})
         return ProcessResult(
             returncode=2,
@@ -292,20 +360,88 @@ async def test_schematic_renderer_uses_launcher_and_maps_worker_errors() -> None
         )
 
     with pytest.raises(RenderError) as exc:
-        await SchematicRenderer(RenderSettings(), launcher=element_error).render("x = 1")
+        await SchematicRenderer(
+            RenderSettings(),
+            launcher=element_error,
+            probe=FakeProbe(),
+            work_root=tmp_path,
+        ).render("x = 1")
     assert exc.value.code == "too_many_elements"
     assert exc.value.params["count"] == 201
 
-    async def failed(worker: Path, **kwargs: Any) -> ProcessResult:
+    async def failed(command: list[str], **kwargs: Any) -> ProcessResult:
         payload = json.dumps({"code": "render_failed", "detail": "AttributeError: NoSuchElement"})
         return ProcessResult(
-            returncode=2, stdout=b"", stderr=("RENDER_ERROR:" + payload + "\n").encode()
+            returncode=2,
+            stdout=b"",
+            stderr=("RENDER_ERROR:" + payload + "\n").encode(),
         )
 
     with pytest.raises(RenderError) as exc:
-        await SchematicRenderer(RenderSettings(), launcher=failed).render("x = 1")
+        await SchematicRenderer(
+            RenderSettings(),
+            launcher=failed,
+            probe=FakeProbe(),
+            work_root=tmp_path,
+        ).render("x = 1")
     assert exc.value.code == "render_failed"
     assert "NoSuchElement" in str(exc.value.params["detail"])
+
+
+async def test_schematic_preflight_fail_closed_and_stale_cleanup(tmp_path: Path) -> None:
+    stale = tmp_path / "render.stale"
+    stale.mkdir()
+    (stale / "schem.py").write_text("old")
+    error = RenderError("sandbox_unavailable", detail="bwrap is not installed")
+    launched = False
+
+    async def launcher(command: list[str], **kwargs: Any) -> ProcessResult:
+        nonlocal launched
+        launched = True
+        return ProcessResult(returncode=0, stdout=PNG, stderr=b"")
+
+    renderer = SchematicRenderer(
+        RenderSettings(), launcher=launcher, probe=FakeProbe(error), work_root=tmp_path
+    )
+    assert renderer.preflight() is not None
+    with pytest.raises(RenderError) as exc:
+        await renderer.render("x = 1")
+    assert exc.value.code == "sandbox_unavailable"
+    assert not stale.exists()
+    assert not launched
+
+    async def broken(command: list[str], **kwargs: Any) -> ProcessResult:
+        return ProcessResult(returncode=1, stdout=b"", stderr=b"bwrap: setup failed")
+
+    probe = FakeProbe()
+    renderer2 = SchematicRenderer(
+        RenderSettings(), launcher=broken, probe=probe, work_root=tmp_path
+    )
+    with pytest.raises(RenderError) as exc:
+        await renderer2.render("x = 1")
+    assert exc.value.code == "sandbox_unavailable"
+    # initial probe + re-probe after sandbox failure
+    assert probe.calls == 2
+    assert not list(tmp_path.iterdir())
+
+
+def test_sandbox_probe_checks_environment_fail_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    from agent.render.sandbox import SandboxProbe
+
+    probe = SandboxProbe(RenderSettings())
+    monkeypatch.setattr("agent.render.sandbox.shutil.which", lambda name: None)
+    with pytest.raises(RenderError) as exc:
+        probe.check()
+    assert exc.value.code == "sandbox_unavailable"
+
+    monkeypatch.setattr("agent.render.sandbox.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(
+        "agent.render.sandbox._check_userns_filesystem",
+        lambda: (_ for _ in ()).throw(RenderError("sandbox_unavailable", detail="userns")),
+    )
+    with pytest.raises(RenderError) as exc:
+        probe.check()
+    assert exc.value.code == "sandbox_unavailable"
 
 
 async def test_graphviz_renderer_rejects_before_runner_and_reports_syntax() -> None:
@@ -361,6 +497,7 @@ schematic_timeout = 20
 diagram_timeout = 15
 diagram_max_nodes = 300
 diagram_max_edges = 600
+work_dir = "/var/lib/xmpp-ai-agent/render"
 """
     path = tmp_path / "agent.toml"
     path.write_text(body, encoding="utf-8")
@@ -368,6 +505,19 @@ diagram_max_edges = 600
     assert config.skills.render["max_dimension"] == 4000
     settings = RenderSettings.from_mapping(config.skills.render)
     assert settings.max_output_bytes == 5 * 1024 * 1024
+    assert settings.work_dir == "/var/lib/xmpp-ai-agent/render"
+
+    path.write_text(
+        body.replace('work_dir = "/var/lib/xmpp-ai-agent/render"', 'work_dir = "/tmp/render"')
+    )
+    with pytest.raises(ConfigError, match="outside /tmp"):
+        validate_config(path)
+    path.write_text(
+        body.replace('work_dir = "/var/lib/xmpp-ai-agent/render"', 'work_dir = "relative/render"')
+    )
+    with pytest.raises(ConfigError, match="absolute"):
+        validate_config(path)
+    path.write_text(body)
 
     path.write_text(body.replace("max_dimension = 4000", "max_dimension = 5000"))
     with pytest.raises(ConfigError, match="max_dimension"):
