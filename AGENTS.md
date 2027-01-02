@@ -250,7 +250,10 @@ errors, so regressions should be treated as failures.
   URLs per session without storing bytes/source, and return links (OOB off by
   default). `skills.render` limits/allow_public_rooms/work_dir; `schemdraw` is
   pinned in the optional `[render]` extra; Graphviz `dot` and `bwrap` are system
-  packages; schemdraw needs system `python3` with `schemdraw[matplotlib]`.
+  packages. The renderer auto-detects the agent venv (`sys.prefix`) or accepts
+  `skills.render.python_venv` and mounts only that directory read-only at
+  `/opt/render-venv`; otherwise system `python3` must provide
+  `schemdraw[matplotlib]`.
 - `upload_text_file` (XEP-0363) accepts only generated UTF-8 text (no paths/URLs),
   caps size by config and server `max-file-size`, checks filename/content-type/
   secrets, performs PUT via `SafeFetcher`, and delivers an OOB URL in the current

@@ -248,6 +248,10 @@ font = "DejaVu Sans"
 # Host directory for per-render bwrap work dirs; empty = <data_dir>/state/render.
 # Must be absolute and outside /tmp (the sandbox private tmpfs).
 work_dir = ""
+# Empty = auto-detect the agent's active venv (sys.prefix); mounted read-only
+# at /opt/render-venv inside bwrap. Otherwise an absolute venv directory.
+# Only that venv is exposed, never the rest of /home.
+python_venv = ""
 
 [skills.nextcloud]
 # Nextcloud CardDAV/CalDAV/Notes accounts are configured from DM or PM.

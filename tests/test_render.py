@@ -17,8 +17,11 @@ from agent.render.graphviz import GraphvizRenderer
 from agent.render.models import RenderError, RenderSettings
 from agent.render.sandbox import (
     ProcessResult,
+    RenderPython,
     SchematicRenderer,
     build_bwrap_command,
+    resolve_render_python,
+    validate_render_python,
 )
 from agent.render.service import RenderService
 from agent.render.source import validate_schematic_source
@@ -276,7 +279,7 @@ class FakeProbe:
 
 def test_bwrap_command_flags_and_isolation(tmp_path: Path) -> None:
     settings = RenderSettings()
-    command = build_bwrap_command(tmp_path, settings, timeout=20)
+    command = build_bwrap_command(tmp_path, settings, RenderPython.system(), timeout=20)
     assert command[:6] == [
         "prlimit",
         f"--as={512 * 1024 * 1024}",
@@ -303,9 +306,75 @@ def test_bwrap_command_flags_and_isolation(tmp_path: Path) -> None:
     assert command[bind_index + 1 : bind_index + 3] == [str(tmp_path), "/work"]
     assert str(tmp_path) in command
     assert "--chdir" in command and command[command.index("--chdir") + 1] == "/work"
-    assert command[-3:] == ["python3", "/work/_worker.py", "/work/schem.py"]
+    assert command[-4:] == ["python3", "-I", "/work/_worker.py", "/work/schem.py"]
     assert "/home" not in " ".join(command)
     assert "/root" not in " ".join(command)
+
+
+def test_bwrap_command_with_venv_mounts_only_venv_readonly(tmp_path: Path) -> None:
+    venv = tmp_path / "agent-venv"
+    runtime = RenderPython(
+        venv=venv,
+        host_python=str(venv / "bin" / "python"),
+        sandbox_python="/opt/render-venv/bin/python",
+        path_prefix="/opt/render-venv/bin",
+    )
+    command = build_bwrap_command(tmp_path / "work", RenderSettings(), runtime, timeout=20)
+    ro_binds = [command[i + 1 : i + 3] for i in range(len(command)) if command[i] == "--ro-bind"]
+    assert [str(venv), "/opt/render-venv"] in ro_binds
+    assert [str(venv), "/opt/render-venv"] == ro_binds[-1]
+    assert command[command.index("HOME") - 1 : command.index("HOME") + 2] == [
+        "--setenv",
+        "HOME",
+        "/work",
+    ]
+    assert "/opt/render-venv/bin:/usr/local/bin:/usr/bin:/bin" in command
+    assert command[-4:] == [
+        "/opt/render-venv/bin/python",
+        "-I",
+        "/work/_worker.py",
+        "/work/schem.py",
+    ]
+    assert command.count("--bind") == 1
+    assert str(tmp_path / "work") in command
+    assert "/home" not in str(venv)
+
+
+def test_render_python_resolution_and_venv_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    explicit = tmp_path / "explicit-venv"
+    (explicit / "bin").mkdir(parents=True)
+    (explicit / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    (explicit / "bin" / "python").symlink_to(Path("/usr/bin/python3"))
+    settings = RenderSettings(python_venv=str(explicit))
+    runtime = resolve_render_python(settings)
+    assert runtime.venv == explicit
+    assert runtime.sandbox_python == "/opt/render-venv/bin/python"
+    assert runtime.host_python == str(explicit / "bin" / "python")
+    validate_render_python(runtime)
+
+    auto = tmp_path / "auto-venv"
+    (auto / "bin").mkdir(parents=True)
+    (auto / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    (auto / "bin" / "python").symlink_to(Path("/usr/bin/python3"))
+    monkeypatch.setattr("agent.render.sandbox.sys.prefix", str(auto))
+    monkeypatch.setattr("agent.render.sandbox.sys.base_prefix", "/usr")
+    auto_runtime = resolve_render_python(RenderSettings())
+    assert auto_runtime.venv == auto
+
+    monkeypatch.setattr("agent.render.sandbox.sys.prefix", "/usr")
+    monkeypatch.setattr("agent.render.sandbox.sys.base_prefix", "/usr")
+    assert resolve_render_python(RenderSettings()).venv is None
+
+    bad = RenderPython(
+        venv=tmp_path / "missing",
+        host_python="/nonexistent/python",
+        sandbox_python="/opt/render-venv/bin/python",
+    )
+    with pytest.raises(RenderError) as exc:
+        validate_render_python(bad)
+    assert exc.value.code == "sandbox_unavailable"
 
 
 async def test_schematic_renderer_uses_bwrap_launcher_and_cleans_workdir(
@@ -498,6 +567,7 @@ diagram_timeout = 15
 diagram_max_nodes = 300
 diagram_max_edges = 600
 work_dir = "/var/lib/xmpp-ai-agent/render"
+python_venv = "/service/aixmppbot/AIXmppBot/.venv"
 """
     path = tmp_path / "agent.toml"
     path.write_text(body, encoding="utf-8")
@@ -506,6 +576,16 @@ work_dir = "/var/lib/xmpp-ai-agent/render"
     settings = RenderSettings.from_mapping(config.skills.render)
     assert settings.max_output_bytes == 5 * 1024 * 1024
     assert settings.work_dir == "/var/lib/xmpp-ai-agent/render"
+    assert settings.python_venv == "/service/aixmppbot/AIXmppBot/.venv"
+
+    path.write_text(
+        body.replace(
+            'python_venv = "/service/aixmppbot/AIXmppBot/.venv"', 'python_venv = "relative/venv"'
+        )
+    )
+    with pytest.raises(ConfigError, match="python_venv"):
+        validate_config(path)
+    path.write_text(body)
 
     path.write_text(
         body.replace('work_dir = "/var/lib/xmpp-ai-agent/render"', 'work_dir = "/tmp/render"')

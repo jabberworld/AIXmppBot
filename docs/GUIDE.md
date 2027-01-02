@@ -1113,19 +1113,26 @@ schematic_dpi = 200
 cache_max_entries = 256
 font = "DejaVu Sans"
 work_dir = ""                # пусто = <data_dir>/state/render; вне /tmp
+python_venv = ""             # пусто = автоопределение venv агента (sys.prefix)
 ```
 
 Установка: `pip install -e ".[render]"` (Pillow + зафиксированный
 `schemdraw[matplotlib]==0.23`) и `apt install graphviz` (бинарник `dot`).
 Для schemdraw также нужны `bubblewrap` (`bwrap`), `prlimit`, `timeout`,
 `/proc/sys/kernel/unprivileged_userns_clone = 1`, отсутствие ограничения
-`apparmor_restrict_unprivileged_userns = 1`, каталог
-`/usr/share/fonts/dejavu` и системный `python3`, умеющий импортировать
-`schemdraw` и `matplotlib`. Preflight проверяет это при старте и повторно
-после ошибок песочницы; при сбое инструмент возвращает локализованную
-`sandbox_unavailable` и не запускает код напрямую. Внутри bwrap доступны
-только read-only `/usr`, `/lib`, `/lib64`, `/etc/fonts`, `/etc/ld.so.cache`,
-`/proc`, новый `/dev`, private `/tmp` и единственный записываемый `/work`.
+`apparmor_restrict_unprivileged_userns = 1` и каталог со шрифтами DejaVu.
+Python выбирается так: явный `[skills.render].python_venv`, иначе активный
+venv агента (`sys.prefix` с `pyvenv.cfg`), иначе системный `python3`.
+Выбранный venv монтируется **только read-only** в `/opt/render-venv`, а
+интерпретатор запускается как `/opt/render-venv/bin/python -I`; остальной
+`/home` и каталог проекта в песочницу не попадают. Если venv не используется,
+нужен системный `python3`, умеющий импортировать `schemdraw` и `matplotlib`.
+Preflight проверяет импорт и шрифты выбранным интерпретатором внутри bwrap при
+старте и повторно после ошибок песочницы; при сбое инструмент возвращает
+локализованную `sandbox_unavailable` и не запускает код напрямую. Внутри
+bwrap доступны только read-only `/usr`, `/lib`, `/lib64`, `/etc/fonts`,
+`/etc/ld.so.cache`, выбранный venv в `/opt/render-venv`, `/proc`, новый `/dev`,
+private `/tmp` и единственный записываемый `/work`.
 
 - `render_schematic(source, format="png")` — исполняет schemdraw-скрипт в
   `bwrap --unshare-all` (`--die-with-parent`, `--new-session`, `--clearenv`),
@@ -1796,6 +1803,7 @@ C2S-режиме и проверяет, что сессия действител
 | `cache_max_entries` | `256` | Размер in-memory кэша URL (0 = выключить) |
 | `font` | `"DejaVu Sans"` | Шрифт с кириллицей для обоих рендереров |
 | `work_dir` | `<data_dir>/state/render` | Host-каталог для bwrap `WORKDIR`; абсолютный путь вне `/tmp` |
+| `python_venv` | `""` | Пусто = автоопределение venv агента (`sys.prefix`), иначе абсолютный путь к venv; монтируется read-only в `/opt/render-venv` |
 
 #### `[skills.web_search]`
 

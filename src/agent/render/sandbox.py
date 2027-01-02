@@ -9,6 +9,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -65,16 +66,89 @@ class ProcessResult:
     timed_out: bool = False
 
 
+@dataclass(frozen=True)
+class RenderPython:
+    """Interpreter used inside the bwrap sandbox."""
+
+    venv: Path | None
+    host_python: str
+    sandbox_python: str
+    path_prefix: str = ""
+
+    @classmethod
+    def system(cls) -> RenderPython:
+        python = shutil.which("python3") or "python3"
+        return cls(
+            venv=None,
+            host_python=python,
+            sandbox_python="python3",
+            path_prefix="",
+        )
+
+    @property
+    def is_venv(self) -> bool:
+        return self.venv is not None
+
+
+def resolve_render_python(settings: RenderSettings) -> RenderPython:
+    """Use explicit/auto-detected agent venv, otherwise system python3."""
+    explicit = settings.python_venv.strip()
+    if explicit:
+        venv = Path(explicit)
+    elif sys.prefix != sys.base_prefix and (Path(sys.prefix) / "pyvenv.cfg").is_file():
+        venv = Path(sys.prefix)
+    else:
+        return RenderPython.system()
+    return RenderPython(
+        venv=venv,
+        host_python=str(venv / "bin" / "python"),
+        sandbox_python="/opt/render-venv/bin/python",
+        path_prefix="/opt/render-venv/bin",
+    )
+
+
+def validate_render_python(runtime: RenderPython) -> None:
+    if runtime.venv is None:
+        if shutil.which("python3") is None:
+            raise RenderError("sandbox_unavailable", detail="python3 is not installed")
+        return
+    venv = runtime.venv
+    if not venv.is_absolute():
+        raise RenderError(
+            "sandbox_unavailable",
+            detail="python_venv must be an absolute path",
+        )
+    python = venv / "bin" / "python"
+    if not (venv / "pyvenv.cfg").is_file() or not python.exists():
+        raise RenderError(
+            "sandbox_unavailable",
+            detail="python_venv must contain pyvenv.cfg and bin/python",
+        )
+    try:
+        resolved = python.resolve()
+        venv_resolved = venv.resolve()
+    except OSError as exc:
+        raise RenderError("sandbox_unavailable", detail="python_venv cannot be resolved") from exc
+    allowed_roots = (Path("/usr"), Path("/bin"), venv_resolved)
+    if not any(resolved.is_relative_to(root.resolve()) for root in allowed_roots):
+        raise RenderError(
+            "sandbox_unavailable",
+            detail="venv base interpreter must be accessible under /usr",
+        )
+
+
 class SandboxProbe:
     """Environment checks from requirements S0/T13/T14; fail closed."""
 
-    def __init__(self, settings: RenderSettings) -> None:
+    def __init__(self, settings: RenderSettings, runtime: RenderPython | None = None) -> None:
         self.settings = settings
+        self.runtime = runtime or resolve_render_python(settings)
 
     def check(self) -> None:
-        for tool in ("bwrap", "prlimit", "timeout", "python3"):
+        for tool in ("bwrap", "prlimit", "timeout"):
             if shutil.which(tool) is None:
                 raise RenderError("sandbox_unavailable", detail=f"{tool} is not installed")
+        validate_render_python(self.runtime)
         _check_userns_filesystem()
         font_dirs = [path for path in _FONT_DIRS if path.is_dir()]
         if not font_dirs:
@@ -106,10 +180,9 @@ class SandboxProbe:
         if result.returncode != 0:
             raise RenderError("sandbox_unavailable", detail="bwrap version check failed")
 
-    @staticmethod
-    def _run_host_python_check() -> None:
-        python = shutil.which("python3")
-        if python is None:
+    def _run_host_python_check(self) -> None:
+        python = self.runtime.host_python
+        if not os.path.exists(python):
             raise RenderError("sandbox_unavailable", detail="python3 is not installed")
         env = {"PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"), "HOME": "/tmp"}
         try:
@@ -130,7 +203,7 @@ class SandboxProbe:
             )
 
     def _run_bwrap_probe(self) -> None:
-        command = _build_bwrap_probe_command()
+        command = _build_bwrap_probe_command(self.runtime)
         try:
             result = subprocess.run(
                 command,
@@ -165,7 +238,8 @@ class SchematicRenderer:
     ) -> None:
         self.settings = settings
         self.launcher = launcher
-        self.probe: Probe = probe or SandboxProbe(settings)
+        self.python = resolve_render_python(settings)
+        self.probe: Probe = probe or SandboxProbe(settings, self.python)
         if work_root is not None:
             self.work_root: Path | None = work_root
         elif settings.work_dir:
@@ -219,7 +293,10 @@ class SchematicRenderer:
             (workdir / ".mpl").mkdir(exist_ok=True)
             (workdir / "tmp").mkdir(exist_ok=True)
             command = build_bwrap_command(
-                workdir, self.settings, timeout=self.settings.schematic_timeout
+                workdir,
+                self.settings,
+                self.python,
+                timeout=self.settings.schematic_timeout,
             )
             launcher = self.launcher or _launch_bwrap
             try:
@@ -310,7 +387,19 @@ class SchematicRenderer:
             pass
 
 
-def build_bwrap_command(workdir: Path, settings: RenderSettings, *, timeout: float) -> list[str]:
+def build_bwrap_command(
+    workdir: Path,
+    settings: RenderSettings,
+    python: RenderPython | None = None,
+    *,
+    timeout: float,
+) -> list[str]:
+    runtime = python or resolve_render_python(settings)
+    path_value = (
+        f"{runtime.path_prefix}:/usr/local/bin:/usr/bin:/bin"
+        if runtime.path_prefix
+        else "/usr/local/bin:/usr/bin:/bin"
+    )
     seconds = max(1, math.ceil(timeout))
     command: list[str] = [
         "prlimit",
@@ -335,7 +424,7 @@ def build_bwrap_command(workdir: Path, settings: RenderSettings, *, timeout: flo
         "/work/.mpl",
         "--setenv",
         "PATH",
-        "/usr/local/bin:/usr/bin:/bin",
+        path_value,
         "--setenv",
         "MPLBACKEND",
         "Agg",
@@ -348,6 +437,8 @@ def build_bwrap_command(workdir: Path, settings: RenderSettings, *, timeout: flo
     ]
     for path in _REQUIRED_MOUNTS:
         command.extend(["--ro-bind", str(path), str(path)])
+    if runtime.venv is not None:
+        command.extend(["--ro-bind", str(runtime.venv), "/opt/render-venv"])
     command.extend(
         [
             "--proc",
@@ -362,7 +453,8 @@ def build_bwrap_command(workdir: Path, settings: RenderSettings, *, timeout: flo
             "--chdir",
             "/work",
             "--",
-            "python3",
+            runtime.sandbox_python,
+            "-I",
             "/work/_worker.py",
             "/work/schem.py",
         ]
@@ -370,7 +462,13 @@ def build_bwrap_command(workdir: Path, settings: RenderSettings, *, timeout: flo
     return command
 
 
-def _build_bwrap_probe_command() -> list[str]:
+def _build_bwrap_probe_command(runtime: RenderPython | None = None) -> list[str]:
+    runtime = runtime or RenderPython.system()
+    path_value = (
+        f"{runtime.path_prefix}:/usr/local/bin:/usr/bin:/bin"
+        if runtime.path_prefix
+        else "/usr/local/bin:/usr/bin:/bin"
+    )
     command: list[str] = [
         "bwrap",
         "--unshare-all",
@@ -385,7 +483,7 @@ def _build_bwrap_probe_command() -> list[str]:
         "/tmp/.mpl",
         "--setenv",
         "PATH",
-        "/usr/local/bin:/usr/bin:/bin",
+        path_value,
         "--setenv",
         "MPLBACKEND",
         "Agg",
@@ -395,6 +493,8 @@ def _build_bwrap_probe_command() -> list[str]:
     ]
     for path in _REQUIRED_MOUNTS:
         command.extend(["--ro-bind", str(path), str(path)])
+    if runtime.venv is not None:
+        command.extend(["--ro-bind", str(runtime.venv), "/opt/render-venv"])
     command.extend(
         [
             "--proc",
@@ -406,7 +506,7 @@ def _build_bwrap_probe_command() -> list[str]:
             "--chdir",
             "/tmp",
             "--",
-            "python3",
+            runtime.sandbox_python,
             "-I",
             "-c",
             _PROBE_SCRIPT,

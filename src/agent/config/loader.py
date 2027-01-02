@@ -296,6 +296,12 @@ def _cross_validate_render(config: AppConfig) -> None:
             raise ConfigError("skills.render.work_dir must be an absolute path.")
         if path.resolve().is_relative_to(Path("/tmp")):
             raise ConfigError("skills.render.work_dir must be outside /tmp.")
+    if "python_venv" in raw:
+        venv = raw["python_venv"]
+        if not isinstance(venv, str) or len(venv) > 1024:
+            raise ConfigError("skills.render.python_venv must be a string up to 1024 characters.")
+        if venv.strip() and not Path(venv).is_absolute():
+            raise ConfigError("skills.render.python_venv must be an absolute path or empty.")
 
 
 def _cross_validate_attachments(config: AppConfig) -> None:

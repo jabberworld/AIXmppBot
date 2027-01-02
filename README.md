@@ -220,7 +220,9 @@ python3.13 -m venv .venv
 Optional extras: `.[ollama]`, `.[mcp]`, `.[rag]`, `.[vision]`, `.[render]`,
 `.[webhooks]`. Rendering diagrams also requires the system Graphviz package
 (`dot`); schemdraw rendering requires `bubblewrap`, `prlimit`/`timeout`,
-unprivileged user namespaces and system `python3` with `schemdraw[matplotlib]`.
+unprivileged user namespaces and either the agent's venv (auto-detected and
+mounted read-only at `/opt/render-venv`) or system `python3` with
+`schemdraw[matplotlib]`.
 
 ## Configuration
 
